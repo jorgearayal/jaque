@@ -35,12 +35,20 @@ export function getSession(key) {
 }
 
 // Elo: score = 1 gana, 0.5 tablas, 0 pierde
-export function applyElo(pool, oppRating, score) {
+// Rating vs bot por categoría de ritmo (sin cuenta). Cada categoría parte del rating único anterior.
+export function botCat(cat) {
+  state.ratings.botc ||= {};
+  return (state.ratings.botc[cat] ||= { r: state.ratings.bot.r, games: 0 });
+}
+
+export function applyElo(pool, oppRating, score, cat) {
   const p = state.ratings[pool];
-  const exp = 1 / (1 + Math.pow(10, (oppRating - p.r) / 400));
-  const k = p.games < 20 ? 40 : 20;
+  const c = pool === 'bot' && cat ? botCat(cat) : p;
+  const exp = 1 / (1 + Math.pow(10, (oppRating - c.r) / 400));
+  const k = c.games < 20 ? 40 : 20;
   const delta = Math.round(k * (score - exp));
-  p.r = Math.max(100, p.r + delta);
+  c.r = Math.max(100, c.r + delta);
+  if (c !== p) c.games++;
   p.games++;
   if (score === 1) p.w++; else if (score === 0) p.l++; else p.d++;
   save();

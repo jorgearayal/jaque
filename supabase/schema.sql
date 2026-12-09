@@ -9,7 +9,9 @@ create table if not exists public.profiles (
   username text not null,
   display_name text not null default '',
   avatar_url text,
-  rating_bot int not null default 1200,
+  -- rating vs bot por categoría de ritmo (y partidas con rating en cada una)
+  b_bala int not null default 1200, b_blitz int not null default 1200, b_rapidas int not null default 1200, b_corr int not null default 1200,
+  bg_bala int not null default 0, bg_blitz int not null default 0, bg_rapidas int not null default 0, bg_corr int not null default 0,
   -- rating online por categoría de ritmo (y partidas jugadas en cada una, para el factor K)
   r_bala int not null default 1200, r_blitz int not null default 1200, r_rapidas int not null default 1200, r_corr int not null default 1200,
   g_bala int not null default 0, g_blitz int not null default 0, g_rapidas int not null default 0, g_corr int not null default 0,
@@ -29,6 +31,23 @@ do $$ begin
   if exists (select 1 from information_schema.columns where table_schema = 'public' and table_name = 'profiles' and column_name = 'rating_online') then
     update public.profiles set r_bala = rating_online, r_blitz = rating_online, r_rapidas = rating_online, r_corr = rating_online;
     alter table public.profiles drop column rating_online;
+  end if;
+end $$;
+-- migración: de un rating vs bot único a uno por categoría
+alter table public.profiles add column if not exists b_bala int not null default 1200,
+  add column if not exists b_blitz int not null default 1200, add column if not exists b_rapidas int not null default 1200,
+  add column if not exists b_corr int not null default 1200,
+  add column if not exists bg_bala int not null default 0, add column if not exists bg_blitz int not null default 0,
+  add column if not exists bg_rapidas int not null default 0, add column if not exists bg_corr int not null default 0;
+do $$ begin
+  if exists (select 1 from information_schema.columns where table_schema = 'public' and table_name = 'profiles' and column_name = 'rating_bot') then
+    -- cada categoría parte del rating actual; el conteo de partidas sale del historial (para el factor K)
+    update public.profiles p set b_bala = rating_bot, b_blitz = rating_bot, b_rapidas = rating_bot, b_corr = rating_bot,
+      bg_bala = (select count(*) from public.games g where g.owner = p.id and g.mode = 'bot' and g.rated and public._tc_cat(g.tc) = 'bala'),
+      bg_blitz = (select count(*) from public.games g where g.owner = p.id and g.mode = 'bot' and g.rated and public._tc_cat(g.tc) = 'blitz'),
+      bg_rapidas = (select count(*) from public.games g where g.owner = p.id and g.mode = 'bot' and g.rated and public._tc_cat(g.tc) = 'rapidas'),
+      bg_corr = (select count(*) from public.games g where g.owner = p.id and g.mode = 'bot' and g.rated and public._tc_cat(g.tc) = 'corr');
+    alter table public.profiles drop column rating_bot;
   end if;
 end $$;
 
@@ -232,10 +251,10 @@ end $$;
 drop function if exists public.my_friends();
 create or replace function public.my_friends()
 returns table (id uuid, username text, display_name text, avatar_url text,
-               r_bala int, r_blitz int, r_rapidas int, r_corr int, rating_bot int,
+               r_bala int, r_blitz int, r_rapidas int, r_corr int,
                on_games int, status text, incoming boolean)
 language sql stable security definer set search_path = public as $$
-  select p.id, p.username, p.display_name, p.avatar_url, p.r_bala, p.r_blitz, p.r_rapidas, p.r_corr, p.rating_bot, p.on_games,
+  select p.id, p.username, p.display_name, p.avatar_url, p.r_bala, p.r_blitz, p.r_rapidas, p.r_corr, p.on_games,
          f.status, (f.requested_by <> auth.uid() and f.status = 'pending') as incoming
     from friendships f
     join profiles p on p.id = case when f.a = auth.uid() then f.b else f.a end
@@ -248,10 +267,12 @@ drop function if exists public.friends_ranking();
 create or replace function public.friends_ranking()
 returns table (id uuid, username text, display_name text, avatar_url text,
                r_bala int, r_blitz int, r_rapidas int, r_corr int, g_bala int, g_blitz int, g_rapidas int, g_corr int,
-               rating_bot int, on_games int, on_w int, on_d int, on_l int, is_me boolean)
+               b_bala int, b_blitz int, b_rapidas int, b_corr int, bg_bala int, bg_blitz int, bg_rapidas int, bg_corr int,
+               on_games int, on_w int, on_d int, on_l int, is_me boolean)
 language sql stable security definer set search_path = public as $$
   select p.id, p.username, p.display_name, p.avatar_url, p.r_bala, p.r_blitz, p.r_rapidas, p.r_corr,
-         p.g_bala, p.g_blitz, p.g_rapidas, p.g_corr, p.rating_bot, p.on_games, p.on_w, p.on_d, p.on_l,
+         p.g_bala, p.g_blitz, p.g_rapidas, p.g_corr, p.b_bala, p.b_blitz, p.b_rapidas, p.b_corr,
+         p.bg_bala, p.bg_blitz, p.bg_rapidas, p.bg_corr, p.on_games, p.on_w, p.on_d, p.on_l,
          p.id = auth.uid()
     from profiles p
    where p.id = auth.uid()
@@ -548,6 +569,7 @@ create or replace function public.record_bot_game(
 returns public.games
 language plpgsql security definer set search_path = public as $$
 declare me uuid := _require_me(); p public.profiles; g public.games; score numeric; d int := 0; v_rated boolean;
+        cat text := _tc_cat(p_tc); r int; n int;
 begin
   if p_result not in ('1-0', '0-1', '1/2-1/2') or p_color not in ('w', 'b') then raise exception 'Datos inválidos'; end if;
   if p_level not between 1 and 10 or p_level_elo not between 100 and 3500 then raise exception 'Nivel inválido'; end if;
@@ -556,11 +578,20 @@ begin
     if found then return g; end if;
   end if;
   select * into p from profiles where id = me for update;
+  r := case cat when 'bala' then p.b_bala when 'blitz' then p.b_blitz when 'rapidas' then p.b_rapidas else p.b_corr end;
+  n := case cat when 'bala' then p.bg_bala when 'blitz' then p.bg_blitz when 'rapidas' then p.bg_rapidas else p.bg_corr end;
   score := case when p_result = '1/2-1/2' then 0.5 when (p_result = '1-0') = (p_color = 'w') then 1 else 0 end;
   v_rated := coalesce(array_length(p_sans, 1), 0) >= 4 or p_reason = 'Jaque mate';
   if v_rated then
-    d := _elo_delta(p.rating_bot, p_level_elo, score, p.bot_games);
-    update profiles set rating_bot = greatest(100, rating_bot + d), bot_games = bot_games + 1,
+    d := _elo_delta(r, p_level_elo, score, n);
+    update profiles set
+      b_bala    = case when cat = 'bala'    then greatest(100, b_bala + d)    else b_bala end,
+      b_blitz   = case when cat = 'blitz'   then greatest(100, b_blitz + d)   else b_blitz end,
+      b_rapidas = case when cat = 'rapidas' then greatest(100, b_rapidas + d) else b_rapidas end,
+      b_corr    = case when cat = 'corr'    then greatest(100, b_corr + d)    else b_corr end,
+      bg_bala = bg_bala + (cat = 'bala')::int, bg_blitz = bg_blitz + (cat = 'blitz')::int,
+      bg_rapidas = bg_rapidas + (cat = 'rapidas')::int, bg_corr = bg_corr + (cat = 'corr')::int,
+      bot_games = bot_games + 1,
       bot_w = bot_w + (score = 1)::int, bot_d = bot_d + (score = 0.5)::int, bot_l = bot_l + (score = 0)::int
      where id = me;
   end if;
@@ -568,8 +599,8 @@ begin
                      white_rating, black_rating, white_delta, black_delta, opening_eco, opening_name, pgn, ended_at, client_id)
   values ('bot', me, case when p_color = 'w' then me end, case when p_color = 'b' then me end, p_level, p_tc, p_sans,
           'finished', p_result, p_reason, v_rated,
-          case when p_color = 'w' then p.rating_bot else p_level_elo end,
-          case when p_color = 'b' then p.rating_bot else p_level_elo end,
+          case when p_color = 'w' then r else p_level_elo end,
+          case when p_color = 'b' then r else p_level_elo end,
           case when p_color = 'w' and v_rated then d end, case when p_color = 'b' and v_rated then d end,
           p_opening_eco, p_opening_name, left(p_pgn, 20000), now(), p_client_id)
   returning * into g;

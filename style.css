@@ -264,3 +264,4 @@ select { width: 100%; background: var(--surface2); border: 1px solid var(--line)
 .stat .big i { font-style: normal; font-size: 14px; color: var(--muted); margin-left: 2px; }
 #histCat { margin-bottom: 10px; }
 #histCat button { font-size: 13px; padding: 7px 2px; min-width: 0; }
+#rankPool { margin-bottom: 8px; }

@@ -6,7 +6,7 @@ import { classify } from './openings.js';
 import { loadBook, esName as bookEs, linesFor, bookMove, mainLine } from './book.js';
 import { CHESS_LEARNING_URL } from './config.js';
 import { cloud, initCloud, loggedIn, signInGoogle, signOut, rpc, callFn, deleteAccount, pushSupported, pushState, enablePush, disablePush, notify, refreshProfile, syncTime, serverToLocal, watchGame, watchInbox, onAuthChange } from './cloud.js';
-import { state, save, applyElo, addGame, setSession, getSession } from './store.js';
+import { state, save, applyElo, botCat, addGame, setSession, getSession } from './store.js';
 
 const $ = (s) => document.querySelector(s);
 const $$ = (s) => [...document.querySelectorAll(s)];
@@ -109,19 +109,23 @@ function vibrate(p) { try { navigator.vibrate && navigator.vibrate(p); } catch {
 
 function myName() { return loggedIn() && cloud.profile ? cloud.profile.username : state.name; }
 function ratings() {
+  // { bot: {bala:{r,g},…, w,d,l}, online: {bala:{r,g},…, w,d,l} }
   if (loggedIn() && cloud.profile) {
     const p = cloud.profile;
-    const online = { w: p.on_w, d: p.on_d, l: p.on_l };
-    for (const c of CATS) online[c.id] = { r: p['r_' + c.id], g: p['g_' + c.id] };
-    return { bot: { r: p.rating_bot, w: p.bot_w, d: p.bot_d, l: p.bot_l }, online };
+    const online = { w: p.on_w, d: p.on_d, l: p.on_l }, bot = { w: p.bot_w, d: p.bot_d, l: p.bot_l };
+    for (const c of CATS) { online[c.id] = { r: p['r_' + c.id], g: p['g_' + c.id] }; bot[c.id] = { r: p['b_' + c.id], g: p['bg_' + c.id] }; }
+    return { bot, online };
   }
-  return state.ratings;
+  const b = state.ratings.bot, bot = { w: b.w, d: b.d, l: b.l };
+  for (const c of CATS) { const x = botCat(c.id); bot[c.id] = { r: x.r, g: x.games }; }
+  return { bot, online: {} };
 }
 
 // ================================================================ inicio
 function renderChips() {
   const r = ratings();
-  $('#chipBot').textContent = 'Bot ' + r.bot.r;
+  const bc = tcCat(state.lastSetup.tc || '10+0');
+  $('#chipBot').textContent = `Bot ${catShort(bc).toLowerCase()} ${r.bot[bc].r}`;
   const c = tcCat(state.lastSetup.seekTc || '5+0');
   $('#chipOnline').textContent = loggedIn() && r.online[c] ? `${catShort(c)} ${r.online[c].r}` : 'Sin cuenta';
 }
@@ -160,7 +164,7 @@ function renderHome() {
   };
   renderOpeningPick();
   bindSeg($('#colorSeg'), s.color, (v) => { state.lastSetup.color = v; save(); });
-  s.tc = tcPicker($('#tcSeg'), TCG_BOT, s.tc, (v) => { state.lastSetup.tc = v; save(); });
+  s.tc = tcPicker($('#tcSeg'), TCG_BOT, s.tc, (v) => { state.lastSetup.tc = v; save(); renderChips(); });
   state.lastSetup.onlineTc ||= '10+0';
   state.lastSetup.onlineColor ||= 'r';
   state.lastSetup.onlineTc = tcPicker($('#tcSegOnline'), TCG_ONLINE, state.lastSetup.onlineTc, (v) => { state.lastSetup.onlineTc = v; save(); });
@@ -236,19 +240,18 @@ async function renderStats(refetch = true) {
   const r = ratings();
   const logged = loggedIn() && r.online.blitz;
   const rows = logged ? (STATS || []) : localStats();
-  const prov = (c) => (r.online[c].g < 10 ? '<i title="Provisional: menos de 10 partidas">?</i>' : '');
+  const prov = (c, pool = r.online) => (pool[c].g < 10 ? '<i title="Provisional: menos de 10 partidas">?</i>' : '');
+  const ratingHead = (pool) => (cat === 'all'
+    ? `<div class="catr">${CATS.map((c) => `<div><span>${catShort(c.id)}</span><b>${pool[c.id].r}${prov(c.id, pool)}</b></div>`).join('')}</div>`
+    : `<div class="big">${pool[cat].r}${prov(cat, pool)}</div>`);
   const catName = cat === 'all' ? 'todas' : cat === 'corr' ? 'correspondencia y sin reloj' : catLabel(cat).toLowerCase();
 
   let online;
   if (!logged) online = '<div class="big">–</div><div class="small muted">Requiere cuenta</div>';
   else {
-    const head = cat === 'all'
-      ? `<div class="catr">${CATS.map((c) => `<div><span>${catShort(c.id)}</span><b>${r.online[c.id].r}${prov(c.id)}</b></div>`).join('')}</div>`
-      : `<div class="big">${r.online[cat].r}${prov(cat)}</div>`;
-    online = head + statBody(statFor(rows, 'online', cat), '', cat !== 'all');
+    online = ratingHead(r.online) + statBody(statFor(rows, 'online', cat), '', cat !== 'all');
   }
-  const bot = `<div class="big">${r.bot.r}</div>` + statBody(statFor(rows, 'bot', cat),
-    cat === 'all' ? '' : '<div class="small muted" style="margin-top:6px">El rating vs bot es uno solo para todos los ritmos.</div>', cat === 'all');
+  const bot = ratingHead(r.bot) + statBody(statFor(rows, 'bot', cat), '', cat !== 'all');
 
   el.innerHTML = `
     <div class="seg" id="statCat">${STAT_CATS.map((c) => `<button data-v="${c.id}">${c.label}</button>`).join('')}</div>
@@ -540,7 +543,7 @@ async function startBotGame(color, levelId, tcId, extra = {}) {
     if (d) { extra.bookLines = linesFor(d, extra.opening); extra.openingLabel = bookEs(d, extra.opening.name || extra.opening.fam); }
   }
   getEngine().newGame();
-  setupGame({ mode: 'bot', myColor: color, tc: tcId, opp: { name: 'Bot ' + lv.name, rating: lv.elo }, levelId, myRating: ratings().bot.r, ...extra });
+  setupGame({ mode: 'bot', myColor: color, tc: tcId, opp: { name: 'Bot ' + lv.name, rating: lv.elo }, levelId, myRating: ratings().bot[tcCat(tcId)].r, ...extra });
   G.openingLabel = extra.openingLabel || null;
   renderMoves();
   // con apertura elegida, la línea principal se juega sola al empezar
@@ -664,23 +667,23 @@ async function endLocal(result, reason) {
       rec.delta = (G.myColor === 'w' ? row.white_delta : row.black_delta) || 0;
       rec.cloudId = row.id; rec.uploaded = true;
       await refreshProfile();
-      if (rated) $('#endDelta').innerHTML = deltaHtml('bot', rec.delta);
+      if (rated) $('#endDelta').innerHTML = deltaHtml('bot', rec.delta, tcCat(G.tcId));
     } catch (e) {
       $('#endDelta').innerHTML = '<span class="muted">Sin conexión: la partida quedó en este teléfono.</span>';
     }
     addGame(rec);
   } else {
-    if (rated && !G.practice) rec.delta = applyElo('bot', G.opp.rating, myScore);
+    if (rated && !G.practice) rec.delta = applyElo('bot', G.opp.rating, myScore, tcCat(G.tcId));
     addGame(rec);
-    showEnd(myScore, reason, deltaTxt || deltaHtml('bot', rec.delta), rec);
+    showEnd(myScore, reason, deltaTxt || deltaHtml('bot', rec.delta, tcCat(G.tcId)), rec);
   }
   G.record = rec;
   renderChips();
 }
 
 function deltaHtml(pool, d, cat) {
-  const r = pool === 'bot' ? ratings().bot.r : (ratings().online[cat] || {}).r;
-  return `Rating ${pool === 'bot' ? 'vs bot' : catLabel(cat).toLowerCase()}: ${r} <span style="color:${d >= 0 ? 'var(--good)' : '#f08a86'}">(${d >= 0 ? '+' : ''}${d})</span>`;
+  const r = (ratings()[pool][cat] || {}).r;
+  return `Rating ${pool === 'bot' ? 'vs bot ' : ''}${catLabel(cat).toLowerCase()}: ${r} <span style="color:${d >= 0 ? 'var(--good)' : '#f08a86'}">(${d >= 0 ? '+' : ''}${d})</span>`;
 }
 
 function showEnd(myScore, reason, deltaTxt, rec) {
@@ -899,7 +902,7 @@ $('#resumeBtn').onclick = async () => {
     const d = await loadBook().catch(() => null);
     if (d) extra = { bookLines: linesFor(d, cur.opening), openingLabel: bookEs(d, cur.opening.name || cur.opening.fam) };
   }
-  setupGame({ ...cur, ...extra, myRating: ratings().bot.r, opp: cur.opp || { name: 'Bot ' + lv.name, rating: lv.elo } });
+  setupGame({ ...cur, ...extra, myRating: ratings().bot[tcCat(cur.tc)].r, opp: cur.opp || { name: 'Bot ' + lv.name, rating: lv.elo } });
   G.openingLabel = extra.openingLabel || null; G.inBook = cur.inBook !== false && !!extra.bookLines; G.bookPlayed = cur.bookPlayed || 0;
   renderMoves();
   beginBotTurn();
@@ -1040,15 +1043,18 @@ async function renderRanking() {
     drawRanking();
   } catch (e) { $('#friendsRank').innerHTML = `<div class="empty">${esc(errMsg(e))}</div>`; }
 }
+state.lastSetup.rankPool ||= 'online';
 function drawRanking() {
-  const cat = state.lastSetup.rankCat;
-  const rows = [...RANK_ROWS].sort((x, y) => cat === 'bot' ? y.rating_bot - x.rating_bot : y['r_' + cat] - x['r_' + cat]);
-  const val = (r) => (cat === 'bot' ? r.rating_bot : r['r_' + cat]);
-  const sub = (r) => (cat === 'bot' ? 'vs computador' : `${r['g_' + cat]} partida${r['g_' + cat] === 1 ? '' : 's'}${r['g_' + cat] < 10 ? ' · provisional' : ''}`);
-  $('#friendsRank').innerHTML = `<div class="seg" id="rankCat">${[...CATS.map((c) => ({ id: c.id, label: catShort(c.id) })), { id: 'bot', label: 'Bot' }]
-      .map((c) => `<button data-v="${c.id}">${c.label}</button>`).join('')}</div>
+  let cat = state.lastSetup.rankCat; if (cat === 'bot') cat = state.lastSetup.rankCat = 'blitz';
+  const pool = state.lastSetup.rankPool;
+  const rk = (r) => r[(pool === 'bot' ? 'b_' : 'r_') + cat], gk = (r) => r[(pool === 'bot' ? 'bg_' : 'g_') + cat];
+  const rows = [...RANK_ROWS].sort((x, y) => rk(y) - rk(x));
+  const sub = (r) => `${gk(r)} partida${gk(r) === 1 ? '' : 's'}${gk(r) < 10 ? ' · provisional' : ''}`;
+  $('#friendsRank').innerHTML = `<div class="seg" id="rankPool"><button data-v="online">Online</button><button data-v="bot">Vs computador</button></div>
+    <div class="seg" id="rankCat">${CATS.map((c) => `<button data-v="${c.id}">${catShort(c.id)}</button>`).join('')}</div>
     <table class="rank">${rows.map((r, i) => `<tr class="${r.is_me ? 'me' : ''}"><td class="n">${i + 1}</td>
-      <td><b>@${esc(r.username)}</b><div class="small muted">${sub(r)}</div></td><td class="r">${val(r)}</td></tr>`).join('')}</table>`;
+      <td><b>@${esc(r.username)}</b><div class="small muted">${sub(r)}</div></td><td class="r">${rk(r)}</td></tr>`).join('')}</table>`;
+  bindSeg($('#rankPool'), pool, (v) => { state.lastSetup.rankPool = v; save(); drawRanking(); });
   bindSeg($('#rankCat'), cat, (v) => { state.lastSetup.rankCat = v; save(); drawRanking(); });
 }
 
