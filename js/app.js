@@ -185,14 +185,80 @@ function renderHome() {
   renderHistory();
 }
 
-function renderStats() {
+// ---------------------------------------------------------------- estadísticas por ritmo
+let STATS = null;             // filas de my_stats() (cuenta) — null si no hay o falló
+state.lastSetup.statCat ||= 'all';
+const STAT_CATS = [{ id: 'all', label: 'Todas' }, { id: 'bala', label: 'Bala' }, { id: 'blitz', label: 'Blitz' }, { id: 'rapidas', label: 'Rápidas' }, { id: 'corr', label: 'Otras' }];
+
+function localStats() {
+  // partidas guardadas en este teléfono (sin cuenta): solo vs bot, sin prácticas
+  const acc = {};
+  for (const g of state.games) {
+    if (g.practice || g.mode !== 'bot') continue;
+    const k = 'bot|' + tcCat(g.tc);
+    const s = (acc[k] ||= { kind: 'bot', cat: tcCat(g.tc), games: 0, w: 0, d: 0, l: 0, oppSum: 0, best: null });
+    s.games++; s[g.myScore === 1 ? 'w' : g.myScore === 0 ? 'l' : 'd']++; s.oppSum += g.opp?.rating || 0;
+    if (g.rated && g.ratingBefore) s.best = Math.max(s.best || 0, g.ratingBefore + (g.delta || 0));
+  }
+  return Object.values(acc).map((s) => ({ ...s, opp_avg: s.games ? Math.round(s.oppSum / s.games) : null }));
+}
+function statFor(rows, kind, cat) {
+  const sel = rows.filter((r) => r.kind === kind && (cat === 'all' || r.cat === cat));
+  const s = { games: 0, w: 0, d: 0, l: 0, opp: 0, best: null };
+  for (const r of sel) {
+    s.games += r.games; s.w += r.w; s.d += r.d; s.l += r.l; s.opp += (r.opp_avg || 0) * r.games;
+    if (r.best != null) s.best = Math.max(s.best || 0, r.best);
+  }
+  s.oppAvg = s.games ? Math.round(s.opp / s.games) : null;
+  s.pct = s.games ? Math.round(((s.w + s.d / 2) / s.games) * 100) : null;
+  return s;
+}
+function wdlBar(s) {
+  if (!s.games) return '';
+  const p = (n) => (n / s.games) * 100;
+  return `<div class="wdl"><i class="w" style="width:${p(s.w)}%"></i><i class="d" style="width:${p(s.d)}%"></i><i class="l" style="width:${p(s.l)}%"></i></div>`;
+}
+function statBody(s, extra = '', showBest = true) {
+  if (!s.games) return `<div class="small muted">Sin partidas en esta categoría.</div>${extra}`;
+  return `${wdlBar(s)}
+    <div class="sgrid">
+      <div><b>${s.games}</b><span>partidas</span></div>
+      <div><b>${s.w}/${s.d}/${s.l}</b><span>G / T / P</span></div>
+      <div><b>${s.pct}%</b><span>de puntos</span></div>
+      <div><b>${s.oppAvg ?? '–'}</b><span>rival prom.</span></div>
+      ${showBest && s.best != null ? `<div><b>${s.best}</b><span>mejor rating</span></div>` : ''}
+    </div>${extra}`;
+}
+
+async function renderStats(refetch = true) {
+  const el = $('#stats');
+  const cat = state.lastSetup.statCat;
   const r = ratings();
-  $('#stats').innerHTML = `
-    <div class="stat wide"><div class="muted small">Rating vs bot</div><div class="big">${r.bot.r}</div><div class="small muted">${r.bot.w}G · ${r.bot.d}T · ${r.bot.l}P</div></div>
-    <div class="stat wide"><div class="muted small">Ratings online</div>${loggedIn() && r.online.blitz
-      ? `<div class="catr">${CATS.map((c) => `<div><span>${catShort(c.id)}</span><b>${r.online[c.id].r}${r.online[c.id].g < 10 ? '<i title="Provisional: menos de 10 partidas">?</i>' : ''}</b></div>`).join('')}</div>
-         <div class="small muted">${r.online.w}G · ${r.online.d}T · ${r.online.l}P</div>`
-      : '<div class="big">–</div><div class="small muted">requiere cuenta</div>'}</div>`;
+  const logged = loggedIn() && r.online.blitz;
+  const rows = logged ? (STATS || []) : localStats();
+  const prov = (c) => (r.online[c].g < 10 ? '<i title="Provisional: menos de 10 partidas">?</i>' : '');
+  const catName = cat === 'all' ? 'todas' : cat === 'corr' ? 'correspondencia y sin reloj' : catLabel(cat).toLowerCase();
+
+  let online;
+  if (!logged) online = '<div class="big">–</div><div class="small muted">Requiere cuenta</div>';
+  else {
+    const head = cat === 'all'
+      ? `<div class="catr">${CATS.map((c) => `<div><span>${catShort(c.id)}</span><b>${r.online[c.id].r}${prov(c.id)}</b></div>`).join('')}</div>`
+      : `<div class="big">${r.online[cat].r}${prov(cat)}</div>`;
+    online = head + statBody(statFor(rows, 'online', cat), '', cat !== 'all');
+  }
+  const bot = `<div class="big">${r.bot.r}</div>` + statBody(statFor(rows, 'bot', cat),
+    cat === 'all' ? '' : '<div class="small muted" style="margin-top:6px">El rating vs bot es uno solo para todos los ritmos.</div>', cat === 'all');
+
+  el.innerHTML = `
+    <div class="seg" id="statCat">${STAT_CATS.map((c) => `<button data-v="${c.id}">${c.label}</button>`).join('')}</div>
+    <div class="stat wide"><div class="muted small">Online · ${catName}</div>${online}</div>
+    <div class="stat wide"><div class="muted small">Vs computador · ${catName}</div>${bot}</div>`;
+  bindSeg($('#statCat'), cat, (v) => { state.lastSetup.statCat = v; save(); renderStats(false); });
+
+  if (refetch && logged) {
+    try { STATS = await rpc('my_stats'); renderStats(false); } catch { /* se queda con lo que había */ }
+  }
 }
 
 function renderAccount() {
@@ -1056,10 +1122,23 @@ async function renderHistory() {
       games = [...games, ...practice].sort((a, b) => b.date - a.date);
     } catch (e) { games = state.games; toast('Sin conexión: mostrando partidas de este teléfono'); }
   } else games = state.games;
+  HISTORY_ALL = games;
+  drawHistory(pendingUpload);
+}
+let HISTORY_ALL = [];
+state.lastSetup.histCat ||= 'all';
+function drawHistory(pendingUpload = []) {
+  const el = $('#historyList');
+  const cat = state.lastSetup.histCat;
+  const games = cat === 'all' ? HISTORY_ALL : HISTORY_ALL.filter((g) => tcCat(g.tc) === cat);
   HISTORY = games;
-  let h = '';
+  let h = `<div class="seg" id="histCat">${STAT_CATS.map((c) => `<button data-v="${c.id}">${c.label}</button>`).join('')}</div>`;
   if (loggedIn() && pendingUpload.length) h += `<div class="card"><b>${pendingUpload.length} partidas de este teléfono</b><div class="muted small">Súbelas a tu cuenta para verlas en cualquier lado y en Chess Learning (no cambian tu rating).</div><button class="btn primary" id="uploadLocal" style="margin-top:10px">Subir a mi cuenta</button></div>`;
-  if (!games.length) { el.innerHTML = h + '<div class="empty">Aún no hay partidas.<br>¡Juega la primera!</div>'; bindUpload(pendingUpload); return; }
+  const done = () => { bindUpload(pendingUpload); bindSeg($('#histCat'), cat, (v) => { state.lastSetup.histCat = v; save(); drawHistory(pendingUpload); }); };
+  if (!games.length) {
+    el.innerHTML = h + (HISTORY_ALL.length ? '<div class="empty">No hay partidas en esta categoría.</div>' : '<div class="empty">Aún no hay partidas.<br>¡Juega la primera!</div>');
+    done(); return;
+  }
   h += games.map((g, i) => {
     const rc = resultCode(g);
     const d = new Date(g.date);
@@ -1070,10 +1149,10 @@ async function renderHistory() {
     return `<div class="hitem" data-i="${i}"><div class="hres ${rc}">${{ W: 'G', L: 'P', D: '½' }[rc]}</div>
       <div class="hmain"><b>${col} vs ${esc(g.opp.name)} ${g.opp.rating ? '(' + g.opp.rating + ')' : ''}</b>
       ${tags ? `<div class="tagline">${esc(tags)}</div>` : ''}
-      <div class="small muted">${when} · ${tcLabel(g.tc)} · ${Math.ceil(g.sans.length / 2)} jug. · ${esc(g.reason)}${g.acc != null ? ` · precisión ${g.acc}%` : ''}</div></div>${delta}</div>`;
+      <div class="small muted">${when} · ${tcLabel(g.tc)}${tcCat(g.tc) !== 'corr' ? ' ' + catShort(tcCat(g.tc)).toLowerCase() : ''} · ${Math.ceil(g.sans.length / 2)} jug. · ${esc(g.reason)}${g.acc != null ? ` · precisión ${g.acc}%` : ''}</div></div>${delta}</div>`;
   }).join('');
   el.innerHTML = h;
-  bindUpload(pendingUpload);
+  done();
   el.onclick = (e) => { const it = e.target.closest('.hitem'); if (it) openAnalysis(HISTORY[+it.dataset.i], 'history'); };
 }
 function bindUpload(list) {

@@ -625,6 +625,25 @@ language sql stable security definer set search_path = public as $$
   select id, username, display_name, avatar_url, r_bala, r_blitz, r_rapidas, r_corr from profiles where id = any(p_ids)
 $$;
 
+-- estadísticas por tipo (bot / online) y categoría de ritmo; partidas anuladas no cuentan
+create or replace function public.my_stats()
+returns table (kind text, cat text, games int, w int, d int, l int, opp_avg int, best int, last_rating int)
+language sql stable security definer set search_path = public as $$
+  with mine as (
+    select g.mode, g.tc, g.rated, g.created_at,
+           case when g.result = '1/2-1/2' then 0.5 when (g.result = '1-0') = (g.white is not distinct from auth.uid()) then 1 else 0 end as score,
+           case when g.white is not distinct from auth.uid() then g.black_rating else g.white_rating end as opp_r,
+           case when g.white is not distinct from auth.uid() then g.white_rating + coalesce(g.white_delta, 0) else g.black_rating + coalesce(g.black_delta, 0) end as after_r
+      from games g
+     where auth.uid() in (g.white, g.black) and g.status = 'finished' and coalesce(g.reason, '') <> 'abort'
+  )
+  select case when mode = 'bot' then 'bot' else 'online' end, _tc_cat(tc), count(*)::int,
+         count(*) filter (where score = 1)::int, count(*) filter (where score = 0.5)::int, count(*) filter (where score = 0)::int,
+         round(avg(opp_r))::int, max(after_r) filter (where rated)::int,
+         (array_agg(after_r order by created_at desc) filter (where rated))[1]
+    from mine group by 1, 2
+$$;
+
 create or replace function public.get_game(p_id uuid) returns public.games
 language sql stable security definer set search_path = public as $$
   select * from games where id = p_id and auth.uid() in (white, black, owner)
@@ -784,7 +803,7 @@ begin
               'create_challenge', 'accept_challenge', 'decline_challenge', 'finish_game', 'offer_draw', 'delete_my_account',
               'find_match', 'cancel_seek', 'seek_counts', 'save_push_sub', 'delete_push_sub',
               'answer_draw', 'offer_rematch', 'record_bot_game', 'import_bot_game', 'save_analysis',
-              'set_opening', 'my_profile', 'get_profiles', 'get_game', 'my_games', 'my_active_games', 'my_challenges', 'server_time')
+              'set_opening', 'my_profile', 'my_stats', 'get_profiles', 'get_game', 'my_games', 'my_active_games', 'my_challenges', 'server_time')
   loop
     execute format('revoke all on function %s from public, anon', f.sig);
     execute format('grant execute on function %s to authenticated', f.sig);
