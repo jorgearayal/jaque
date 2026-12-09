@@ -235,3 +235,4 @@ select { width: 100%; background: var(--surface2); border: 1px solid var(--line)
 .note { margin-top: 8px; padding: 10px; background: var(--surface); border-left: 3px solid var(--accent); border-radius: 6px; text-align: left; font-size: 13px; line-height: 1.5; white-space: pre-line; }
 #guess .boardbox { width: min(calc(100vw - 20px), calc(100dvh - 300px), 560px); }
 .guess-ok { color: var(--good); font-weight: 800; } .guess-no { color: #f0a24c; font-weight: 800; }
+.account { flex-wrap: wrap; }

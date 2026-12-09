@@ -68,6 +68,33 @@ export async function rpc(name, args = {}) {
   return data;
 }
 
+// Llama una Edge Function de Supabase y devuelve su JSON (o lanza un Error con el mensaje del servidor).
+export async function callFn(name, body) {
+  if (TEST) {
+    const r = await fetch(`${url}/functions/v1/${name}`, { method: 'POST', headers: { Authorization: 'Bearer ' + TEST.jwt, 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+    const j = await r.json().catch(() => ({}));
+    if (!r.ok) { const e = new Error(j.message || 'Error de servidor'); e.code = j.code; throw e; }
+    return j;
+  }
+  const { data, error } = await cloud.client.functions.invoke(name, { body });
+  if (error) {
+    let msg = error.message, code;
+    try { const j = await error.context.json(); msg = j.message || msg; code = j.code; } catch {}
+    const e = new Error(msg); e.code = code; throw e;
+  }
+  return data;
+}
+
+export async function deleteAccount() {
+  const uid = cloud.user.id;
+  // respaldo de Chess Learning (si existe)
+  try { await cloud.client.storage.from('chess-learning').remove([uid + '/respaldo.json']); } catch {}
+  await rpc('delete_my_account');
+  if (!TEST) { try { await cloud.client.auth.signOut(); } catch {} }
+  cloud.user = null; cloud.profile = null;
+  for (const fn of cloud.listeners) try { fn(); } catch {}
+}
+
 export async function refreshProfile() {
   cloud.profile = await rpc('my_profile');
   return cloud.profile;

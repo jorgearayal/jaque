@@ -5,7 +5,7 @@ import { analyzeGame, uciToSan, fmtEval, winPct } from './analysis.js';
 import { classify } from './openings.js';
 import { loadBook, esName as bookEs, linesFor, bookMove, mainLine } from './book.js';
 import { CHESS_LEARNING_URL } from './config.js';
-import { cloud, initCloud, loggedIn, signInGoogle, signOut, rpc, refreshProfile, syncTime, serverToLocal, watchGame, watchInbox, onAuthChange } from './cloud.js';
+import { cloud, initCloud, loggedIn, signInGoogle, signOut, rpc, callFn, deleteAccount, refreshProfile, syncTime, serverToLocal, watchGame, watchInbox, onAuthChange } from './cloud.js';
 import { state, save, applyElo, addGame, setSession, getSession } from './store.js';
 
 const $ = (s) => document.querySelector(s);
@@ -179,7 +179,8 @@ function renderAccount() {
     const p = cloud.profile || {};
     const av = p.avatar_url ? `<img src="${esc(p.avatar_url)}" alt="" referrerpolicy="no-referrer">` : `<div class="avatar">${esc((p.username || '?')[0].toUpperCase())}</div>`;
     el.innerHTML = `${av}<div class="grow"><div class="uname">@${esc(p.username || '…')}</div><div class="muted small">${esc(p.display_name || cloud.user.email || '')}</div></div>
-      <div><button class="btn small" id="editUser">Cambiar usuario</button><button class="btn small ghost" id="logoutBtn">Salir</button></div>`;
+      <div><button class="btn small" id="editUser">Cambiar usuario</button><button class="btn small ghost" id="logoutBtn">Salir</button></div>
+      <button class="btn small ghost danger" id="deleteAcc" style="flex-basis:100%">Borrar mi cuenta</button>`;
     $('#editUser').onclick = async () => {
       const v = prompt('Nuevo nombre de usuario (3 a 20 letras, números o _):', p.username);
       if (!v || v === p.username) return;
@@ -187,6 +188,14 @@ function renderAccount() {
       catch (e) { toast(errMsg(e)); }
     };
     $('#logoutBtn').onclick = async () => { await signOut(); };
+    $('#deleteAcc').onclick = async () => {
+      const u = cloud.profile && cloud.profile.username;
+      const v = prompt(`Esto borra tu cuenta, tus ratings, amistades, desafíos, tus partidas contra el bot y el respaldo de Chess Learning. No se puede deshacer.\n\nEscribe tu usuario (${u}) para confirmar:`);
+      if (v == null) return;
+      if (v.trim().toLowerCase() !== String(u).toLowerCase()) { toast('El usuario no coincide: no se borró nada'); return; }
+      try { await deleteAccount(); toast('Cuenta borrada'); renderHome(); }
+      catch (e) { toast('No se pudo borrar: ' + errMsg(e)); }
+    };
   }
 }
 document.addEventListener('click', (e) => {
@@ -661,11 +670,6 @@ function applyRow(row) {
     }
   }
   syncBoard(); renderPlayers(); renderMoves();
-  // si la jugada recibida terminó la partida y el rival no lo informó, lo informamos nosotros
-  if (row.status === 'active' && !G.pending) {
-    const end = gameOverReason(G.chess);
-    if (end) finishOnline(end.reason, end.result);
-  }
 }
 
 async function onlineUserMove(uci) {
@@ -682,12 +686,11 @@ async function onlineUserMove(uci) {
   $('#drawOffer').classList.add('hidden');
   const gid = G.gameId;
   try {
-    const row = await rpc('make_move', { p_game: gid, p_ply: c.history().length, p_san: m.san });
+    // el servidor valida la jugada y detecta mate, ahogado y tablas
+    const row = await callFn('jugar', { game: gid, ply: c.history().length, move: m.from + m.to + (m.promotion || '') });
     if (!G || G.gameId !== gid) return;
     G.pending = false;
     applyRow(row);
-    const end = gameOverReason(G.chess);
-    if (end && row.status === 'active') finishOnline(end.reason, end.result);
   } catch (e) {
     if (!G || G.gameId !== gid) return;
     G.pending = false;
