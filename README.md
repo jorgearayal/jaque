@@ -13,7 +13,7 @@ Ajedrez para el celular (PWA instalable, sin servidor propio).
 - **Análisis post-partida**: evaluación por jugada, gráfico, barra de evaluación, imprecisiones/errores/errores graves, mejor jugada sugerida y precisión de cada jugador.
 - **Historial** con export PGN (una partida o todas).
 - **Partidas de maestros**: Ajedrez chileno 2026 (Cerro Guido, Chess Boss Magistral A, Chess Master Centenario Club Chile, Copa Ignacio Cortés), Candidatos 2024 y 2026, Mundial 2024, Tata Steel 2026, Norway Chess 2025, Sinquefield 2025, Nueva York 1924, Capablanca comentado y clásicos del siglo XIX; análisis con Stockfish, modo «Adivina la jugada» y práctica de la apertura contra el bot.
-- **Rating propio (Elo)**, separado vs bot y online.
+- **Rating propio (Elo)**: uno vs bot y cuatro online (bala, blitz, rápidas y correspondencia/sin reloj), como Lichess. La categoría se define por la duración estimada: base + 40 × incremento (< 3 min bala, < 8 min blitz).
 
 Sin cuenta, todo queda en el teléfono. Configuración de la nube: ver `supabase/README.md`.
 

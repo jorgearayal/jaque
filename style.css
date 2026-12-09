@@ -245,3 +245,10 @@ select { width: 100%; background: var(--surface2); border: 1px solid var(--line)
 .tcg-l { font-size: 12px; font-weight: 700; letter-spacing: .04em; text-transform: uppercase; color: var(--muted); }
 .tcg .seg button { min-width: 0; padding: 8px 2px; }
 @media (max-width: 360px) { .tcg { grid-template-columns: 1fr; gap: 4px; } }
+.stat.wide { grid-column: 1 / -1; }
+.catr { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; margin: 8px 0 6px; text-align: center; }
+.catr div { display: flex; flex-direction: column; align-items: center; font-size: 12px; }
+.catr span { color: var(--muted); }
+.catr b { font-size: 22px; font-weight: 800; color: var(--accent); }
+.catr i { font-style: normal; font-size: 11px; color: var(--muted); margin-left: 2px; }
+#rankCat button { font-size: 12px; padding: 7px 2px; min-width: 0; }

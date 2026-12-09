@@ -10,13 +10,27 @@ create table if not exists public.profiles (
   display_name text not null default '',
   avatar_url text,
   rating_bot int not null default 1200,
-  rating_online int not null default 1200,
+  -- rating online por categoría de ritmo (y partidas jugadas en cada una, para el factor K)
+  r_bala int not null default 1200, r_blitz int not null default 1200, r_rapidas int not null default 1200, r_corr int not null default 1200,
+  g_bala int not null default 0, g_blitz int not null default 0, g_rapidas int not null default 0, g_corr int not null default 0,
   bot_games int not null default 0, bot_w int not null default 0, bot_d int not null default 0, bot_l int not null default 0,
   on_games int not null default 0, on_w int not null default 0, on_d int not null default 0, on_l int not null default 0,
   created_at timestamptz not null default now(),
   constraint username_fmt check (username ~ '^[a-zA-Z0-9_]{3,20}$')
 );
 create unique index if not exists profiles_username_lower on public.profiles (lower(username));
+-- migración: de un rating online único a uno por categoría
+alter table public.profiles add column if not exists r_bala int not null default 1200,
+  add column if not exists r_blitz int not null default 1200, add column if not exists r_rapidas int not null default 1200,
+  add column if not exists r_corr int not null default 1200,
+  add column if not exists g_bala int not null default 0, add column if not exists g_blitz int not null default 0,
+  add column if not exists g_rapidas int not null default 0, add column if not exists g_corr int not null default 0;
+do $$ begin
+  if exists (select 1 from information_schema.columns where table_schema = 'public' and table_name = 'profiles' and column_name = 'rating_online') then
+    update public.profiles set r_bala = rating_online, r_blitz = rating_online, r_rapidas = rating_online, r_corr = rating_online;
+    alter table public.profiles drop column rating_online;
+  end if;
+end $$;
 
 -- crea el perfil al registrarse (nombre de usuario provisional único)
 create or replace function public.handle_new_user() returns trigger
@@ -215,30 +229,53 @@ begin
 end $$;
 
 -- amigos (y solicitudes) con su perfil
+drop function if exists public.my_friends();
 create or replace function public.my_friends()
-returns table (id uuid, username text, display_name text, avatar_url text, rating_online int, rating_bot int,
+returns table (id uuid, username text, display_name text, avatar_url text,
+               r_bala int, r_blitz int, r_rapidas int, r_corr int, rating_bot int,
                on_games int, status text, incoming boolean)
 language sql stable security definer set search_path = public as $$
-  select p.id, p.username, p.display_name, p.avatar_url, p.rating_online, p.rating_bot, p.on_games,
+  select p.id, p.username, p.display_name, p.avatar_url, p.r_bala, p.r_blitz, p.r_rapidas, p.r_corr, p.rating_bot, p.on_games,
          f.status, (f.requested_by <> auth.uid() and f.status = 'pending') as incoming
     from friendships f
     join profiles p on p.id = case when f.a = auth.uid() then f.b else f.a end
    where auth.uid() in (f.a, f.b)
-   order by f.status, p.rating_online desc
+   order by f.status, p.username
 $$;
 
 -- ranking entre amigos (incluye al usuario)
+drop function if exists public.friends_ranking();
 create or replace function public.friends_ranking()
-returns table (id uuid, username text, display_name text, avatar_url text, rating_online int, rating_bot int,
-               on_games int, on_w int, on_d int, on_l int, is_me boolean)
+returns table (id uuid, username text, display_name text, avatar_url text,
+               r_bala int, r_blitz int, r_rapidas int, r_corr int, g_bala int, g_blitz int, g_rapidas int, g_corr int,
+               rating_bot int, on_games int, on_w int, on_d int, on_l int, is_me boolean)
 language sql stable security definer set search_path = public as $$
-  select p.id, p.username, p.display_name, p.avatar_url, p.rating_online, p.rating_bot, p.on_games, p.on_w, p.on_d, p.on_l,
+  select p.id, p.username, p.display_name, p.avatar_url, p.r_bala, p.r_blitz, p.r_rapidas, p.r_corr,
+         p.g_bala, p.g_blitz, p.g_rapidas, p.g_corr, p.rating_bot, p.on_games, p.on_w, p.on_d, p.on_l,
          p.id = auth.uid()
     from profiles p
    where p.id = auth.uid()
       or p.id in (select case when f.a = auth.uid() then f.b else f.a end
                     from friendships f where auth.uid() in (f.a, f.b) and f.status = 'accepted')
-   order by p.rating_online desc
+   order by p.r_blitz desc
+$$;
+
+-- ---------------------------------------------------------------- categoría de ritmo
+-- Duración estimada = base + 40 × incremento (como Lichess): < 3 min bala, < 8 min blitz, resto rápidas.
+-- Sin reloj y correspondencia comparten la categoría 'corr'.
+create or replace function public._tc_cat(p_tc text) returns text
+language plpgsql immutable set search_path = public, pg_temp as $$
+declare est int;
+begin
+  if p_tc is null or p_tc = 'none' or p_tc like 'corr-%' then return 'corr'; end if;
+  est := split_part(p_tc, '+', 1)::int * 60 + 40 * split_part(p_tc, '+', 2)::int;
+  if est < 180 then return 'bala'; elsif est < 480 then return 'blitz'; else return 'rapidas'; end if;
+end $$;
+
+create or replace function public._rating(p_user uuid, p_cat text) returns int
+language sql stable security definer set search_path = public as $$
+  select case p_cat when 'bala' then r_bala when 'blitz' then r_blitz when 'rapidas' then r_rapidas else r_corr end
+    from profiles where id = p_user
 $$;
 
 -- ---------------------------------------------------------------- desafíos
@@ -250,8 +287,7 @@ begin
   insert into games (mode, white, black, tc, base_ms, inc_ms, corr_days, white_ms, black_ms,
                      white_rating, black_rating)
   values (p_mode, p_white, p_black, p_tc, t.base_ms, t.inc_ms, t.corr_days, t.base_ms, t.base_ms,
-          (select rating_online from profiles where id = p_white),
-          (select rating_online from profiles where id = p_black))
+          _rating(p_white, _tc_cat(p_tc)), _rating(p_black, _tc_cat(p_tc)))
   returning id into gid;
   return gid;
 end $$;
@@ -367,10 +403,26 @@ begin
   return g;
 end $$;
 
+-- suma el resultado online a la categoría que corresponde (uso interno)
+create or replace function public._apply_online(p_user uuid, p_cat text, p_delta int, p_score numeric) returns void
+language plpgsql security definer set search_path = public as $$
+begin
+  update profiles set
+    r_bala    = case when p_cat = 'bala'    then greatest(100, r_bala + p_delta)    else r_bala end,
+    r_blitz   = case when p_cat = 'blitz'   then greatest(100, r_blitz + p_delta)   else r_blitz end,
+    r_rapidas = case when p_cat = 'rapidas' then greatest(100, r_rapidas + p_delta) else r_rapidas end,
+    r_corr    = case when p_cat = 'corr'    then greatest(100, r_corr + p_delta)    else r_corr end,
+    g_bala = g_bala + (p_cat = 'bala')::int, g_blitz = g_blitz + (p_cat = 'blitz')::int,
+    g_rapidas = g_rapidas + (p_cat = 'rapidas')::int, g_corr = g_corr + (p_cat = 'corr')::int,
+    on_games = on_games + 1, on_w = on_w + (p_score = 1)::int, on_d = on_d + (p_score = 0.5)::int, on_l = on_l + (p_score = 0)::int
+   where id = p_user;
+end $$;
+
 -- cierra la partida y actualiza ratings (uso interno)
 create or replace function public._finish(p_game uuid, p_result text, p_reason text, p_rated boolean) returns void
 language plpgsql security definer set search_path = public as $$
 declare g public.games; pw public.profiles; pb public.profiles; sw numeric; dw int := 0; db int := 0; v_rated boolean;
+        cat text; rw int; rb int; nw int; nb int;
 begin
   select * into g from games where id = p_game for update;
   if g.status <> 'active' then return; end if;
@@ -379,12 +431,15 @@ begin
     select * into pw from profiles where id = g.white for update;
     select * into pb from profiles where id = g.black for update;
     sw := case p_result when '1-0' then 1 when '0-1' then 0 else 0.5 end;
-    dw := _elo_delta(pw.rating_online, pb.rating_online, sw, pw.on_games);
-    db := _elo_delta(pb.rating_online, pw.rating_online, 1 - sw, pb.on_games);
-    update profiles set rating_online = greatest(100, rating_online + dw), on_games = on_games + 1,
-      on_w = on_w + (sw = 1)::int, on_d = on_d + (sw = 0.5)::int, on_l = on_l + (sw = 0)::int where id = g.white;
-    update profiles set rating_online = greatest(100, rating_online + db), on_games = on_games + 1,
-      on_w = on_w + (sw = 0)::int, on_d = on_d + (sw = 0.5)::int, on_l = on_l + (sw = 1)::int where id = g.black;
+    cat := _tc_cat(g.tc);
+    rw := case cat when 'bala' then pw.r_bala when 'blitz' then pw.r_blitz when 'rapidas' then pw.r_rapidas else pw.r_corr end;
+    rb := case cat when 'bala' then pb.r_bala when 'blitz' then pb.r_blitz when 'rapidas' then pb.r_rapidas else pb.r_corr end;
+    nw := case cat when 'bala' then pw.g_bala when 'blitz' then pw.g_blitz when 'rapidas' then pw.g_rapidas else pw.g_corr end;
+    nb := case cat when 'bala' then pb.g_bala when 'blitz' then pb.g_blitz when 'rapidas' then pb.g_rapidas else pb.g_corr end;
+    dw := _elo_delta(rw, rb, sw, nw);
+    db := _elo_delta(rb, rw, 1 - sw, nb);
+    perform _apply_online(g.white, cat, dw, sw);
+    perform _apply_online(g.black, cat, db, 1 - sw);
   end if;
   -- descontar el tiempo del que tenía el turno
   if g.mode = 'online' and g.base_ms is not null and coalesce(array_length(g.sans, 1), 0) >= 1 then
@@ -563,10 +618,11 @@ language sql stable security definer set search_path = public as $$
   select * from profiles where id = auth.uid()
 $$;
 
+drop function if exists public.get_profiles(uuid[]);
 create or replace function public.get_profiles(p_ids uuid[])
-returns table (id uuid, username text, display_name text, avatar_url text, rating_online int)
+returns table (id uuid, username text, display_name text, avatar_url text, r_bala int, r_blitz int, r_rapidas int, r_corr int)
 language sql stable security definer set search_path = public as $$
-  select id, username, display_name, avatar_url, rating_online from profiles where id = any(p_ids)
+  select id, username, display_name, avatar_url, r_bala, r_blitz, r_rapidas, r_corr from profiles where id = any(p_ids)
 $$;
 
 create or replace function public.get_game(p_id uuid) returns public.games
@@ -628,7 +684,7 @@ begin
     delete from seeks where user_id = me;
     return mine.game_id;
   end if;
-  select rating_online into r from profiles where id = me;
+  r := _rating(me, _tc_cat(p_tc));
   waited := coalesce(extract(epoch from now() - mine.created_at)::int, 0);
   select * into opp from seeks s
    where s.user_id <> me and s.tc = p_tc and s.game_id is null and s.last_seen > now() - interval '15 seconds'
@@ -734,7 +790,7 @@ begin
     execute format('grant execute on function %s to authenticated', f.sig);
   end loop;
   for f in select p.oid::regprocedure as sig from pg_proc p join pg_namespace n on n.oid = p.pronamespace
-            where n.nspname = 'public' and p.proname in ('_new_game', '_finish', 'handle_new_user', 'server_move')
+            where n.nspname = 'public' and p.proname in ('_new_game', '_finish', '_apply_online', '_rating', '_tc_cat', 'handle_new_user', 'server_move')
   loop
     execute format('revoke all on function %s from public, anon, authenticated', f.sig);
   end loop;

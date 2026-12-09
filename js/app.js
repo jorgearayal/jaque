@@ -21,6 +21,15 @@ const TCG_ONLINE = grp({ id: 'otros', label: 'Otros', tcs: [
   { id: 'none', label: 'Sin reloj' }, { id: 'corr-1', label: '1 día' }, { id: 'corr-3', label: '3 días' }, { id: 'corr-7', label: '7 días' }] });
 const TCG_SEEK = grp();
 const ALL_TCS = TCG_ONLINE.flatMap((g) => g.tcs);
+// Categorías de rating online (igual que _tc_cat en el servidor: base + 40 × incremento)
+const CATS = [{ id: 'bala', label: 'Bala' }, { id: 'blitz', label: 'Blitz' }, { id: 'rapidas', label: 'Rápidas' }, { id: 'corr', label: 'Correspondencia' }];
+function tcCat(id) {
+  if (!id || id === 'none' || id.startsWith('corr-')) return 'corr';
+  const [m, i] = id.split('+').map(Number); const est = m * 60 + 40 * i;
+  return est < 180 ? 'bala' : est < 480 ? 'blitz' : 'rapidas';
+}
+const catLabel = (c) => (CATS.find((x) => x.id === c) || CATS[3]).label;
+const catShort = (c) => (c === 'corr' ? 'Corresp.' : catLabel(c));
 function tcGroupOf(id) { const g = TC_GROUPS.find((x) => x.tcs.includes(id)); return g ? g.label : ''; }
 const REASONS = {
   mate: 'Jaque mate', stalemate: 'Rey ahogado', repetition: 'Triple repetición', insufficient: 'Material insuficiente',
@@ -102,7 +111,9 @@ function myName() { return loggedIn() && cloud.profile ? cloud.profile.username 
 function ratings() {
   if (loggedIn() && cloud.profile) {
     const p = cloud.profile;
-    return { bot: { r: p.rating_bot, w: p.bot_w, d: p.bot_d, l: p.bot_l }, online: { r: p.rating_online, w: p.on_w, d: p.on_d, l: p.on_l } };
+    const online = { w: p.on_w, d: p.on_d, l: p.on_l };
+    for (const c of CATS) online[c.id] = { r: p['r_' + c.id], g: p['g_' + c.id] };
+    return { bot: { r: p.rating_bot, w: p.bot_w, d: p.bot_d, l: p.bot_l }, online };
   }
   return state.ratings;
 }
@@ -111,7 +122,8 @@ function ratings() {
 function renderChips() {
   const r = ratings();
   $('#chipBot').textContent = 'Bot ' + r.bot.r;
-  $('#chipOnline').textContent = loggedIn() ? 'Online ' + r.online.r : 'Sin cuenta';
+  const c = tcCat(state.lastSetup.seekTc || '5+0');
+  $('#chipOnline').textContent = loggedIn() && r.online[c] ? `${catShort(c)} ${r.online[c].r}` : 'Sin cuenta';
 }
 
 function segment(el, options, current, onPick) {
@@ -176,8 +188,11 @@ function renderHome() {
 function renderStats() {
   const r = ratings();
   $('#stats').innerHTML = `
-    <div class="stat"><div class="muted small">Rating vs bot</div><div class="big">${r.bot.r}</div><div class="small muted">${r.bot.w}G · ${r.bot.d}T · ${r.bot.l}P</div></div>
-    <div class="stat"><div class="muted small">Rating online</div><div class="big">${loggedIn() ? r.online.r : '–'}</div><div class="small muted">${loggedIn() ? `${r.online.w}G · ${r.online.d}T · ${r.online.l}P` : 'requiere cuenta'}</div></div>`;
+    <div class="stat wide"><div class="muted small">Rating vs bot</div><div class="big">${r.bot.r}</div><div class="small muted">${r.bot.w}G · ${r.bot.d}T · ${r.bot.l}P</div></div>
+    <div class="stat wide"><div class="muted small">Ratings online</div>${loggedIn() && r.online.blitz
+      ? `<div class="catr">${CATS.map((c) => `<div><span>${catShort(c.id)}</span><b>${r.online[c.id].r}${r.online[c.id].g < 10 ? '<i title="Provisional: menos de 10 partidas">?</i>' : ''}</b></div>`).join('')}</div>
+         <div class="small muted">${r.online.w}G · ${r.online.d}T · ${r.online.l}P</div>`
+      : '<div class="big">–</div><div class="small muted">requiere cuenta</div>'}</div>`;
 }
 
 function renderAccount() {
@@ -597,9 +612,9 @@ async function endLocal(result, reason) {
   renderChips();
 }
 
-function deltaHtml(pool, d) {
-  const r = ratings()[pool].r;
-  return `Rating ${pool === 'bot' ? 'vs bot' : 'online'}: ${r} <span style="color:${d >= 0 ? 'var(--good)' : '#f08a86'}">(${d >= 0 ? '+' : ''}${d})</span>`;
+function deltaHtml(pool, d, cat) {
+  const r = pool === 'bot' ? ratings().bot.r : (ratings().online[cat] || {}).r;
+  return `Rating ${pool === 'bot' ? 'vs bot' : catLabel(cat).toLowerCase()}: ${r} <span style="color:${d >= 0 ? 'var(--good)' : '#f08a86'}">(${d >= 0 ? '+' : ''}${d})</span>`;
 }
 
 function showEnd(myScore, reason, deltaTxt, rec) {
@@ -759,7 +774,7 @@ async function endFromRow(row) {
     const op = await classify(row.sans).catch(() => null);
     if (op) { rec.opening = op.name; rec.eco = op.eco; rpc('set_opening', { p_game: row.id, p_eco: op.eco, p_name: op.name }).catch(() => {}); }
   }
-  showEnd(myScore, reason, row.rated && delta != null ? deltaHtml('online', delta) : '<span class="muted">Partida sin rating</span>', rec);
+  showEnd(myScore, reason, row.rated && delta != null ? deltaHtml('online', delta, tcCat(row.tc)) : '<span class="muted">Partida sin rating</span>', rec);
   renderChips();
   refreshInbox();
 }
@@ -894,7 +909,7 @@ function renderChallengeTargets(pre) {
   const sel = $('#chTo');
   const cur = pre || sel.value;
   sel.innerHTML = '<option value="">Link abierto (lo envías tú)</option>' +
-    FRIENDS.filter((f) => f.status === 'accepted').map((f) => `<option value="${esc(f.username)}">@${esc(f.username)} (${f.rating_online})</option>`).join('');
+    FRIENDS.filter((f) => f.status === 'accepted').map((f) => `<option value="${esc(f.username)}">@${esc(f.username)}</option>`).join('');
   if (cur) sel.value = cur;
 }
 $('#createCh').onclick = async () => {
@@ -914,12 +929,13 @@ async function joinCode(code) {
 }
 $('#joinBtn').onclick = () => joinCode($('#joinCode').value);
 
+function friendRatings(f) { return ['bala', 'blitz', 'rapidas'].map((c) => `${catShort(c)} ${f['r_' + c]}`).join(' · '); }
 function renderFriends(list) {
   const inc = list.filter((f) => f.incoming), pend = list.filter((f) => f.status === 'pending' && !f.incoming), acc = list.filter((f) => f.status === 'accepted');
   let h = '';
-  if (inc.length) h += '<div class="list-title">Solicitudes</div>' + inc.map((f) => `<div class="litem turn"><div class="grow"><b>@${esc(f.username)}</b><div class="small muted">${f.rating_online} online</div></div>
+  if (inc.length) h += '<div class="list-title">Solicitudes</div>' + inc.map((f) => `<div class="litem turn"><div class="grow"><b>@${esc(f.username)}</b><div class="small muted">${friendRatings(f)}</div></div>
     <button class="btn small primary" data-facc="${f.id}">Aceptar</button><button class="btn small ghost" data-fdec="${f.id}">✕</button></div>`).join('');
-  h += '<div class="list-title">Amigos</div>' + (acc.length ? acc.map((f) => `<div class="litem"><div class="grow"><b>@${esc(f.username)}</b><div class="small muted">${f.rating_online} online · ${f.on_games} partidas</div></div>
+  h += '<div class="list-title">Amigos</div>' + (acc.length ? acc.map((f) => `<div class="litem"><div class="grow"><b>@${esc(f.username)}</b><div class="small muted">${friendRatings(f)} · ${f.on_games} partidas</div></div>
     <button class="btn small primary" data-chal="${esc(f.username)}">Desafiar</button><button class="btn small ghost" data-frem="${f.id}" title="Eliminar">✕</button></div>`).join('') : '<div class="empty">Agrega a tus amigos por su nombre de usuario.</div>');
   if (pend.length) h += '<div class="list-title">Enviadas</div>' + pend.map((f) => `<div class="litem"><div class="grow"><b>@${esc(f.username)}</b><div class="small muted">pendiente</div></div><button class="btn small ghost" data-frem="${f.id}">Cancelar</button></div>`).join('');
   $('#friendItems').innerHTML = h;
@@ -950,19 +966,30 @@ bindSeg($('#friendsSeg'), 'list', (v) => {
   $('#friendsRank').classList.toggle('hidden', v !== 'rank');
   if (v === 'rank') renderRanking();
 });
+let RANK_ROWS = null;
+state.lastSetup.rankCat ||= 'blitz';
 async function renderRanking() {
   try {
-    const rows = await rpc('friends_ranking');
-    $('#friendsRank').innerHTML = `<table class="rank">${rows.map((r, i) => `<tr class="${r.is_me ? 'me' : ''}"><td class="n">${i + 1}</td>
-      <td><b>@${esc(r.username)}</b><div class="small muted">${r.on_w}G · ${r.on_d}T · ${r.on_l}P</div></td><td class="r">${r.rating_online}</td></tr>`).join('')}</table>
-      <p class="muted small">Rating online. Vs bot: ${rows.map((r) => `@${esc(r.username)} ${r.rating_bot}`).join(' · ')}</p>`;
+    RANK_ROWS = await rpc('friends_ranking');
+    drawRanking();
   } catch (e) { $('#friendsRank').innerHTML = `<div class="empty">${esc(errMsg(e))}</div>`; }
+}
+function drawRanking() {
+  const cat = state.lastSetup.rankCat;
+  const rows = [...RANK_ROWS].sort((x, y) => cat === 'bot' ? y.rating_bot - x.rating_bot : y['r_' + cat] - x['r_' + cat]);
+  const val = (r) => (cat === 'bot' ? r.rating_bot : r['r_' + cat]);
+  const sub = (r) => (cat === 'bot' ? 'vs computador' : `${r['g_' + cat]} partida${r['g_' + cat] === 1 ? '' : 's'}${r['g_' + cat] < 10 ? ' · provisional' : ''}`);
+  $('#friendsRank').innerHTML = `<div class="seg" id="rankCat">${[...CATS.map((c) => ({ id: c.id, label: catShort(c.id) })), { id: 'bot', label: 'Bot' }]
+      .map((c) => `<button data-v="${c.id}">${c.label}</button>`).join('')}</div>
+    <table class="rank">${rows.map((r, i) => `<tr class="${r.is_me ? 'me' : ''}"><td class="n">${i + 1}</td>
+      <td><b>@${esc(r.username)}</b><div class="small muted">${sub(r)}</div></td><td class="r">${val(r)}</td></tr>`).join('')}</table>`;
+  bindSeg($('#rankCat'), cat, (v) => { state.lastSetup.rankCat = v; save(); drawRanking(); });
 }
 
 // ---------------------------------------------------------------- búsqueda de rival
 let SEEK = null;
 state.lastSetup.seekTc ||= '5+0';
-state.lastSetup.seekTc = tcPicker($('#seekTc'), TCG_SEEK, state.lastSetup.seekTc, (v) => { if (SEEK) { $$('#seekTc button[data-v]').forEach((b) => b.classList.toggle('on', b.dataset.v === SEEK.tc)); return; } state.lastSetup.seekTc = v; save(); seekCountsText().then((t) => { if (!SEEK) $('#seekInfo').textContent = t; }); });
+state.lastSetup.seekTc = tcPicker($('#seekTc'), TCG_SEEK, state.lastSetup.seekTc, (v) => { if (SEEK) { $$('#seekTc button[data-v]').forEach((b) => b.classList.toggle('on', b.dataset.v === SEEK.tc)); return; } state.lastSetup.seekTc = v; save(); renderChips(); seekCountsText().then((t) => { if (!SEEK) $('#seekInfo').textContent = t; }); });
 async function seekCountsText() {
   try { const rows = await rpc('seek_counts'); const n = (rows.find((r) => r.tc === state.lastSetup.seekTc) || {}).n || 0; return n ? `${n} jugador${n > 1 ? 'es' : ''} buscando ${state.lastSetup.seekTc} ahora` : ''; } catch { return ''; }
 }
