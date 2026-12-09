@@ -302,3 +302,24 @@ select { width: 100%; background: var(--surface2); border: 1px solid var(--line)
 .visopts .btn { font-size: 20px; font-weight: 700; }
 .visopts .btn.ok { background: var(--good); color: #111; } .visopts .btn.bad { background: var(--bad); }
 .center { text-align: center; }
+.pzstats { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin: 8px 0 14px; text-align: center; }
+.pzstats div { background: var(--surface); border: 1px solid var(--line); border-radius: 12px; padding: 10px 4px; display: flex; flex-direction: column; }
+.pzstats b { font-size: 22px; color: var(--accent); }
+.pzstats i { font-style: normal; font-size: 13px; color: var(--muted); }
+.pzstats span { font-size: 11px; color: var(--muted); }
+.pzmsg { min-height: 42px; margin: 8px 0; padding: 10px 12px; border-radius: 10px; background: var(--surface); font-size: 14px; text-align: center; }
+.pzmsg.good { background: rgba(127,176,105,.18); } .pzmsg.bad { background: rgba(217,83,79,.18); }
+.pzbar { display: flex; gap: 8px; justify-content: center; margin-top: 12px; flex-wrap: wrap; }
+.card h3 { margin: 0 0 8px; font-size: 15px; }
+.spark { width: 100%; height: 70px; margin: 2px 0 10px; }
+.spark .sl { font-size: 9px; fill: var(--muted); }
+.oprow { display: flex; justify-content: space-between; gap: 8px; padding: 5px 0; border-bottom: 1px solid var(--line); font-size: 13px; }
+.oprow span:first-child { flex: 1; } .oprow b.up { color: var(--good); } .oprow b.down { color: var(--bad); }
+.phrow { display: grid; grid-template-columns: 90px 1fr 28px; align-items: center; gap: 8px; font-size: 13px; margin: 4px 0; }
+.phbar { height: 8px; background: var(--line); border-radius: 4px; overflow: hidden; } .phbar i { display: block; height: 100%; background: var(--bad); }
+.achs { display: grid; gap: 8px; }
+.ach { display: flex; gap: 12px; align-items: center; padding: 10px 12px; border-radius: 12px; background: var(--surface); border: 1px solid var(--line); opacity: .55; }
+.ach.done { opacity: 1; border-color: var(--accent); }
+.ach .ai { font-size: 26px; width: 34px; text-align: center; filter: grayscale(1); } .ach.done .ai { filter: none; }
+.ach .am { flex: 1; display: flex; flex-direction: column; } .ach small { color: var(--muted); font-size: 12px; } .ach .ad { color: var(--good); }
+.aprog { height: 5px; background: var(--line); border-radius: 3px; margin: 5px 0 2px; overflow: hidden; } .aprog i { display: block; height: 100%; background: var(--accent); }

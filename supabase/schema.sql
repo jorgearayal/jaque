@@ -768,6 +768,55 @@ language sql stable security definer set search_path = public as $$
   select tc, count(*)::int from seeks where game_id is null and user_id <> auth.uid() and last_seen > now() - interval '15 seconds' group by tc
 $$;
 
+-- ---------------------------------------------------------------- problemas (puzzles)
+alter table public.profiles add column if not exists pz_r int not null default 1200,
+  add column if not exists pz_g int not null default 0, add column if not exists pz_ok int not null default 0,
+  add column if not exists pz_best_run int not null default 0;
+create table if not exists public.puzzle_attempts (
+  user_id uuid not null references public.profiles(id) on delete cascade,
+  puzzle_id text not null check (length(puzzle_id) <= 40),
+  ok boolean not null,
+  rating_before int, delta int,
+  created_at timestamptz not null default now(),
+  primary key (user_id, puzzle_id)
+);
+alter table public.puzzle_attempts enable row level security;
+drop policy if exists puzzle_attempts_read on public.puzzle_attempts;
+create policy puzzle_attempts_read on public.puzzle_attempts for select to authenticated using ((select auth.uid()) = user_id);
+
+-- registra el primer intento de un problema (los siguientes no cambian el rating)
+create or replace function public.record_puzzle(p_id text, p_rating int, p_ok boolean)
+returns json language plpgsql security definer set search_path = public as $$
+declare me uuid := _require_me(); p public.profiles; d int := 0; n int;
+begin
+  if p_rating not between 300 and 3200 then raise exception 'Rating de problema inválido'; end if;
+  select count(*) into n from puzzle_attempts where user_id = me and created_at > now() - interval '1 hour';
+  if n >= 300 then raise exception 'Demasiados problemas seguidos: descansa un rato'; end if;
+  select * into p from profiles where id = me for update;
+  if exists (select 1 from puzzle_attempts where user_id = me and puzzle_id = p_id) then
+    return json_build_object('rating', p.pz_r, 'delta', 0, 'first', false);
+  end if;
+  d := _elo_delta(p.pz_r, p_rating, case when p_ok then 1 else 0 end, p.pz_g);
+  insert into puzzle_attempts (user_id, puzzle_id, ok, rating_before, delta) values (me, p_id, p_ok, p.pz_r, d);
+  update profiles set pz_r = greatest(100, pz_r + d), pz_g = pz_g + 1, pz_ok = pz_ok + p_ok::int where id = me;
+  return json_build_object('rating', greatest(100, p.pz_r + d), 'delta', d, 'first', true);
+end $$;
+
+create or replace function public.record_puzzle_run(p_score int) returns int
+language sql security definer set search_path = public as $$
+  update profiles set pz_best_run = greatest(pz_best_run, least(p_score, 500)) where id = auth.uid() returning pz_best_run
+$$;
+
+-- problemas ya intentados y días con problemas resueltos (hora de Chile), para la racha
+create or replace function public.my_puzzles()
+returns json language sql stable security definer set search_path = public as $$
+  select json_build_object(
+    'ids', coalesce((select json_agg(puzzle_id) from puzzle_attempts where user_id = auth.uid()), '[]'),
+    'days', coalesce((select json_agg(d order by d desc) from (
+      select distinct (created_at at time zone 'America/Santiago')::date d from puzzle_attempts
+       where user_id = auth.uid() and ok and created_at > now() - interval '400 days') x), '[]'))
+$$;
+
 -- ---------------------------------------------------------------- notificaciones push
 create table if not exists public.push_subs (
   endpoint text primary key,
@@ -834,7 +883,7 @@ begin
               'create_challenge', 'accept_challenge', 'decline_challenge', 'finish_game', 'offer_draw', 'delete_my_account',
               'find_match', 'cancel_seek', 'seek_counts', 'save_push_sub', 'delete_push_sub',
               'answer_draw', 'offer_rematch', 'record_bot_game', 'import_bot_game', 'save_analysis',
-              'set_opening', 'my_profile', 'my_stats', 'get_profiles', 'get_game', 'my_games', 'my_active_games', 'my_challenges', 'server_time')
+              'set_opening', 'my_profile', 'my_stats', 'record_puzzle', 'record_puzzle_run', 'my_puzzles', 'get_profiles', 'get_game', 'my_games', 'my_active_games', 'my_challenges', 'server_time')
   loop
     execute format('revoke all on function %s from public, anon', f.sig);
     execute format('grant execute on function %s to authenticated', f.sig);

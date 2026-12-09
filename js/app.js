@@ -716,6 +716,7 @@ async function endLocal(result, reason) {
   }
   G.record = rec;
   renderChips();
+  window.dispatchEvent(new CustomEvent('jaque:game'));
 }
 
 function deltaHtml(pool, d, cat) {
@@ -1096,6 +1097,526 @@ function visFinish() {
   $('#visAgain').onclick = () => startVision(k);
   $('#visMenu').onclick = () => { VIS = null; renderVision(); };
 }
+
+// ---------------------------------------------------------------- tablero de problemas (común a Problemas y Mis errores)
+// p = { id, fen, moves:[uci…], opp:true si moves[0] es la jugada del rival que se anima primero }
+let PZ = null, pzCg = null;
+window.__jaque = { get PZ() { return PZ; } };   // para pruebas automáticas
+function pzBoard() {
+  const el = $('#pzBoard');
+  if (pzCg && pzCg.__el === el) return pzCg;
+  pzCg = Chessground(el, {
+    animation: { duration: 220 }, highlight: { lastMove: true, check: true },
+    movable: { free: false, showDests: true, events: { after: (o, d) => pzUserMove(o, d) } },
+    draggable: { showGhost: true }, drawable: { enabled: true },
+  });
+  pzCg.__el = el;
+  return pzCg;
+}
+function pzSync(lastUci) {
+  const c = PZ.chess;
+  const mine = !PZ.done && !PZ.busy && c.turn() === PZ.color;
+  pzCg.set({
+    fen: c.fen(), turnColor: colorName(c.turn()), orientation: colorName(PZ.color),
+    lastMove: lastUci ? [lastUci.slice(0, 2), lastUci.slice(2, 4)] : undefined,
+    check: c.isCheck() ? colorName(c.turn()) : false,
+    movable: { color: mine ? colorName(PZ.color) : undefined, dests: mine ? dests(c) : new Map() },
+  });
+}
+function pzPlay(uci) {
+  const m = PZ.chess.move({ from: uci.slice(0, 2), to: uci.slice(2, 4), promotion: uci[4] || 'q' });
+  moveSound(m, PZ.chess);
+  return m;
+}
+// arranca un problema dentro de `host` (debe contener #pzBoard, #pzMsg y #pzBar); cb(ok) al resolverse o fallar la primera vez
+function startPuzzle(p, cb) {
+  const c = new Chess(p.fen);
+  PZ = { p, chess: c, step: 0, failed: false, done: false, busy: !!p.opp, cb, reported: false, hints: 0 };
+  PZ.color = p.opp ? (c.turn() === 'w' ? 'b' : 'w') : c.turn();
+  pzBoard().cancelMove?.();
+  pzSync();
+  pzMsg(`${PZ.color === 'w' ? 'Juegan blancas' : 'Juegan negras'}: ${p.mate ? `mate en ${p.n}` : 'encuentra la mejor jugada'}`);
+  if (p.opp) setTimeout(() => { if (PZ && PZ.p === p) { const u = p.moves[0]; pzPlay(u); PZ.step = 1; PZ.busy = false; pzSync(u); } }, 650);
+}
+function pzMsg(t, cls = '') { const el = $('#pzMsg'); if (el) { el.innerHTML = t; el.className = 'pzmsg ' + cls; } }
+function pzReport(ok) { if (PZ.reported) return; PZ.reported = true; PZ.cb?.(ok); }
+function pzUserMove(from, to) {
+  if (!PZ || PZ.done) return;
+  const exp = PZ.p.moves[PZ.step];
+  let uci = from + to;
+  const piece = PZ.chess.get(from);
+  if (piece && piece.type === 'p' && (to[1] === '8' || to[1] === '1')) uci += exp && exp.startsWith(uci) && exp[4] ? exp[4] : 'q';
+  const test = new Chess(PZ.chess.fen());
+  let mv; try { mv = test.move({ from, to, promotion: uci[4] }); } catch { pzSync(); return; }
+  const ok = uci === exp || (exp && uci.slice(0, 4) === exp.slice(0, 4) && !exp[4]) || test.isCheckmate();
+  if (!ok) {
+    PZ.failed = true;
+    beep(180, 0.12, 'square', 0.12); vibrate(60);
+    pzCg.set({ drawable: { autoShapes: [{ orig: from, dest: to, brush: 'red' }] } });
+    setTimeout(() => { if (PZ && !PZ.done) { pzCg.set({ drawable: { autoShapes: [] } }); pzSync(PZ.lastUci); } }, 700);
+    pzMsg(`<b>${fig(mv.san)}</b> no es. Intenta otra vez o mira la solución.`, 'bad');
+    pzReport(false);
+    renderPzBar();
+    return;
+  }
+  pzPlay(uci); PZ.step++; PZ.lastUci = uci;
+  if (test.isCheckmate() || PZ.step >= PZ.p.moves.length) return pzSolved();
+  PZ.busy = true; pzSync(uci);
+  pzMsg('¡Bien! Sigue…', 'good');
+  setTimeout(() => {
+    if (!PZ || PZ.done) return;
+    const r = PZ.p.moves[PZ.step]; pzPlay(r); PZ.step++; PZ.lastUci = r; PZ.busy = false; pzSync(r);
+  }, 450);
+}
+function pzSolved() {
+  PZ.done = true; pzSync(PZ.lastUci);
+  beep(660, 0.12, 'sine', 0.18); vibrate([20, 30, 20]);
+  pzMsg(PZ.failed ? 'Resuelto (con un error antes).' : '¡Resuelto!', 'good');
+  pzReport(!PZ.failed && !PZ.hints);
+  renderPzBar();
+}
+function pzShowSolution() {
+  if (!PZ) return;
+  pzMsg('Solución:', '');
+  PZ.done = true; PZ.busy = true;
+  pzReport(false);
+  const rest = PZ.p.moves.slice(PZ.step);
+  let i = 0;
+  const tick = () => { if (!PZ || i >= rest.length) { if (PZ) { PZ.busy = false; pzSync(PZ.lastUci); renderPzBar(); } return; } pzPlay(rest[i]); PZ.lastUci = rest[i]; pzSync(rest[i]); i++; setTimeout(tick, 650); };
+  tick();
+}
+function pzHint() {
+  if (!PZ || PZ.done) return;
+  const exp = PZ.p.moves[PZ.step];
+  PZ.hints++;
+  pzCg.set({ drawable: { autoShapes: [{ orig: exp.slice(0, 2), brush: 'blue' }] } });
+  pzMsg('Pista: mueve esa pieza. (Con pista no cuenta como resuelto)', '');
+  pzReport(false);
+}
+function renderPzBar() { PZ?.renderBar?.(); }
+
+// ---------------------------------------------------------------- problemas
+state.pz ||= { r: 1200, g: 0, ok: 0, ids: {}, days: [], bestRun: 0 };
+let PUZZLES = null;
+const loadPuzzles = () => (PUZZLES ||= fetch('vendor/puzzles.json').then((r) => r.json()));
+const todayKey = (d = new Date()) => d.toLocaleDateString('en-CA', { timeZone: 'America/Santiago' });
+function pzStreak() {
+  const days = new Set(state.pz.days);
+  let n = 0; const d = new Date();
+  if (!days.has(todayKey(d))) d.setDate(d.getDate() - 1);   // la racha sigue viva hasta que termine hoy
+  while (days.has(todayKey(d))) { n++; d.setDate(d.getDate() - 1); }
+  return n;
+}
+function pzRating() { return loggedIn() && cloud.profile && cloud.profile.pz_r != null ? { r: cloud.profile.pz_r, g: cloud.profile.pz_g } : { r: state.pz.r, g: state.pz.g }; }
+async function syncPuzzles() {
+  if (!loggedIn()) return;
+  try {
+    const d = await rpc('my_puzzles');
+    for (const id of d.ids || []) state.pz.ids[id] = 1;
+    state.pz.days = [...new Set([...(d.days || []), ...state.pz.days])].sort().reverse().slice(0, 400);
+    save();
+  } catch {}
+}
+function dailyPuzzle(list) {
+  const pool = list.filter((p) => p.r >= 1000 && p.r <= 1800);
+  const day = Math.floor(Date.parse(todayKey() + 'T12:00:00Z') / DAY);
+  return pool[(day * 7919) % pool.length];
+}
+function nextRated(list) {
+  const { r } = pzRating();
+  for (const w of [100, 200, 350, 600, 3000]) {
+    const c = list.filter((p) => !state.pz.ids[p.id] && Math.abs(p.r - r) <= w);
+    if (c.length) return c[Math.floor(Math.random() * c.length)];
+  }
+  return list[Math.floor(Math.random() * list.length)];
+}
+async function recordPuzzle(p, ok) {
+  const first = !state.pz.ids[p.id];
+  state.pz.ids[p.id] = 1;
+  if (ok) { const t = todayKey(); if (!state.pz.days.includes(t)) state.pz.days.unshift(t); }
+  let delta = 0;
+  if (loggedIn()) {
+    try { const r = await rpc('record_puzzle', { p_id: p.id, p_rating: p.r, p_ok: ok }); delta = r.delta; await refreshProfile(); } catch {}
+  } else if (first) {
+    const s = state.pz;
+    const exp = 1 / (1 + Math.pow(10, (p.r - s.r) / 400));
+    delta = Math.round((s.g < 20 ? 40 : 20) * ((ok ? 1 : 0) - exp));
+    s.r = Math.max(100, s.r + delta); s.g++; if (ok) s.ok++;
+  }
+  save();
+  window.dispatchEvent(new CustomEvent('jaque:puzzle', { detail: { id: p.id, ok, delta } }));
+  return delta;
+}
+
+async function renderPuzzles(view = 'menu') {
+  const list = await loadPuzzles();
+  if (view === 'menu') syncPuzzles().then(() => { if ($('#pzMenu')) drawPzMenu(list); });
+  if (view === 'menu') return drawPzMenu(list);
+}
+TAB_HOOKS.puzzles = () => renderPuzzles();
+function drawPzMenu(list) {
+  const { r, g } = pzRating();
+  const daily = dailyPuzzle(list);
+  const dailyDone = !!state.pz.ids[daily.id];
+  const streak = pzStreak();
+  $('#puzzlesBody').innerHTML = `<div id="pzMenu">
+    <h2>Problemas</h2>
+    <div class="pzstats">
+      <div><b>${r}${g < 10 ? '<i>?</i>' : ''}</b><span>rating</span></div>
+      <div><b>🔥 ${streak}</b><span>${streak === 1 ? 'día seguido' : 'días seguidos'}</span></div>
+      <div><b>${Math.max(state.pz.bestRun || 0, cloud.profile?.pz_best_run || 0)}</b><span>mejor racha</span></div>
+    </div>
+    <div class="hub">
+      <button class="hubcard wide" data-pz="daily"><span class="hi">📅</span><b>Problema del día ${dailyDone ? '✓' : ''}</b><small>${dailyDone ? 'Ya lo hiciste hoy. Vuelve mañana para mantener la racha.' : 'Resuélvelo para mantener tu racha de días'}</small></button>
+      <button class="hubcard" data-pz="rated"><span class="hi">📈</span><b>Con rating</b><small>Problemas a tu nivel; sube o baja tu rating</small></button>
+      <button class="hubcard" data-pz="run"><span class="hi">⚡</span><b>Racha</b><small>Cada vez más difíciles; un error y se acaba</small></button>
+    </div>
+    <p class="muted small">${list.length} problemas sacados de partidas reales de maestros (clásicos y torneos chilenos), verificados con Stockfish. La racha de días cuenta cualquier problema resuelto.</p>
+  </div>`;
+  $('#puzzlesBody').onclick = (e) => { const b = e.target.closest('[data-pz]'); if (b) pzSession(b.dataset.pz, list); };
+}
+function pzLayout(title) {
+  $('#puzzlesBody').innerHTML = `<div class="row between"><h2 style="margin:0">${title}</h2><span class="muted small" id="pzInfo"></span></div>
+    <div class="pzmsg" id="pzMsg"></div>
+    <div class="boardbox small"><div id="pzBoard" class="board"></div></div>
+    <div class="muted small center" id="pzSrc" style="margin-top:6px"></div>
+    <div class="pzbar" id="pzBar"></div>`;
+  pzCg = null;
+}
+function pzSession(kind, list) {
+  const sess = { kind, run: 0, lives: 1, seen: new Set() };
+  const title = { daily: 'Problema del día', rated: 'Con rating', run: 'Racha' }[kind];
+  pzLayout(title);
+  const pick = () => {
+    if (kind === 'daily') return dailyPuzzle(list);
+    if (kind === 'rated') return nextRated(list);
+    const target = 700 + sess.run * 90;
+    const c = list.filter((p) => !sess.seen.has(p.id) && Math.abs(p.r - target) <= 150);
+    const pool = c.length ? c : list.filter((p) => !sess.seen.has(p.id));
+    return pool[Math.floor(Math.random() * pool.length)];
+  };
+  const next = () => {
+    const p = pick(); sess.seen.add(p.id);
+    $('#pzSrc').textContent = `De ${p.src}`;
+    $('#pzInfo').textContent = kind === 'run' ? `Resueltos: ${sess.run}` : `Problema ${p.r}`;
+    startPuzzle(p, async (ok) => {
+      if (kind === 'run') {
+        if (ok) { sess.run++; $('#pzInfo').textContent = `Resueltos: ${sess.run}`; }
+        else {
+          const prev = Math.max(state.pz.bestRun || 0, cloud.profile?.pz_best_run || 0);
+          if (sess.run > (state.pz.bestRun || 0)) { state.pz.bestRun = sess.run; save(); }
+          if (loggedIn()) rpc('record_puzzle_run', { p_score: sess.run }).then(refreshProfile).catch(() => {});
+          window.dispatchEvent(new CustomEvent('jaque:run', { detail: { score: sess.run } }));
+          pzMsg(`Se acabó la racha: <b>${sess.run}</b>${sess.run > prev ? ' · ¡nuevo récord!' : ''}`, 'bad');
+          sess.over = true;
+        }
+        renderPzBar();
+        return;
+      }
+      const d = await recordPuzzle(p, ok);
+      $('#pzInfo').innerHTML = `Problema ${p.r} · tu rating ${pzRating().r} ${d ? `<b style="color:${d > 0 ? 'var(--good)' : 'var(--bad)'}">${d > 0 ? '+' : ''}${d}</b>` : ''}`;
+    });
+    PZ.renderBar = () => {
+      const bar = $('#pzBar'); if (!bar) return;
+      const solved = PZ.done;
+      bar.innerHTML = solved || sess.over
+        ? `${kind === 'daily' ? '' : `<button class="btn primary" id="pzNext">${sess.over ? 'Empezar otra racha' : 'Siguiente'}</button>`}<button class="btn" id="pzMenuBtn">Menú</button>`
+        : `<button class="btn" id="pzHint">Pista</button><button class="btn" id="pzSol">Ver solución</button><button class="btn" id="pzMenuBtn">Menú</button>`;
+      $('#pzNext') && ($('#pzNext').onclick = () => { if (sess.over) { sess.run = 0; sess.over = false; sess.seen.clear(); } next(); });
+      $('#pzHint') && ($('#pzHint').onclick = pzHint);
+      $('#pzSol') && ($('#pzSol').onclick = () => { if (kind === 'run' && !PZ.reported) { PZ.cb(false); PZ.reported = true; } pzShowSolution(); });
+      $('#pzMenuBtn').onclick = () => { PZ = null; renderPuzzles(); };
+    };
+    PZ.renderBar();
+  };
+  next();
+}
+
+// ---------------------------------------------------------------- mis errores
+state.mist ||= {};   // key -> { ok, tries, due }
+let MIST_GAMES = null;
+async function myGamesForMistakes() {
+  let games = state.games.filter((g) => !g.practice && g.mode !== 'local' && g.sans?.length >= 10);
+  if (loggedIn()) {
+    try {
+      const rows = await rpc('my_games', { p_limit: 150 });
+      await loadProfiles(rows.flatMap((r) => [r.white, r.black]));
+      const cloudRecs = rows.map(rowToRec);
+      const ids = new Set(cloudRecs.map((r) => r.id));
+      games = [...cloudRecs, ...games.filter((g) => !g.cloudId || !ids.has(g.cloudId))];
+    } catch {}
+  }
+  return games.sort((x, y) => y.date - x.date);
+}
+function mistakesFrom(games) {
+  const out = [];
+  for (const g of games) {
+    const an = g.analysis; if (!an || !an.moves) continue;
+    an.moves.forEach((m, i) => {
+      const side = i % 2 === 0 ? 'w' : 'b';
+      if (side !== g.myColor || !m.best || (m.cls !== 'blunder' && m.cls !== 'mistake')) return;
+      const c = new Chess();
+      for (let k = 0; k < i - 1; k++) c.move(g.sans[k]);
+      let opp = null;
+      if (i >= 1) { const mv = c.move(g.sans[i - 1]); opp = mv.from + mv.to + (mv.promotion || ''); c.undo(); }
+      const key = `${g.cloud ? g.id : g.cloudId || g.id}:${i}`;
+      out.push({ id: 'm:' + key, key, fen: c.fen(), moves: opp ? [opp, m.best] : [m.best], opp: !!opp, n: 1,
+        played: g.sans[i], cls: m.cls, game: g, ply: i, date: g.date });
+    });
+  }
+  return out;
+}
+async function renderMistakes() {
+  $('#mistakesBody').innerHTML = '<h2>Mis errores</h2><div class="muted">Cargando tus partidas…</div>';
+  MIST_GAMES = await myGamesForMistakes();
+  drawMistakes();
+}
+TAB_HOOKS.mistakes = renderMistakes;
+function drawMistakes() {
+  const games = MIST_GAMES || [];
+  const all = mistakesFrom(games);
+  const now = Date.now();
+  const due = all.filter((x) => { const s = state.mist[x.key]; return !s || (!s.ok && true) || (s.due && s.due <= now); });
+  const fresh = due.filter((x) => !state.mist[x.key]);
+  const fixed = all.filter((x) => state.mist[x.key]?.ok).length;
+  const pending = games.filter((g) => !g.analysis).slice(0, 10);
+  $('#mistakesBody').innerHTML = `<h2>Mis errores</h2>
+    <div class="pzstats">
+      <div><b>${all.length}</b><span>errores encontrados</span></div>
+      <div><b>${due.length}</b><span>para repasar</span></div>
+      <div><b>${fixed}</b><span>corregidos</span></div>
+    </div>
+    <p class="muted small">Cada error grave o error tuyo en partidas analizadas se vuelve un ejercicio: la posición justo antes, para que encuentres la jugada buena. Lo que aciertas vuelve en unos días; lo que fallas, enseguida.</p>
+    ${due.length ? `<button class="btn primary big" id="mistGo">Repasar ${Math.min(due.length, 10)} ${fresh.length ? `(${fresh.length} nuevos)` : ''}</button>` : `<div class="empty">${all.length ? 'Nada pendiente por hoy. ¡Bien!' : 'Aún no hay errores: analiza partidas para encontrarlos.'}</div>`}
+    ${pending.length ? `<button class="btn big" id="mistAnalyze" style="margin-top:10px">Analizar mis ${pending.length} últimas partidas sin análisis</button><div class="muted small center" id="mistProg"></div>` : ''}`;
+  $('#mistGo') && ($('#mistGo').onclick = () => mistakesSession(due.sort((x, y) => (state.mist[x.key] ? 1 : 0) - (state.mist[y.key] ? 1 : 0) || y.date - x.date).slice(0, 10)));
+  $('#mistAnalyze') && ($('#mistAnalyze').onclick = async () => {
+    const btn = $('#mistAnalyze'); btn.disabled = true;
+    for (let i = 0; i < pending.length; i++) {
+      const g = pending[i];
+      try {
+        await analyzeRec(g, (p) => { $('#mistProg').textContent = `Partida ${i + 1} de ${pending.length}: ${Math.round(p * 100)}%`; });
+      } catch (e) { console.warn(e); }
+      if (!$('#mistProg')) return;   // salió de la pantalla
+    }
+    drawMistakes();
+  });
+}
+function mistakesSession(items) {
+  let i = 0, okN = 0;
+  $('#mistakesBody').innerHTML = `<div class="row between"><h2 style="margin:0">Mis errores</h2><span class="muted small" id="pzInfo"></span></div>
+    <div class="pzmsg" id="pzMsg"></div>
+    <div class="boardbox small"><div id="pzBoard" class="board"></div></div>
+    <div class="muted small center" id="pzSrc" style="margin-top:6px"></div>
+    <div class="pzbar" id="pzBar"></div>`;
+  pzCg = null;
+  const next = () => {
+    if (i >= items.length) {
+      $('#pzMsg').innerHTML = `Listo: ${okN} de ${items.length} correctos.`;
+      $('#pzBar').innerHTML = '<button class="btn primary" id="mistBack">Volver</button>';
+      $('#mistBack').onclick = drawMistakes;
+      return;
+    }
+    const x = items[i++];
+    const g = x.game;
+    $('#pzInfo').textContent = `${i} / ${items.length}`;
+    $('#pzSrc').innerHTML = `${new Date(g.date).toLocaleDateString('es-CL', { day: '2-digit', month: 'short' })} vs ${esc(g.opp?.name || '')} · jugaste <b>${fig(x.played)}</b> (${x.cls === 'blunder' ? 'error grave' : 'error'})`;
+    startPuzzle(x, (ok) => {
+      const s = (state.mist[x.key] ||= { tries: 0, ok: false, streak: 0 });
+      s.tries++;
+      if (ok) { okN++; s.ok = true; s.streak = (s.streak || 0) + 1; s.due = Date.now() + Math.min(30, 2 ** s.streak) * DAY; }
+      else { s.ok = false; s.streak = 0; s.due = Date.now(); }
+      save();
+      window.dispatchEvent(new CustomEvent('jaque:mistake', { detail: { ok } }));
+    });
+    pzMsg(`${PZ.color === 'w' ? 'Juegas con blancas' : 'Juegas con negras'}: ¿cuál era la buena?`);
+    PZ.renderBar = () => {
+      $('#pzBar').innerHTML = PZ.done
+        ? `<button class="btn primary" id="mistNext">Siguiente</button><button class="btn" id="mistAna">Ver partida</button>`
+        : `<button class="btn" id="pzHint">Pista</button><button class="btn" id="pzSol">Ver solución</button><button class="btn" id="mistStop">Terminar</button>`;
+      $('#mistNext') && ($('#mistNext').onclick = next);
+      $('#mistAna') && ($('#mistAna').onclick = () => { openAnalysis(g, 'mistakes'); A.ply = x.ply; gotoPly(x.ply); });
+      $('#pzHint') && ($('#pzHint').onclick = pzHint);
+      $('#pzSol') && ($('#pzSol').onclick = pzShowSolution);
+      $('#mistStop') && ($('#mistStop').onclick = () => { PZ = null; drawMistakes(); });
+    };
+    PZ.renderBar();
+  };
+  next();
+}
+
+// ---------------------------------------------------------------- informe de mi juego
+const famOf = (op) => (op ? String(op).split(':')[0].trim() : null);
+function phaseAt(sans, ply) {
+  // fase por material en la posición: apertura (≤ jugada 12), final (poco material), medio juego (resto)
+  if (ply <= 24) return 'apertura';
+  const c = new Chess(); for (let i = 0; i < ply && i < sans.length; i++) c.move(sans[i]);
+  let mat = 0; for (const row of c.board()) for (const sq of row) if (sq && sq.type !== 'k' && sq.type !== 'p') mat += VAL[sq.type];
+  return mat <= 26 ? 'final' : 'medio';
+}
+function sparkline(points, w = 300, h = 70) {
+  if (points.length < 2) return '<div class="muted small">Faltan partidas para el gráfico.</div>';
+  const ys = points.map((p) => p.r), y0 = Math.min(...ys) - 10, y1 = Math.max(...ys) + 10;
+  const X = (i) => 26 + (i / (points.length - 1)) * (w - 32), Y = (r) => h - 4 - ((r - y0) / (y1 - y0 || 1)) * (h - 8);
+  const d = points.map((p, i) => `${i ? 'L' : 'M'}${X(i).toFixed(1)},${Y(p.r).toFixed(1)}`).join('');
+  return `<svg viewBox="0 0 ${w} ${h}" class="spark"><path d="${d}" fill="none" stroke="var(--accent)" stroke-width="2" stroke-linejoin="round"/>
+    <text x="4" y="12" class="sl">${Math.max(...ys)}</text><text x="4" y="${h - 4}" class="sl">${Math.min(...ys)}</text>
+    <circle cx="${X(points.length - 1)}" cy="${Y(points.at(-1).r)}" r="3.5" fill="var(--accent)"/></svg>`;
+}
+async function renderReport() {
+  const el = $('#reportBody');
+  el.innerHTML = '<h2>Informe de mi juego</h2><div class="muted">Calculando…</div>';
+  const games = (await myGamesForMistakes()).filter((g) => g.mode !== 'local' && !g.practice && g.result);
+  if (!games.length) { el.innerHTML = '<h2>Informe de mi juego</h2><div class="empty">Juega algunas partidas y aquí verás tu progreso.</div>'; return; }
+  const sc = (arr) => (arr.length ? Math.round((arr.reduce((s, g) => s + g.myScore, 0) / arr.length) * 100) : null);
+  // 1) rating en el tiempo por categoría
+  const rated = games.filter((g) => g.rated && g.ratingBefore).sort((x, y) => x.date - y.date);
+  const series = [];
+  for (const pool of ['online', 'bot']) for (const c of CATS) {
+    const pts = rated.filter((g) => (pool === 'bot' ? g.mode === 'bot' : g.mode !== 'bot') && tcCat(g.tc) === c.id).map((g) => ({ t: g.date, r: g.ratingBefore + (g.delta || 0) }));
+    if (pts.length >= 2) series.push({ label: `${pool === 'bot' ? 'Vs computador' : 'Online'} · ${catShort(c.id).toLowerCase()}`, pts, n: pts.length });
+  }
+  series.sort((x, y) => y.n - x.n);
+  // 2) aperturas
+  const byOp = {};
+  for (const g of games) { const f = famOf(g.opening); if (!f) continue; const k = f + '|' + g.myColor; (byOp[k] ||= { fam: f, color: g.myColor, games: [] }).games.push(g); }
+  const ops = Object.values(byOp).filter((o) => o.games.length >= 2).map((o) => ({ ...o, n: o.games.length, pct: sc(o.games) })).sort((x, y) => y.n - x.n);
+  const best = [...ops].sort((x, y) => y.pct - x.pct || y.n - x.n).slice(0, 3);
+  const worst = [...ops].sort((x, y) => x.pct - y.pct || y.n - x.n).filter((o) => o.pct < 50).slice(0, 3);
+  // 3) dónde se pierden las partidas y dónde están los errores
+  const lost = games.filter((g) => g.myScore === 0);
+  const lostPh = { apertura: 0, medio: 0, final: 0 };
+  for (const g of lost) lostPh[phaseAt(g.sans, g.sans.length)]++;
+  const errPh = { apertura: 0, medio: 0, final: 0 }; let analyzed = 0;
+  for (const g of games) {
+    if (!g.analysis?.moves) continue; analyzed++;
+    g.analysis.moves.forEach((m, i) => { if ((i % 2 === 0 ? 'w' : 'b') === g.myColor && (m.cls === 'blunder' || m.cls === 'mistake')) errPh[phaseAt(g.sans, i)]++; });
+  }
+  // 4) reloj
+  const timed = games.filter((g) => parseTc(g.tc)?.base);
+  const onTime = timed.filter((g) => g.myScore === 0 && /tiempo/i.test(g.reason || ''));
+  const byCatTime = CATS.slice(0, 3).map((c) => { const gs = timed.filter((g) => tcCat(g.tc) === c.id); const t = gs.filter((g) => g.myScore === 0 && /tiempo/i.test(g.reason || '')).length; return { c, n: gs.length, t }; }).filter((x) => x.n);
+  // 5) colores y precisión
+  const W = games.filter((g) => g.myColor === 'w'), B = games.filter((g) => g.myColor === 'b');
+  const accs = games.filter((g) => g.acc != null).sort((x, y) => x.date - y.date);
+  const accAvg = (arr) => (arr.length ? Math.round(arr.reduce((s, g) => s + g.acc, 0) / arr.length) : null);
+  const half = Math.floor(accs.length / 2);
+  const phBars = (o) => { const tot = Object.values(o).reduce((s, x) => s + x, 0) || 1;
+    return Object.entries(o).map(([k, v]) => `<div class="phrow"><span>${k === 'medio' ? 'medio juego' : k}</span><div class="phbar"><i style="width:${(v / tot) * 100}%"></i></div><b>${v}</b></div>`).join(''); };
+  const opRow = (o) => `<div class="oprow"><span>${o.color === 'w' ? '♔' : '♚'} ${esc(o.fam)}</span><span class="muted">${o.n} part.</span><b class="${o.pct >= 50 ? 'up' : 'down'}">${o.pct}%</b></div>`;
+  el.innerHTML = `<h2>Informe de mi juego</h2>
+    <div class="pzstats">
+      <div><b>${games.length}</b><span>partidas</span></div>
+      <div><b>${sc(W) ?? '–'}%</b><span>con blancas</span></div>
+      <div><b>${sc(B) ?? '–'}%</b><span>con negras</span></div>
+    </div>
+    <div class="card"><h3>Rating en el tiempo</h3>${series.slice(0, 4).map((s) => `<div class="muted small">${s.label} · ${s.n} partidas</div>${sparkline(s.pts)}`).join('') || '<div class="muted small">Necesitas al menos 2 partidas con rating en un mismo ritmo.</div>'}</div>
+    <div class="card"><h3>Aperturas</h3>
+      ${ops.length ? `<div class="muted small">Mejores</div>${best.map(opRow).join('')}
+      ${worst.length ? `<div class="muted small" style="margin-top:8px">Para mejorar</div>${worst.map((o) => opRow(o) + `<button class="btn small" data-cl="${esc(o.fam)}" data-clc="${o.color}">Entrenar en Chess Learning</button>`).join('')}` : ''}`
+      : '<div class="muted small">Necesitas al menos 2 partidas con la misma apertura.</div>'}</div>
+    <div class="card"><h3>Dónde terminan tus derrotas</h3>${lost.length ? phBars(lostPh) : '<div class="muted small">Sin derrotas. ¡Sigue así!</div>'}
+      ${analyzed ? `<h3 style="margin-top:14px">Dónde cometes errores <span class="muted small">(${analyzed} partidas analizadas)</span></h3>${phBars(errPh)}` : '<div class="muted small" style="margin-top:8px">Analiza partidas (o usa «Mis errores») para ver en qué fase te equivocas.</div>'}</div>
+    <div class="card"><h3>Reloj</h3>${timed.length ? `<div>Perdiste por tiempo <b>${onTime.length}</b> de ${timed.length} partidas con reloj.</div>
+      ${byCatTime.map((x) => `<div class="oprow"><span>${x.c.label}</span><span class="muted">${x.n} part.</span><b>${Math.round((x.t / x.n) * 100)}% por tiempo</b></div>`).join('')}` : '<div class="muted small">Sin partidas con reloj.</div>'}</div>
+    ${accs.length ? `<div class="card"><h3>Precisión</h3><div>Promedio <b>${accAvg(accs)}%</b> en ${accs.length} partidas analizadas${accs.length >= 6 ? ` · primeras ${half}: ${accAvg(accs.slice(0, half))}% → últimas ${accs.length - half}: <b>${accAvg(accs.slice(half))}%</b>` : ''}</div></div>` : ''}`;
+  el.onclick = (e) => {
+    const b = e.target.closest('[data-cl]'); if (!b) return;
+    const u = new URL(CHESS_LEARNING_URL, location.href);
+    u.searchParams.set('a', 'entrenar'); u.searchParams.set('o', b.dataset.cl); u.searchParams.set('c', b.dataset.clc);
+    location.href = u.toString();
+  };
+}
+TAB_HOOKS.report = renderReport;
+
+// ---------------------------------------------------------------- logros y rachas
+state.ach ||= {};
+function playDays(games) {
+  const days = new Set([...(state.pz.days || [])]);
+  for (const g of games) days.add(todayKey(new Date(g.date)));
+  let n = 0; const d = new Date();
+  if (!days.has(todayKey(d))) d.setDate(d.getDate() - 1);
+  while (days.has(todayKey(d))) { n++; d.setDate(d.getDate() - 1); }
+  let best = 0, cur = 0, prev = null;
+  for (const k of [...days].sort()) { const t = Date.parse(k); cur = prev && t - prev <= DAY * 1.5 ? cur + 1 : 1; best = Math.max(best, cur); prev = t; }
+  return { cur: n, best, days: days.size };
+}
+function achievementsList(games) {
+  const real = games.filter((g) => !g.practice && g.mode !== 'local' && g.result);
+  const wins = real.filter((g) => g.myScore === 1);
+  const botWins = wins.filter((g) => g.mode === 'bot');
+  const maxLvl = Math.max(0, ...botWins.map((g) => g.levelId || 0));
+  const mates = wins.filter((g) => /mate/i.test(g.reason || ''));
+  let run = 0, bestRun = 0;
+  for (const g of [...real].sort((x, y) => x.date - y.date)) { run = g.myScore === 1 ? run + 1 : 0; bestRun = Math.max(bestRun, run); }
+  const pzSolved = loggedIn() && cloud.profile ? cloud.profile.pz_ok : state.pz.ok;
+  const pzRun = Math.max(state.pz.bestRun || 0, cloud.profile?.pz_best_run || 0);
+  const drills = Object.values(state.drills || {}).filter((d) => d.done).length;
+  const online = real.filter((g) => g.mode !== 'bot');
+  const pd = playDays(games);
+  const quickMate = mates.some((g) => g.sans.length <= 40);
+  const bigUpset = wins.some((g) => g.opp?.rating && g.ratingBefore && g.opp.rating - g.ratingBefore >= 200);
+  const acc90 = real.some((g) => g.acc >= 90 && g.sans.length >= 30);
+  const mistFixed = Object.values(state.mist || {}).filter((m) => m.ok).length;
+  const L = (id, icon, name, desc, have, need) => ({ id, icon, name, desc, have: Math.min(have, need), need, done: have >= need });
+  return [
+    L('first', '♟', 'Primera partida', 'Termina una partida', real.length, 1),
+    L('g50', '📚', 'Constante', 'Juega 50 partidas', real.length, 50),
+    L('g200', '🏛', 'Veterano', 'Juega 200 partidas', real.length, 200),
+    L('w1', '🏆', 'Primera victoria', 'Gana una partida', wins.length, 1),
+    L('mate', '♚', 'Jaque mate', 'Gana dando mate', mates.length, 1),
+    L('qmate', '⚡', 'Mate rápido', 'Da mate en 20 jugadas o menos', quickMate ? 1 : 0, 1),
+    L('run5', '🔥', 'En racha', 'Gana 5 partidas seguidas', bestRun, 5),
+    L('run10', '🌋', 'Imparable', 'Gana 10 partidas seguidas', bestRun, 10),
+    L('lv5', '🤖', 'Rompe-bots', 'Vence al bot Intermedio (nivel 5)', maxLvl >= 5 ? 1 : 0, 1),
+    L('lv8', '🧠', 'Cazamaestros', 'Vence al bot Maestro (nivel 8)', maxLvl >= 8 ? 1 : 0, 1),
+    L('upset', '🎯', 'Batacazo', 'Gana a alguien con 200+ puntos más que tú', bigUpset ? 1 : 0, 1),
+    L('acc90', '💎', 'Precisión quirúrgica', '90% de precisión en una partida de 15+ jugadas', acc90 ? 1 : 0, 1),
+    L('online10', '🌐', 'Social', 'Juega 10 partidas online', online.length, 10),
+    L('days7', '📅', 'Una semana', 'Juega o resuelve problemas 7 días seguidos', pd.best, 7),
+    L('days30', '🗓', 'Un mes', '30 días seguidos', pd.best, 30),
+    L('pz10', '🧩', 'Resolutor', 'Resuelve 10 problemas', pzSolved, 10),
+    L('pz100', '🧠', 'Táctico', 'Resuelve 100 problemas', pzSolved, 100),
+    L('pzrun15', '⚡', 'Racha de 15', 'Resuelve 15 seguidos en modo Racha', pzRun, 15),
+    L('drill5', '♔', 'Finalista', 'Logra 5 finales', drills, 5),
+    L('drillAll', '👑', 'Maestro de finales', `Logra los ${DRILLS.length} finales`, drills, DRILLS.length),
+    L('vis20', '👁', 'Ojo de halcón', '20 aciertos en Encuentra la casilla', state.vision?.find || 0, 20),
+    L('mist10', '🎯', 'Aprende de tus errores', 'Corrige 10 de tus errores', mistFixed, 10),
+  ];
+}
+let ACH_GAMES = null;
+async function renderAchievements() {
+  const el = $('#achBody');
+  el.innerHTML = '<h2>Logros</h2><div class="muted">Cargando…</div>';
+  ACH_GAMES = await myGamesForMistakes();
+  const list = achievementsList(ACH_GAMES);
+  markAchievements(list, false);
+  const pd = playDays(ACH_GAMES);
+  const done = list.filter((x) => x.done).length;
+  el.innerHTML = `<h2>Logros</h2>
+    <div class="pzstats">
+      <div><b>🔥 ${pd.cur}</b><span>${pd.cur === 1 ? 'día seguido' : 'días seguidos'}</span></div>
+      <div><b>${pd.best}</b><span>mejor racha de días</span></div>
+      <div><b>${done}/${list.length}</b><span>logros</span></div>
+    </div>
+    <div class="achs">${list.map((x) => `<div class="ach ${x.done ? 'done' : ''}"><span class="ai">${x.icon}</span><div class="am"><b>${x.name}</b><small>${x.desc}</small>
+      ${x.done ? `<small class="ad">✓ ${state.ach[x.id] ? new Date(state.ach[x.id]).toLocaleDateString('es-CL', { day: '2-digit', month: 'short', year: 'numeric' }) : ''}</small>` : x.need > 1 ? `<div class="aprog"><i style="width:${(x.have / x.need) * 100}%"></i></div><small>${x.have}/${x.need}</small>` : ''}</div></div>`).join('')}</div>`;
+}
+TAB_HOOKS.achievements = renderAchievements;
+function markAchievements(list, announce = true) {
+  const fresh = [];
+  for (const x of list) if (x.done && !state.ach[x.id]) { state.ach[x.id] = Date.now(); fresh.push(x); }
+  if (fresh.length) {
+    save();
+    if (announce) { beep(990, 0.1, 'sine', 0.15); toast(`🏅 Logro: ${fresh.map((x) => x.name).join(', ')}`, 3600); }
+  }
+}
+// revisa logros tras cada evento, con las partidas de este teléfono más las últimas cargadas de la nube
+function checkAchievements() {
+  const pool = [...(ACH_GAMES || HISTORY_ALL || []), ...state.games.filter((g) => !(ACH_GAMES || HISTORY_ALL || []).some((x) => x.id === g.id || x.id === g.cloudId))];
+  markAchievements(achievementsList(pool));
+}
+for (const ev of ['jaque:puzzle', 'jaque:drill', 'jaque:vision', 'jaque:run', 'jaque:mistake', 'jaque:game']) window.addEventListener(ev, () => setTimeout(checkAchievements, 1200));
 
 // ---------------------------------------------------------------- hoja genérica
 function openSheet(html, bind) {
@@ -1498,37 +2019,42 @@ function openAnalysis(rec, from) {
   if (!rec.sans.length) { $('#anaInfo').textContent = 'Partida sin jugadas.'; return; }
   runAnalysis();
 }
+// analiza una partida y guarda el resultado (teléfono y nube); lo usan el análisis y "Mis errores"
+async function analyzeRec(rec, onProgress, engine = getAnaEngine()) {
+  const res = await analyzeGame(engine, rec.sans, onProgress);
+  const compact = {
+    evals: res.evals.map((e) => ({ cpW: e.cpW, mate: e.mate, best: e.best })),
+    moves: res.moves.map((m) => ({ cls: m.cls ? m.cls.key : null, isBest: m.isBest, best: m.bestUci })),
+    summary: res.summary,
+  };
+  rec.analysis = compact;
+  rec.acc = res.summary[rec.myColor].accuracy;
+  if (rec.famous) {
+    state.famAna ||= {};
+    state.famAna[rec.id] = compact;
+    const keys = Object.keys(state.famAna);
+    if (keys.length > 40) delete state.famAna[keys[0]];
+    save();
+  }
+  const stored = state.games.find((g) => g.id === rec.id || g.cloudId === rec.id);
+  if (stored) { stored.analysis = compact; stored.acc = rec.acc; save(); }
+  if (loggedIn()) {
+    const cid = rec.cloud ? rec.id : rec.cloudId;
+    if (cid) rpc('save_analysis', { p_game: cid, p_analysis: compact }).catch(() => {});
+  }
+  return compact;
+}
 async function runAnalysis() {
   const rec = A.rec;
   $('#anaProgress').classList.remove('hidden');
   const token = (A.token = uid());
   try {
-    const res = await analyzeGame(getAnaEngine(), rec.sans, (p) => {
+    const compact = await analyzeRec(rec, (p) => {
       if (A.token !== token) return;
       $('#anaBar').style.width = Math.round(p * 100) + '%';
       $('#anaPct').textContent = `Analizando… ${Math.round(p * 100)}%`;
     });
     if (!A || A.token !== token) return;
-    const compact = {
-      evals: res.evals.map((e) => ({ cpW: e.cpW, mate: e.mate, best: e.best })),
-      moves: res.moves.map((m) => ({ cls: m.cls ? m.cls.key : null, isBest: m.isBest, best: m.bestUci })),
-      summary: res.summary,
-    };
-    rec.analysis = compact;
-    rec.acc = res.summary[rec.myColor].accuracy;
-    if (rec.famous) {
-      state.famAna ||= {};
-      state.famAna[rec.id] = compact;
-      const keys = Object.keys(state.famAna);
-      if (keys.length > 40) delete state.famAna[keys[0]];
-      save();
-    }
-    const stored = state.games.find((g) => g.id === rec.id || g.cloudId === rec.id);
-    if (stored) { stored.analysis = compact; stored.acc = rec.acc; save(); }
-    if (loggedIn()) {
-      const cid = rec.cloud ? rec.id : rec.cloudId;
-      if (cid) rpc('save_analysis', { p_game: cid, p_analysis: compact }).catch(() => {});
-    }
     A.data = compact;
     afterAnalysis();
   } catch (e) { console.error(e); toast('No se pudo analizar: ' + errMsg(e)); }
@@ -1634,6 +2160,7 @@ $('#anaBack').onclick = () => {
   if (anaEngine) { anaEngine.terminate(); anaEngine = null; }
   if (A && A.from === 'game' && G) { show('game'); $('#endModal').classList.remove('hidden'); }
   else if (A && A.from === 'famous') { show('home'); goTab('masters'); }
+  else if (A && A.from === 'mistakes') { show('home'); goTab('mistakes'); }
   else { renderHome(); goTab('history'); show('home'); }
 };
 $('#copyPgn').onclick = async () => { await navigator.clipboard.writeText(A.rec.pgn).catch(() => {}); toast('PGN copiado'); };
