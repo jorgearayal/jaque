@@ -603,6 +603,100 @@ $$;
 -- hora del servidor (para sincronizar los relojes)
 create or replace function public.server_time() returns timestamptz language sql stable as $$ select now() $$;
 
+-- ---------------------------------------------------------------- búsqueda de rival
+create table if not exists public.seeks (
+  user_id uuid primary key references public.profiles (id) on delete cascade,
+  tc text not null,
+  rating int not null,
+  game_id uuid,                                   -- partida creada por quien lo encontró
+  created_at timestamptz not null default now(),
+  last_seen timestamptz not null default now()
+);
+alter table public.seeks enable row level security;   -- sin políticas: solo vía funciones
+revoke all on public.seeks from anon, authenticated;
+
+-- Busca rival del mismo ritmo y rating parecido (la ventana crece con la espera).
+-- Devuelve el id de la partida si hay emparejamiento; null si quedas esperando (volver a llamar cada ~3 s).
+create or replace function public.find_match(p_tc text) returns uuid
+language plpgsql security definer set search_path = public as $$
+declare me uuid := _require_me(); mine public.seeks; opp public.seeks; r int; waited int; gid uuid; w uuid; b uuid;
+begin
+  if p_tc not in ('3+2', '5+0', '10+0', '15+10') then raise exception 'Ritmo no disponible para búsqueda'; end if;
+  select * into mine from seeks where user_id = me for update;
+  if found and mine.game_id is not null then          -- otro jugador ya me encontró
+    delete from seeks where user_id = me;
+    return mine.game_id;
+  end if;
+  select rating_online into r from profiles where id = me;
+  waited := coalesce(extract(epoch from now() - mine.created_at)::int, 0);
+  select * into opp from seeks s
+   where s.user_id <> me and s.tc = p_tc and s.game_id is null and s.last_seen > now() - interval '15 seconds'
+     and abs(s.rating - r) <= 150 + 10 * greatest(waited, extract(epoch from now() - s.created_at)::int)
+   order by s.created_at
+   limit 1 for update skip locked;
+  if found then
+    if random() < 0.5 then w := me; b := opp.user_id; else w := opp.user_id; b := me; end if;
+    gid := _new_game(w, b, p_tc, 'online');
+    update seeks set game_id = gid where user_id = opp.user_id;
+    delete from seeks where user_id = me;
+    return gid;
+  end if;
+  insert into seeks (user_id, tc, rating) values (me, p_tc, r)
+  on conflict (user_id) do update set rating = excluded.rating, last_seen = now(),
+    created_at = case when seeks.tc <> excluded.tc then now() else seeks.created_at end, tc = excluded.tc;
+  return null;
+end $$;
+
+create or replace function public.cancel_seek() returns uuid
+language plpgsql security definer set search_path = public as $$
+declare me uuid := _require_me(); gid uuid;
+begin
+  delete from seeks where user_id = me returning game_id into gid;
+  return gid;   -- si justo te encontraron, devuelve la partida
+end $$;
+
+-- cuántos jugadores buscan ahora, por ritmo
+create or replace function public.seek_counts() returns table (tc text, n int)
+language sql stable security definer set search_path = public as $$
+  select tc, count(*)::int from seeks where game_id is null and user_id <> auth.uid() and last_seen > now() - interval '15 seconds' group by tc
+$$;
+
+-- ---------------------------------------------------------------- notificaciones push
+create table if not exists public.push_subs (
+  endpoint text primary key,
+  user_id uuid not null references public.profiles (id) on delete cascade,
+  p256dh text not null,
+  auth text not null,
+  created_at timestamptz not null default now()
+);
+create index if not exists push_subs_user on public.push_subs (user_id);
+alter table public.push_subs enable row level security;
+revoke all on public.push_subs from anon, authenticated;
+
+-- claves del servidor (las genera y usa solo la función «notificar»; nadie más puede leerlas)
+create table if not exists public.app_secrets (k text primary key, v text not null);
+alter table public.app_secrets enable row level security;
+revoke all on public.app_secrets from anon, authenticated;
+
+create or replace function public.save_push_sub(p_endpoint text, p_p256dh text, p_auth text) returns void
+language plpgsql security definer set search_path = public as $$
+declare me uuid := _require_me();
+begin
+  if length(p_endpoint) > 1000 or p_endpoint !~ '^https://' then raise exception 'Suscripción inválida'; end if;
+  if (select count(*) from push_subs where user_id = me) >= 10 then
+    delete from push_subs where endpoint = (select endpoint from push_subs where user_id = me order by created_at limit 1);
+  end if;
+  insert into push_subs (endpoint, user_id, p256dh, auth) values (p_endpoint, me, p_p256dh, p_auth)
+  on conflict (endpoint) do update set user_id = me, p256dh = excluded.p256dh, auth = excluded.auth;
+end $$;
+
+create or replace function public.delete_push_sub(p_endpoint text) returns void
+language plpgsql security definer set search_path = public as $$
+declare me uuid := _require_me();
+begin
+  delete from push_subs where endpoint = p_endpoint and user_id = me;
+end $$;
+
 -- ---------------------------------------------------------------- borrar la cuenta
 -- Borra al usuario y todo lo suyo. Las partidas online quedan para el rival, sin tu nombre.
 -- (El respaldo de Chess Learning en Storage lo borra la app antes de llamar a esta función.)
@@ -626,6 +720,7 @@ begin
             where n.nspname = 'public' and p.proname in (
               'set_username', 'send_friend_request', 'respond_friend_request', 'remove_friend', 'my_friends', 'friends_ranking',
               'create_challenge', 'accept_challenge', 'decline_challenge', 'finish_game', 'offer_draw', 'delete_my_account',
+              'find_match', 'cancel_seek', 'seek_counts', 'save_push_sub', 'delete_push_sub',
               'answer_draw', 'offer_rematch', 'record_bot_game', 'import_bot_game', 'save_analysis',
               'set_opening', 'my_profile', 'get_profiles', 'get_game', 'my_games', 'my_active_games', 'my_challenges', 'server_time')
   loop

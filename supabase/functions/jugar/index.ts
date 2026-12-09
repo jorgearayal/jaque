@@ -58,6 +58,17 @@ Deno.serve(async (req) => {
       p_user: userId, p_game: game, p_ply: ply, p_san: m.san, p_end_reason: endReason,
     });
     if (error) return json({ message: error.message, code: error.code }, 409);
+    // correspondencia: avisar al rival que le toca (sin demorar la respuesta)
+    if (g.mode === 'corr') {
+      const to = userId === g.white ? g.black : g.white;
+      const p = fetch(Deno.env.get('SUPABASE_URL') + '/functions/v1/notificar', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'x-internal': Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')! },
+        body: JSON.stringify({ type: 'move', from: userId, to, game, san: m.san, finished: data.status === 'finished' }),
+      }).catch(() => {});
+      // @ts-ignore EdgeRuntime existe en Supabase
+      if (typeof EdgeRuntime !== 'undefined') EdgeRuntime.waitUntil(p);
+    }
     return json(data);
   } catch (e) {
     return json({ message: 'Error del servidor: ' + (e as Error).message }, 500);
