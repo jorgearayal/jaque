@@ -1,0 +1,130 @@
+// Capa de nube: Supabase (login con Google, RPC, tiempo real).
+import { SUPABASE_URL, SUPABASE_KEY } from './config.js';
+
+const isLocal = ['localhost', '127.0.0.1'].includes(location.hostname);
+const qs = new URLSearchParams(location.search);
+// Solo en desarrollo local: ?sb=<url>&jwt=<token>&poll=1 para probar contra un backend de prueba.
+const TEST = isLocal && qs.get('sb') ? { url: qs.get('sb'), jwt: qs.get('jwt'), poll: qs.get('poll') === '1' } : null;
+
+const url = TEST ? TEST.url : SUPABASE_URL;
+const key = TEST ? 'test-anon-key' : SUPABASE_KEY;
+
+export const cloud = {
+  enabled: !!(url && key && window.supabase),
+  client: null,
+  user: null,
+  profile: null,
+  offset: 0,        // ms: hora servidor - hora local
+  listeners: new Set(),
+};
+
+function decodeJwt(t) {
+  try { return JSON.parse(atob(t.split('.')[1].replace(/-/g, '+').replace(/_/g, '/'))); } catch { return null; }
+}
+
+export async function initCloud() {
+  if (!cloud.enabled) return;
+  if (TEST) {
+    cloud.client = window.supabase.createClient(url, key, { accessToken: async () => TEST.jwt });
+    const c = decodeJwt(TEST.jwt);
+    cloud.user = c ? { id: c.sub, email: c.email } : null;
+  } else {
+    cloud.client = window.supabase.createClient(url, key, {
+      auth: { persistSession: true, autoRefreshToken: true, detectSessionInUrl: true, flowType: 'pkce' },
+    });
+    const { data } = await cloud.client.auth.getSession();
+    cloud.user = data.session ? data.session.user : null;
+    cloud.client.auth.onAuthStateChange((_ev, session) => {
+      const prev = cloud.user && cloud.user.id;
+      cloud.user = session ? session.user : null;
+      if ((cloud.user && cloud.user.id) !== prev) { cloud.profile = null; emit(); }
+    });
+  }
+  if (cloud.user) { await refreshProfile().catch(() => {}); syncTime(); }
+}
+
+function emit() { for (const fn of cloud.listeners) try { fn(); } catch (e) { console.error(e); } }
+export function onAuthChange(fn) { cloud.listeners.add(fn); }
+
+export function loggedIn() { return !!(cloud.enabled && cloud.user); }
+
+export async function signInGoogle() {
+  const redirectTo = location.origin + location.pathname;
+  const { error } = await cloud.client.auth.signInWithOAuth({ provider: 'google', options: { redirectTo } });
+  if (error) throw error;
+}
+export async function signOut() {
+  if (!TEST) await cloud.client.auth.signOut();
+  cloud.user = null; cloud.profile = null; emit();
+}
+
+export async function rpc(name, args = {}) {
+  const { data, error } = await cloud.client.rpc(name, args);
+  if (error) {
+    const e = new Error(error.message || 'Error de servidor');
+    e.code = error.code;
+    throw e;
+  }
+  return data;
+}
+
+export async function refreshProfile() {
+  cloud.profile = await rpc('my_profile');
+  return cloud.profile;
+}
+
+export async function syncTime() {
+  try {
+    const t0 = Date.now();
+    const st = await rpc('server_time');
+    const t1 = Date.now();
+    cloud.offset = Date.parse(st) - (t0 + t1) / 2;
+  } catch {}
+}
+// convierte una marca de tiempo del servidor a hora local (ms)
+export const serverToLocal = (ts) => Date.parse(ts) - cloud.offset;
+
+// Suscripción a una partida: tiempo real + consulta periódica de respaldo.
+export function watchGame(id, onRow) {
+  let last = null, stopped = false, ch = null;
+  const deliver = (row) => {
+    if (!row || stopped) return;
+    const key = row.updated_at + '|' + (row.sans ? row.sans.length : 0) + '|' + row.status + '|' + row.draw_offer + '|' + row.rematch_offer + '|' + row.rematch_game;
+    if (key === last) return;
+    last = key; onRow(row);
+  };
+  if (!TEST) {
+    ch = cloud.client.channel('game-' + id)
+      .on('postgres_changes', { event: 'UPDATE', schema: 'public', table: 'games', filter: 'id=eq.' + id }, (p) => deliver(p.new))
+      .subscribe();
+  }
+  const poll = async () => { try { deliver(await rpc('get_game', { p_id: id })); } catch {} };
+  const iv = setInterval(poll, TEST && TEST.poll ? 700 : 8000);
+  const vis = () => { if (!document.hidden) poll(); };
+  document.addEventListener('visibilitychange', vis);
+  return {
+    seed(row) { deliver(row); },
+    refresh: poll,
+    stop() { stopped = true; clearInterval(iv); document.removeEventListener('visibilitychange', vis); if (ch) cloud.client.removeChannel(ch); },
+  };
+}
+
+// Bandeja: desafíos, amistades y partidas propias. Avisa cuando algo cambia.
+export function watchInbox(onChange) {
+  const me = cloud.user.id;
+  let t = null;
+  const fire = () => { clearTimeout(t); t = setTimeout(onChange, 250); };
+  const chans = [];
+  if (!TEST) {
+    const ch = cloud.client.channel('inbox-' + me);
+    for (const [table, f] of [['challenges', 'to_id'], ['challenges', 'from_id'], ['friendships', 'a'], ['friendships', 'b'], ['games', 'white'], ['games', 'black']]) {
+      ch.on('postgres_changes', { event: '*', schema: 'public', table, filter: `${f}=eq.${me}` }, fire);
+    }
+    ch.subscribe();
+    chans.push(ch);
+  }
+  const iv = setInterval(onChange, TEST && TEST.poll ? 1500 : 30000);
+  const vis = () => { if (!document.hidden) onChange(); };
+  document.addEventListener('visibilitychange', vis);
+  return { stop() { clearInterval(iv); document.removeEventListener('visibilitychange', vis); chans.forEach((c) => cloud.client.removeChannel(c)); } };
+}

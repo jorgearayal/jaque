@@ -2,37 +2,48 @@ import { Chess } from '../vendor/chess.js';
 import { Chessground } from '../vendor/chessground.min.js';
 import { Engine, LEVELS, configureLevel, botMove } from './engine.js';
 import { analyzeGame, uciToSan, fmtEval, winPct } from './analysis.js';
-import { Link, newCode } from './online.js';
+import { classify } from './openings.js';
+import { CHESS_LEARNING_URL } from './config.js';
+import { cloud, initCloud, loggedIn, signInGoogle, signOut, rpc, refreshProfile, syncTime, serverToLocal, watchGame, watchInbox, onAuthChange } from './cloud.js';
 import { state, save, applyElo, addGame, setSession, getSession } from './store.js';
 
 const $ = (s) => document.querySelector(s);
 const $$ = (s) => [...document.querySelectorAll(s)];
 const TCS = [
-  { id: 'none', label: 'Sin reloj' },
-  { id: '3+2', label: '3+2' },
-  { id: '5+0', label: '5+0' },
-  { id: '10+0', label: '10+0' },
-  { id: '15+10', label: '15+10' },
-  { id: '30+0', label: '30+0' },
+  { id: 'none', label: 'Sin reloj' }, { id: '3+2', label: '3+2' }, { id: '5+0', label: '5+0' },
+  { id: '10+0', label: '10+0' }, { id: '15+10', label: '15+10' }, { id: '30+0', label: '30+0' },
 ];
+const TCS_ONLINE = [
+  { id: '3+2', label: '3+2' }, { id: '5+0', label: '5+0' }, { id: '10+0', label: '10+0' },
+  { id: '15+10', label: '15+10' }, { id: 'none', label: 'Sin reloj' }, { id: 'corr-1', label: '1 día/jug.' },
+  { id: 'corr-3', label: '3 días/jug.' }, { id: 'corr-7', label: '7 días/jug.' },
+];
+const REASONS = {
+  mate: 'Jaque mate', stalemate: 'Rey ahogado', repetition: 'Triple repetición', insufficient: 'Material insuficiente',
+  fifty: 'Regla de 50 jugadas', resign: 'Abandono', time: 'Tiempo agotado', agreement: 'Tablas de mutuo acuerdo', abort: 'Partida anulada',
+};
 const GLYPH = { p: '♟', n: '♞', b: '♝', r: '♜', q: '♛', k: '♚' };
 const FIG = { K: '♔', Q: '♕', R: '♖', B: '♗', N: '♘' };
 const fig = (san) => san.replace(/[KQRBN]/g, (c) => `<i class="fg">${FIG[c]}</i>`);
 const VAL = { p: 1, n: 3, b: 3, r: 5, q: 9, k: 0 };
-const APP_URL = location.origin + location.pathname + location.search;
+const APP_URL = location.origin + location.pathname;
+const DAY = 86400000;
 
-let engine = null;     // motor para jugar
-let anaEngine = null;  // motor para analizar
+let engine = null, anaEngine = null;
 const getEngine = () => (engine ||= new Engine());
 const getAnaEngine = () => (anaEngine ||= new Engine());
 
 let cg = null, anaCg = null;
-let G = null;          // partida actual
-let link = null;       // conexión online
+let G = null;           // partida actual
 let tickTimer = null;
+let inbox = null;       // vigilante de la bandeja online
+const PROFILES = {};    // cache de perfiles por id
+let FRIENDS = [];
+let ACTIVE = [];
+const seenGames = new Set();
 
-// ---------------------------------------------------------------- utilidades
-function toast(msg, ms = 2200) {
+// ================================================================ utilidades
+function toast(msg, ms = 2400) {
   const t = $('#toast');
   t.textContent = msg; t.classList.remove('hidden');
   clearTimeout(toast._t); toast._t = setTimeout(() => t.classList.add('hidden'), ms);
@@ -43,17 +54,28 @@ function resizeBoards() {
   requestAnimationFrame(() => { for (const b of [cg, anaCg]) if (b && b.state.dom.elements.wrap.offsetParent) { try { b.state.dom.bounds.clear(); } catch {} b.redrawAll(); } });
 }
 window.addEventListener('resize', resizeBoards);
-function parseTc(id) { if (!id || id === 'none') return null; const [m, i] = id.split('+').map(Number); return { base: m * 60000, inc: i * 1000, id }; }
+function parseTc(id) {
+  if (!id || id === 'none') return null;
+  if (id.startsWith('corr-')) return { corr: +id.slice(5), id };
+  const [m, i] = id.split('+').map(Number); return { base: m * 60000, inc: i * 1000, id };
+}
+function tcLabel(id) { const t = [...TCS_ONLINE, ...TCS].find((x) => x.id === id); return t ? t.label : id; }
 function fmtClock(ms) {
   ms = Math.max(0, ms);
   if (ms < 10000) return (ms / 1000).toFixed(1);
   const s = Math.ceil(ms / 1000);
+  if (s >= 3600) return Math.floor(s / 3600) + ':' + String(Math.floor(s / 60) % 60).padStart(2, '0') + ':' + String(s % 60).padStart(2, '0');
   return Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0');
 }
-function esc(s) { return String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c])); }
+function fmtLeft(ms) {
+  if (ms <= 0) return 'vencido';
+  const d = Math.floor(ms / DAY), h = Math.floor(ms / 3600000) % 24, m = Math.floor(ms / 60000) % 60;
+  return d ? `${d}d ${h}h` : h ? `${h}h ${m}m` : `${m}m`;
+}
+function esc(s) { return String(s ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c])); }
 function uid() { return Date.now().toString(36) + Math.random().toString(36).slice(2, 7); }
+function errMsg(e) { return (e && e.message) || String(e); }
 
-// sonidos con WebAudio
 let actx = null;
 function beep(freq, dur = 0.07, type = 'triangle', vol = 0.18) {
   if (!state.sound) return;
@@ -72,17 +94,25 @@ function moveSound(m, chess) {
 }
 function vibrate(p) { try { navigator.vibrate && navigator.vibrate(p); } catch {} }
 
-// ---------------------------------------------------------------- pantalla inicio
+function myName() { return loggedIn() && cloud.profile ? cloud.profile.username : state.name; }
+function ratings() {
+  if (loggedIn() && cloud.profile) {
+    const p = cloud.profile;
+    return { bot: { r: p.rating_bot, w: p.bot_w, d: p.bot_d, l: p.bot_l }, online: { r: p.rating_online, w: p.on_w, d: p.on_d, l: p.on_l } };
+  }
+  return state.ratings;
+}
+
+// ================================================================ inicio
 function renderChips() {
-  $('#chipBot').textContent = 'Bot ' + state.ratings.bot.r;
-  $('#chipOnline').textContent = 'Online ' + state.ratings.online.r;
+  const r = ratings();
+  $('#chipBot').textContent = 'Bot ' + r.bot.r;
+  $('#chipOnline').textContent = loggedIn() ? 'Online ' + r.online.r : 'Sin cuenta';
 }
 
 function segment(el, options, current, onPick) {
   el.innerHTML = options.map((o) => `<button data-v="${o.id}">${o.label}</button>`).join('');
-  const set = (v) => { [...el.children].forEach((b) => b.classList.toggle('on', b.dataset.v === v)); };
-  el.onclick = (e) => { const b = e.target.closest('button'); if (!b) return; set(b.dataset.v); onPick(b.dataset.v); };
-  set(current);
+  bindSeg(el, current, onPick);
 }
 function bindSeg(el, current, onPick) {
   const set = (v) => [...el.children].forEach((b) => b.classList.toggle('on', b.dataset.v === v));
@@ -94,8 +124,7 @@ function renderHome() {
   renderChips();
   const s = state.lastSetup;
   const lv = $('#levels');
-  lv.innerHTML = LEVELS.map((l) => `<button data-id="${l.id}" class="${l.id === s.level ? 'on' : ''}"><b>${l.id}</b><span>${l.elo}</span></button>`).join('')
-    + '';
+  lv.innerHTML = LEVELS.map((l) => `<button data-id="${l.id}" class="${l.id === s.level ? 'on' : ''}"><b>${l.id}</b><span>${l.elo}</span></button>`).join('');
   let name = lv.nextElementSibling;
   if (!name || !name.classList.contains('lvname')) { name = document.createElement('div'); name.className = 'lvname'; lv.after(name); }
   const setName = () => { const l = LEVELS.find((x) => x.id === state.lastSetup.level); name.textContent = `${l.name} · Elo aprox. ${l.elo}`; };
@@ -109,7 +138,7 @@ function renderHome() {
   segment($('#tcSeg'), TCS, s.tc, (v) => { state.lastSetup.tc = v; save(); });
   state.lastSetup.onlineTc ||= '10+0';
   state.lastSetup.onlineColor ||= 'r';
-  segment($('#tcSegOnline'), TCS, state.lastSetup.onlineTc, (v) => { state.lastSetup.onlineTc = v; save(); });
+  segment($('#tcSegOnline'), TCS_ONLINE, state.lastSetup.onlineTc, (v) => { state.lastSetup.onlineTc = v; save(); });
   bindSeg($('#colorSegOnline'), state.lastSetup.onlineColor, (v) => { state.lastSetup.onlineColor = v; save(); });
 
   const cur = getSession('current');
@@ -117,40 +146,70 @@ function renderHome() {
   if (cur && !cur.over && cur.mode === 'bot') {
     rc.classList.remove('hidden');
     const l = LEVELS.find((x) => x.id === cur.levelId);
-    $('#resumeInfo').textContent = `vs ${l ? l.name : 'Bot'} · ${cur.sans.length} jugadas`;
+    $('#resumeInfo').textContent = `${cur.practice ? 'Práctica · ' : ''}vs ${l ? l.name : 'Bot'} · ${cur.sans.length} jugadas`;
   } else rc.classList.add('hidden');
 
   $('#nameInput').value = state.name;
   $('#soundToggle').checked = !!state.sound;
+  const li = loggedIn();
+  $$('.needlogin').forEach((e) => e.classList.toggle('hidden', li || !cloud.enabled));
+  $$('.whenlogin').forEach((e) => e.classList.toggle('hidden', !li));
+  if (!cloud.enabled) $$('.needlogin').forEach((e) => { e.classList.remove('hidden'); e.innerHTML = '<h3>Online no configurado</h3><p class="muted small">Falta conectar la app a Supabase (config.js).</p>'; });
+  renderAccount();
   renderStats();
   renderHistory();
 }
 
 function renderStats() {
-  const b = state.ratings.bot, o = state.ratings.online;
+  const r = ratings();
   $('#stats').innerHTML = `
-    <div class="stat"><div class="muted small">Rating vs bot</div><div class="big">${b.r}</div><div class="small muted">${b.w}G · ${b.d}T · ${b.l}P</div></div>
-    <div class="stat"><div class="muted small">Rating online</div><div class="big">${o.r}</div><div class="small muted">${o.w}G · ${o.d}T · ${o.l}P</div></div>`;
+    <div class="stat"><div class="muted small">Rating vs bot</div><div class="big">${r.bot.r}</div><div class="small muted">${r.bot.w}G · ${r.bot.d}T · ${r.bot.l}P</div></div>
+    <div class="stat"><div class="muted small">Rating online</div><div class="big">${loggedIn() ? r.online.r : '–'}</div><div class="small muted">${loggedIn() ? `${r.online.w}G · ${r.online.d}T · ${r.online.l}P` : 'requiere cuenta'}</div></div>`;
 }
+
+function renderAccount() {
+  const el = $('#accountCard');
+  if (!cloud.enabled) { el.innerHTML = '<div class="muted small">Modo local: el juego online y la nube no están configurados.</div>'; return; }
+  if (!loggedIn()) {
+    el.innerHTML = `<div class="grow"><div class="uname">Sin cuenta</div><div class="muted small">Entra para jugar online, agregar amigos y guardar todo en la nube (también en Chess Learning).</div></div>
+      <button class="btn primary loginBtn">Entrar con Google</button>`;
+  } else {
+    const p = cloud.profile || {};
+    const av = p.avatar_url ? `<img src="${esc(p.avatar_url)}" alt="" referrerpolicy="no-referrer">` : `<div class="avatar">${esc((p.username || '?')[0].toUpperCase())}</div>`;
+    el.innerHTML = `${av}<div class="grow"><div class="uname">@${esc(p.username || '…')}</div><div class="muted small">${esc(p.display_name || cloud.user.email || '')}</div></div>
+      <div><button class="btn small" id="editUser">Cambiar usuario</button><button class="btn small ghost" id="logoutBtn">Salir</button></div>`;
+    $('#editUser').onclick = async () => {
+      const v = prompt('Nuevo nombre de usuario (3 a 20 letras, números o _):', p.username);
+      if (!v || v === p.username) return;
+      try { cloud.profile = await rpc('set_username', { p_username: v.trim() }); renderHome(); toast('Usuario actualizado'); }
+      catch (e) { toast(errMsg(e)); }
+    };
+    $('#logoutBtn').onclick = async () => { await signOut(); };
+  }
+}
+document.addEventListener('click', (e) => {
+  if (e.target.closest('.loginBtn')) signInGoogle().catch((err) => toast('No se pudo iniciar sesión: ' + errMsg(err)));
+});
 
 $$('.bottomnav button').forEach((b) => b.onclick = () => {
   $$('.bottomnav button').forEach((x) => x.classList.toggle('active', x === b));
   $$('.tab').forEach((t) => t.classList.toggle('active', t.id === 'tab-' + b.dataset.tab));
   if (b.dataset.tab === 'history') renderHistory();
-  if (b.dataset.tab === 'profile') renderStats();
+  if (b.dataset.tab === 'profile') { renderStats(); renderAccount(); }
+  if (b.dataset.tab === 'online' || b.dataset.tab === 'friends') refreshInbox();
 });
 function goTab(name) { $(`.bottomnav button[data-tab="${name}"]`).click(); }
 
 $('#nameInput').onchange = (e) => { state.name = e.target.value.trim().slice(0, 20) || 'Jugador'; save(); };
 $('#soundToggle').onchange = (e) => { state.sound = e.target.checked; save(); };
 $('#resetData').onclick = () => {
-  if (!confirm('¿Borrar historial y volver a rating 1200?')) return;
+  if (!confirm('¿Borrar el historial y el rating guardados en este teléfono? (Tu cuenta en la nube no se toca)')) return;
   state.games = [];
   for (const p of ['bot', 'online']) state.ratings[p] = { r: 1200, games: 0, w: 0, d: 0, l: 0 };
-  save(); renderHome(); toast('Datos borrados');
+  save(); renderHome(); toast('Datos locales borrados');
 };
 
-// ---------------------------------------------------------------- tablero de juego
+// ================================================================ tablero de juego
 function initBoard() {
   if (cg) return;
   cg = Chessground($('#board'), {
@@ -162,23 +221,18 @@ function initBoard() {
     drawable: { enabled: true },
   });
 }
-
 function dests(chess) {
   const d = new Map();
-  for (const m of chess.moves({ verbose: true })) {
-    if (!d.has(m.from)) d.set(m.from, []);
-    d.get(m.from).push(m.to);
-  }
+  for (const m of chess.moves({ verbose: true })) { if (!d.has(m.from)) d.set(m.from, []); d.get(m.from).push(m.to); }
   return d;
 }
+const colorName = (c) => (c === 'w' ? 'white' : 'black');
 
-function colorName(c) { return c === 'w' ? 'white' : 'black'; }
-
-function syncBoard(lastUci) {
+function syncBoard() {
   const c = G.chess;
-  const myTurn = c.turn() === G.myColor && !G.over;
+  const myTurn = c.turn() === G.myColor && !G.over && !G.pending;
   const hist = c.history({ verbose: true });
-  const last = lastUci ? [lastUci.slice(0, 2), lastUci.slice(2, 4)] : (hist.length ? [hist.at(-1).from, hist.at(-1).to] : undefined);
+  const last = hist.length ? [hist.at(-1).from, hist.at(-1).to] : undefined;
   cg.set({
     fen: c.fen(),
     orientation: colorName(G.flipped ? (G.myColor === 'w' ? 'b' : 'w') : G.myColor),
@@ -193,16 +247,13 @@ function syncBoard(lastUci) {
 
 function renderPlayers() {
   const myC = G.myColor, opC = myC === 'w' ? 'b' : 'w';
-  const flipped = !!G.flipped;
-  const top = flipped ? myC : opC, bot = flipped ? opC : myC;
-  const info = (col) => col === myC ? { name: state.name, rating: G.myRating } : G.opp;
+  const top = G.flipped ? myC : opC, bot = G.flipped ? opC : myC;
+  const info = (col) => (col === myC ? { name: myName(), rating: G.myRating } : G.opp);
   const mat = material(G.chess);
   for (const [el, col] of [[$('#pTop'), top], [$('#pBottom'), bot]]) {
     const p = info(col);
     el.querySelector('.pname').innerHTML = `${esc(p.name)} <small>${p.rating ? '(' + p.rating + ')' : ''}</small>`;
-    const caps = mat.captured[col].map((t) => GLYPH[t]).join('');
-    const adv = mat.adv[col] > 0 ? `<b>+${mat.adv[col]}</b>` : '';
-    el.querySelector('.pmat').innerHTML = caps + adv;
+    el.querySelector('.pmat').innerHTML = mat.captured[col].map((t) => GLYPH[t]).join('') + (mat.adv[col] > 0 ? `<b>+${mat.adv[col]}</b>` : '');
     el.dataset.color = col;
   }
   renderClocks();
@@ -212,7 +263,7 @@ function material(chess) {
   const start = { p: 8, n: 2, b: 2, r: 2, q: 1 };
   const cnt = { w: { p: 0, n: 0, b: 0, r: 0, q: 0 }, b: { p: 0, n: 0, b: 0, r: 0, q: 0 } };
   for (const row of chess.board()) for (const sq of row) if (sq && sq.type !== 'k') cnt[sq.color][sq.type]++;
-  const captured = { w: [], b: [] }; // piezas que capturó cada color
+  const captured = { w: [], b: [] };
   for (const t of ['q', 'r', 'b', 'n', 'p']) {
     for (let i = cnt.b[t]; i < start[t]; i++) captured.w.push(t);
     for (let i = cnt.w[t]; i < start[t]; i++) captured.b.push(t);
@@ -224,33 +275,42 @@ function material(chess) {
 
 function renderMoves() {
   const sans = G.chess.history();
-  const el = $('#moveStrip');
   let h = '';
   sans.forEach((s, i) => {
     if (i % 2 === 0) h += `<span class="n">${i / 2 + 1}.</span>`;
     h += `<span class="${i === sans.length - 1 ? 'cur' : ''}">${fig(s)}</span>`;
   });
-  el.innerHTML = h || '<span class="n">Partida nueva</span>';
+  const el = $('#moveStrip');
+  el.innerHTML = h || `<span class="n">${G.practice ? 'Práctica de apertura' : 'Partida nueva'}</span>`;
   el.scrollLeft = el.scrollWidth;
 }
 
-// ---------------------------------------------------------------- reloj
-function now() { return performance.now(); }
+// ================================================================ reloj
+// Reloj con hora local (Date.now). En online, la hora de la última jugada viene del servidor.
 function liveClock(col) {
   if (!G.clock) return null;
   let t = G.clock[col];
-  if (!G.over && G.running && G.chess.turn() === col && G.turnStart) t -= now() - G.turnStart;
+  if (!G.over && G.running && G.chess.turn() === col && G.turnStart) t -= Date.now() - G.turnStart;
   return t;
 }
+function corrLeft() { return G.corrDays ? G.turnStart + G.corrDays * DAY - Date.now() : null; }
+
 function renderClocks() {
   for (const el of [$('#pTop'), $('#pBottom')]) {
     const col = el.dataset.color;
     const ck = el.querySelector('.clock');
+    if (G.corrDays) {
+      const mine = G.chess.turn() === col && !G.over;
+      ck.textContent = mine ? fmtLeft(corrLeft()) : '';
+      ck.classList.toggle('run', mine);
+      ck.classList.toggle('low', mine && corrLeft() < 6 * 3600000);
+      continue;
+    }
     if (!G.clock) { ck.textContent = ''; continue; }
     const t = liveClock(col);
     ck.textContent = fmtClock(t);
     ck.classList.toggle('run', !G.over && G.running && G.chess.turn() === col);
-    ck.classList.toggle('low', t < 20000 && G.clock && !G.over);
+    ck.classList.toggle('low', t < 20000 && !G.over);
   }
 }
 function startTicker() {
@@ -258,22 +318,15 @@ function startTicker() {
   tickTimer = setInterval(() => {
     if (!G || G.over) return;
     renderClocks();
-    if (!G.clock || !G.running) return;
     const turn = G.chess.turn();
-    const t = liveClock(turn);
-    if (t <= 0) onFlag(turn);
+    if (G.corrDays) {
+      const exp = corrLeft() <= 0 && turn !== G.myColor;
+      $('#claimBar').classList.toggle('hidden', !exp);
+      return;
+    }
+    if (!G.clock || !G.running) return;
+    if (liveClock(turn) <= 0) onFlag(turn);
   }, 100);
-}
-function onFlag(col) {
-  // en online, margen por latencia antes de reclamar el tiempo del rival
-  if (G.mode === 'online' && col !== G.myColor && liveClock(col) > -1500) return;
-  // si al otro lado no le alcanza el material para dar mate, son tablas
-  const other = col === 'w' ? 'b' : 'w';
-  const insufficient = !canMate(G.chess, other);
-  const result = insufficient ? '1/2-1/2' : (col === 'w' ? '0-1' : '1-0');
-  if (G.mode === 'online') link && link.send({ t: 'over', result, reason: insufficient ? 'time-draw' : 'time', gid: G.gameId });
-  endGame(result, insufficient ? 'Tiempo agotado y material insuficiente' : 'Tiempo agotado');
-  G.clock[col] = 0; renderClocks();
 }
 function canMate(chess, col) {
   let minor = 0;
@@ -284,124 +337,115 @@ function canMate(chess, col) {
   }
   return minor >= 2;
 }
-
-// ---------------------------------------------------------------- crear / reanudar partida
-function newGame(opts) {
-  // opts: mode, myColor, tc (id), opp {name,rating}, levelId, gameId, sans, clock, code, role
-  const chess = new Chess();
-  for (const s of opts.sans || []) chess.move(s);
-  const tc = parseTc(opts.tc);
-  G = {
-    mode: opts.mode, chess, myColor: opts.myColor, tc, tcId: opts.tc || 'none',
-    clock: tc ? (opts.clock ? { ...opts.clock } : { w: tc.base, b: tc.base }) : null,
-    running: false, turnStart: 0,
-    opp: opts.opp, myRating: state.ratings[opts.mode === 'online' ? 'online' : 'bot'].r,
-    levelId: opts.levelId, gameId: opts.gameId || uid(), startedAt: opts.startedAt || Date.now(),
-    over: false, flipped: false, code: opts.code, role: opts.role,
-  };
-  show('game');
-  initBoard();
-  $('#drawBtn').classList.toggle('hidden', G.mode !== 'online');
-  $('#drawOffer').classList.add('hidden');
-  $('#endModal').classList.add('hidden');
-  $('#resignBtn').disabled = false;
-  syncBoard();
-  renderPlayers();
-  renderMoves();
-  persist();
-  startTicker();
-  beginTurn();
-}
-
-function beginTurn() {
-  // el reloj corre desde la primera jugada de cada lado (como en lichess): las blancas no pierden tiempo esperando
-  G.running = !!G.clock && G.chess.history().length >= 1;
-  G.turnStart = now();
-  renderClocks();
-  if (G.mode === 'bot' && !G.over && G.chess.turn() !== G.myColor) runBot();
-}
-
-function persist() {
-  if (!G) return;
-  if (G.over) { setSession('current', null); return; }
-  setSession('current', {
-    mode: G.mode, myColor: G.myColor, tc: G.tcId, opp: G.opp, levelId: G.levelId, gameId: G.gameId,
-    startedAt: G.startedAt, sans: G.chess.history(), clock: G.clock ? { w: liveClock('w'), b: liveClock('b') } : null,
-    code: G.code, role: G.role, over: false,
-  });
-}
-window.addEventListener('pagehide', persist);
-document.addEventListener('visibilitychange', () => { if (document.hidden) persist(); });
-
-// ---------------------------------------------------------------- jugadas
-function onUserMove(from, to) {
-  const c = G.chess;
-  const piece = c.get(from);
-  if (piece && piece.type === 'p' && (to[1] === '8' || to[1] === '1')) {
-    askPromotion(piece.color).then((p) => {
-      if (!p) { syncBoard(); return; }
-      playMove(from + to + p, true);
-    });
+function onFlag(col) {
+  const other = col === 'w' ? 'b' : 'w';
+  const insufficient = !canMate(G.chess, other);
+  const result = insufficient ? '1/2-1/2' : (col === 'w' ? '0-1' : '1-0');
+  if (G.mode === 'bot') {
+    G.clock[col] = 0;
+    endLocal(result, insufficient ? 'Tiempo agotado y material insuficiente' : 'Tiempo agotado');
     return;
   }
-  playMove(from + to, true);
+  // online: el servidor verifica el tiempo; cualquiera de los dos puede reclamar
+  if (G.claiming || Date.now() < (G.nextClaim || 0)) return;
+  G.claiming = true;
+  rpc('finish_game', { p_game: G.gameId, p_result: insufficient ? '1/2-1/2' : result, p_reason: 'time' })
+    .then(applyRow)
+    .catch(() => { G.nextClaim = Date.now() + 1000; })
+    .finally(() => { if (G) G.claiming = false; });
 }
 
+// ================================================================ partida (común)
+function setupGame(o) {
+  G = {
+    mode: o.mode, chess: new Chess(), myColor: o.myColor, tcId: o.tc || 'none',
+    clock: null, running: false, turnStart: Date.now(), corrDays: null,
+    opp: o.opp, myRating: o.myRating, levelId: o.levelId, gameId: o.gameId || uid(), startedAt: o.startedAt || Date.now(),
+    over: false, flipped: false, practice: !!o.practice, startSans: o.startSans || [],
+  };
+  for (const s of o.sans || []) G.chess.move(s);
+  const tc = parseTc(G.tcId);
+  if (tc && tc.corr) G.corrDays = tc.corr;
+  else if (tc) { G.tc = tc; G.clock = o.clock ? { ...o.clock } : { w: tc.base, b: tc.base }; }
+  show('game');
+  initBoard();
+  $('#drawBtn').classList.toggle('hidden', G.mode === 'bot');
+  $('#drawOffer').classList.add('hidden');
+  $('#claimBar').classList.add('hidden');
+  $('#endModal').classList.add('hidden');
+  $('#resignBtn').disabled = false;
+  $('#resignBtn').textContent = '⚑ Rendirse';
+  syncBoard(); renderPlayers(); renderMoves();
+  startTicker();
+}
+
+function onUserMove(from, to) {
+  const piece = G.chess.get(from);
+  if (piece && piece.type === 'p' && (to[1] === '8' || to[1] === '1')) {
+    askPromotion(piece.color).then((p) => { if (!p) { syncBoard(); return; } userMove(from + to + p); });
+    return;
+  }
+  userMove(from + to);
+}
 function askPromotion(color) {
   return new Promise((resolve) => {
     const el = $('#promo');
     const g = color === 'w' ? { q: '♕', r: '♖', b: '♗', n: '♘' } : { q: '♛', r: '♜', b: '♝', n: '♞' };
     el.innerHTML = Object.entries(g).map(([k, v]) => `<button data-p="${k}">${v}</button>`).join('');
     el.classList.remove('hidden');
-    el.onclick = (e) => {
-      const b = e.target.closest('button');
-      el.classList.add('hidden');
-      resolve(b ? b.dataset.p : null);
-    };
+    el.onclick = (e) => { const b = e.target.closest('button'); el.classList.add('hidden'); resolve(b ? b.dataset.p : null); };
   });
 }
+function userMove(uci) { if (G.mode === 'bot') botGameMove(uci, true); else onlineUserMove(uci); }
 
-function playMove(uci, byMe, remoteClock) {
-  if (!G || G.over) return false;
-  const c = G.chess;
-  const mover = c.turn();
-  let m;
-  try { m = c.move({ from: uci.slice(0, 2), to: uci.slice(2, 4), promotion: uci[4] || 'q' }); }
-  catch { syncBoard(); return false; }
-  // reloj
-  if (G.clock) {
-    if (remoteClock) { G.clock = { ...remoteClock }; }
-    else {
-      if (G.running) G.clock[mover] -= now() - G.turnStart;
-      if (G.running) G.clock[mover] += G.tc.inc;
-    }
-  }
-  moveSound(m, c);
-  syncBoard(m.from + m.to);
-  renderPlayers();
-  renderMoves();
-  if (G.mode === 'online' && byMe) {
-    link && link.send({ t: 'move', uci: m.from + m.to + (m.promotion || ''), ply: c.history().length, clock: G.clock, gid: G.gameId });
-    $('#drawOffer').classList.add('hidden');
-  }
-  if (!byMe) vibrate(15);
-  if (checkGameEnd()) return true;
-  persist();
-  beginTurn();
-  return true;
+function gameOverReason(c) {
+  if (!c.isGameOver()) return null;
+  if (c.isCheckmate()) return { reason: 'mate', result: c.turn() === 'w' ? '0-1' : '1-0' };
+  if (c.isStalemate()) return { reason: 'stalemate', result: '1/2-1/2' };
+  if (c.isThreefoldRepetition()) return { reason: 'repetition', result: '1/2-1/2' };
+  if (c.isInsufficientMaterial()) return { reason: 'insufficient', result: '1/2-1/2' };
+  return { reason: 'fifty', result: '1/2-1/2' };
 }
 
-function checkGameEnd() {
-  const c = G.chess;
-  if (!c.isGameOver()) return false;
-  let result = '1/2-1/2', reason = 'Tablas';
-  if (c.isCheckmate()) { result = c.turn() === 'w' ? '0-1' : '1-0'; reason = 'Jaque mate'; }
-  else if (c.isStalemate()) reason = 'Rey ahogado';
-  else if (c.isThreefoldRepetition()) reason = 'Triple repetición';
-  else if (c.isInsufficientMaterial()) reason = 'Material insuficiente';
-  else reason = 'Regla de 50 jugadas';
-  endGame(result, reason);
-  return true;
+// ================================================================ vs bot
+function startBotGame(color, levelId, tcId, extra = {}) {
+  if (color === 'r') color = Math.random() < 0.5 ? 'w' : 'b';
+  const lv = LEVELS.find((l) => l.id === levelId);
+  getEngine().newGame();
+  setupGame({ mode: 'bot', myColor: color, tc: tcId, opp: { name: 'Bot ' + lv.name, rating: lv.elo }, levelId, myRating: ratings().bot.r, ...extra });
+  persist();
+  beginBotTurn();
+}
+function beginBotTurn() {
+  G.running = !!G.clock && G.chess.history().length > G.startSans.length;
+  G.turnStart = Date.now();
+  renderClocks();
+  if (!G.over && G.chess.turn() !== G.myColor) runBot();
+}
+function persist() {
+  if (!G || G.mode !== 'bot') return;
+  if (G.over) { setSession('current', null); return; }
+  setSession('current', {
+    mode: 'bot', myColor: G.myColor, tc: G.tcId, opp: G.opp, levelId: G.levelId, gameId: G.gameId, startedAt: G.startedAt,
+    sans: G.chess.history(), clock: G.clock ? { w: liveClock('w'), b: liveClock('b') } : null, practice: G.practice, startSans: G.startSans, over: false,
+  });
+}
+window.addEventListener('pagehide', persist);
+document.addEventListener('visibilitychange', () => { if (document.hidden) persist(); });
+
+function botGameMove(uci, byMe) {
+  if (!G || G.over) return;
+  const c = G.chess, mover = c.turn();
+  let m;
+  try { m = c.move({ from: uci.slice(0, 2), to: uci.slice(2, 4), promotion: uci[4] || 'q' }); } catch { syncBoard(); return; }
+  if (G.clock && G.running) G.clock[mover] += G.tc.inc - (Date.now() - G.turnStart);
+  moveSound(m, c);
+  syncBoard(); renderPlayers(); renderMoves();
+  if (!byMe) vibrate(15);
+  const end = gameOverReason(c);
+  if (end) { endLocal(end.result, REASONS[end.reason]); return; }
+  persist();
+  beginBotTurn();
 }
 
 let botBusy = false;
@@ -415,335 +459,517 @@ async function runBot() {
     if (G._cfgLevel !== lv.id) { await configureLevel(eng, lv); G._cfgLevel = lv.id; }
     const uci = await botMove(eng, G.chess, lv, G.clock ? liveClock(G.chess.turn()) : null);
     if (!G || G.gameId !== gid || G.over) return;
-    if (uci) playMove(uci, false);
-  } catch (e) {
-    console.error(e); toast('Error del motor: ' + e.message);
-  } finally { botBusy = false; }
+    if (uci) botGameMove(uci, false);
+  } catch (e) { console.error(e); toast('Error del motor: ' + errMsg(e)); }
+  finally { botBusy = false; }
 }
 
-// ---------------------------------------------------------------- fin de partida
-function endGame(result, reason, fromRemote) {
+async function endLocal(result, reason) {
   if (G.over) return;
-  if (G.clock && G.running) { const col = G.chess.turn(); G.clock[col] = Math.max(0, G.clock[col] - (now() - G.turnStart)); }
+  if (G.clock && G.running) { const col = G.chess.turn(); G.clock[col] = Math.max(0, G.clock[col] - (Date.now() - G.turnStart)); }
   G.over = true; G.running = false; G.result = result; G.reason = reason;
-  cg.set({ movable: { color: undefined, dests: new Map() } });
-  cg.cancelPremove();
+  cg.set({ movable: { color: undefined, dests: new Map() } }); cg.cancelPremove();
   renderClocks();
-  $('#drawOffer').classList.add('hidden');
   $('#resignBtn').disabled = true;
-  const myScore = result === '1/2-1/2' ? 0.5 : ((result === '1-0') === (G.myColor === 'w') ? 1 : 0);
-  const pool = G.mode === 'online' ? 'online' : 'bot';
-  const before = state.ratings[pool].r;
-  // sin rating si la partida casi no se jugó (menos de 2 jugadas propias) y nadie ganó por mate
-  const rated = G.chess.history().length >= 4 || reason === 'Jaque mate';
-  const delta = rated ? applyElo(pool, G.opp.rating || 1200, myScore) : 0;
-  const pgn = buildPgn();
-  const rec = {
-    id: G.gameId, date: G.startedAt, mode: G.mode, myColor: G.myColor, opp: G.opp, levelId: G.levelId,
-    tc: G.tcId, result, reason, myScore, delta, ratingBefore: before, rated, pgn, sans: G.chess.history(),
-  };
-  addGame(rec);
-  G.record = rec;
   setSession('current', null);
-  beep(myScore === 1 ? 660 : myScore === 0 ? 200 : 400, 0.25, 'sine', 0.2);
-  vibrate(myScore === 1 ? [30, 40, 30] : 60);
-  const title = myScore === 1 ? '¡Ganaste!' : myScore === 0 ? 'Perdiste' : 'Tablas';
-  $('#endTitle').textContent = title;
-  $('#endReason').textContent = reason;
-  $('#endDelta').innerHTML = rated
-    ? `Rating ${pool === 'bot' ? 'vs bot' : 'online'}: ${state.ratings[pool].r} <span style="color:${delta >= 0 ? 'var(--good)' : '#f08a86'}">(${delta >= 0 ? '+' : ''}${delta})</span>`
-    : '<span class="muted">Partida sin rating (muy corta)</span>';
-  $('#endRematch').classList.toggle('hidden', G.mode === 'online' && !(link && link.connected));
-  setTimeout(() => $('#endModal').classList.remove('hidden'), 350);
+  const myScore = result === '1/2-1/2' ? 0.5 : ((result === '1-0') === (G.myColor === 'w') ? 1 : 0);
+  const sans = G.chess.history();
+  const rated = !G.practice && (sans.length >= 4 || reason === REASONS.mate);
+  const opening = await classify(sans).catch(() => null);
+  const rec = {
+    id: G.gameId, date: G.startedAt, mode: 'bot', myColor: G.myColor, opp: G.opp, levelId: G.levelId, tc: G.tcId,
+    result, reason, myScore, delta: 0, ratingBefore: G.myRating, rated, sans, practice: G.practice,
+    opening: opening ? opening.name : null, eco: opening ? opening.eco : null,
+  };
+  rec.pgn = buildPgn(rec);
+  let deltaTxt;
+  if (G.practice) deltaTxt = '<span class="muted">Práctica: no afecta tu rating</span>';
+  else if (!rated) deltaTxt = '<span class="muted">Partida sin rating (muy corta)</span>';
+  if (loggedIn() && !G.practice) {
+    showEnd(myScore, reason, deltaTxt || '<span class="muted">Guardando en tu cuenta…</span>', rec);
+    try {
+      const row = await rpc('record_bot_game', {
+        p_sans: sans, p_result: result, p_reason: reason, p_color: G.myColor, p_level: G.levelId,
+        p_level_elo: G.opp.rating, p_tc: G.tcId, p_opening_eco: rec.eco, p_opening_name: rec.opening, p_pgn: rec.pgn, p_client_id: G.gameId,
+      });
+      rec.delta = (G.myColor === 'w' ? row.white_delta : row.black_delta) || 0;
+      rec.cloudId = row.id; rec.uploaded = true;
+      await refreshProfile();
+      if (rated) $('#endDelta').innerHTML = deltaHtml('bot', rec.delta);
+    } catch (e) {
+      $('#endDelta').innerHTML = '<span class="muted">Sin conexión: la partida quedó en este teléfono.</span>';
+    }
+    addGame(rec);
+  } else {
+    if (rated && !G.practice) rec.delta = applyElo('bot', G.opp.rating, myScore);
+    addGame(rec);
+    showEnd(myScore, reason, deltaTxt || deltaHtml('bot', rec.delta), rec);
+  }
+  G.record = rec;
   renderChips();
 }
 
+function deltaHtml(pool, d) {
+  const r = ratings()[pool].r;
+  return `Rating ${pool === 'bot' ? 'vs bot' : 'online'}: ${r} <span style="color:${d >= 0 ? 'var(--good)' : '#f08a86'}">(${d >= 0 ? '+' : ''}${d})</span>`;
+}
+
+function showEnd(myScore, reason, deltaTxt, rec) {
+  beep(myScore === 1 ? 660 : myScore === 0 ? 200 : 400, 0.25, 'sine', 0.2);
+  vibrate(myScore === 1 ? [30, 40, 30] : 60);
+  $('#endTitle').textContent = myScore === 1 ? '¡Ganaste!' : myScore === 0 ? 'Perdiste' : 'Tablas';
+  $('#endReason').textContent = reason;
+  $('#endDelta').innerHTML = deltaTxt;
+  $('#endRematchInfo').classList.add('hidden');
+  $('#endRematch').classList.remove('hidden');
+  $('#endRematch').textContent = G.practice ? 'Repetir línea' : 'Revancha';
+  G.record = rec;
+  setTimeout(() => { if (G && G.over) $('#endModal').classList.remove('hidden'); }, 350);
+}
+
 function buildPgn(rec) {
-  const g = rec || G;
   const c = new Chess();
-  for (const s of (rec ? rec.sans : G.chess.history())) c.move(s);
-  const me = state.name, opp = g.opp.name;
-  const white = g.myColor === 'w' ? me : opp, black = g.myColor === 'w' ? opp : me;
-  const myR = rec ? rec.ratingBefore : G.myRating;
-  const d = new Date(g.startedAt || g.date);
-  const tc = parseTc(g.tcId || g.tc);
-  c.setHeader('Event', g.mode === 'online' ? 'Jaque online' : 'Jaque vs computador');
+  for (const s of rec.sans) c.move(s);
+  const me = myName(), opp = rec.opp.name;
+  const d = new Date(rec.date);
+  const tc = parseTc(rec.tc);
+  c.setHeader('Event', rec.mode === 'bot' ? (rec.practice ? 'Jaque práctica' : 'Jaque vs computador') : rec.mode === 'corr' ? 'Jaque correspondencia' : 'Jaque online');
   c.setHeader('Site', 'Jaque');
   c.setHeader('Date', `${d.getFullYear()}.${String(d.getMonth() + 1).padStart(2, '0')}.${String(d.getDate()).padStart(2, '0')}`);
-  c.setHeader('White', white);
-  c.setHeader('Black', black);
-  c.setHeader('Result', g.result || '*');
-  c.setHeader('WhiteElo', String(g.myColor === 'w' ? myR : (g.opp.rating || '?')));
-  c.setHeader('BlackElo', String(g.myColor === 'b' ? myR : (g.opp.rating || '?')));
-  c.setHeader('TimeControl', tc ? `${tc.base / 1000}+${tc.inc / 1000}` : '-');
-  if (g.reason) c.setHeader('Termination', g.reason);
+  c.setHeader('White', rec.myColor === 'w' ? me : opp);
+  c.setHeader('Black', rec.myColor === 'w' ? opp : me);
+  c.setHeader('Result', rec.result || '*');
+  c.setHeader('WhiteElo', String(rec.myColor === 'w' ? (rec.ratingBefore || '?') : (rec.opp.rating || '?')));
+  c.setHeader('BlackElo', String(rec.myColor === 'b' ? (rec.ratingBefore || '?') : (rec.opp.rating || '?')));
+  c.setHeader('TimeControl', tc && tc.base ? `${tc.base / 1000}+${tc.inc / 1000}` : tc && tc.corr ? `1/${tc.corr * 86400}` : '-');
+  if (rec.eco) c.setHeader('ECO', rec.eco);
+  if (rec.opening) c.setHeader('Opening', rec.opening);
+  if (rec.reason) c.setHeader('Termination', rec.reason);
   return c.pgn();
+}
+
+// ================================================================ online (Supabase)
+async function loadProfiles(ids) {
+  const need = [...new Set(ids.filter((x) => x && !PROFILES[x]))];
+  if (need.length) for (const p of await rpc('get_profiles', { p_ids: need })) PROFILES[p.id] = p;
+}
+
+async function openOnlineGame(id) {
+  if (!loggedIn()) { toast('Entra con tu cuenta'); return; }
+  let row;
+  try { row = await rpc('get_game', { p_id: id }); } catch (e) { toast(errMsg(e)); return; }
+  if (!row) { toast('Partida no encontrada'); return; }
+  await loadProfiles([row.white, row.black]);
+  if (G && G.watch) G.watch.stop();
+  const me = cloud.user.id;
+  const myColor = row.white === me ? 'w' : 'b';
+  const oppId = myColor === 'w' ? row.black : row.white;
+  const op = PROFILES[oppId] || { username: '?' };
+  setupGame({
+    mode: row.mode, myColor, tc: row.tc, opp: { name: op.username, rating: myColor === 'w' ? row.black_rating : row.white_rating, id: oppId },
+    myRating: myColor === 'w' ? row.white_rating : row.black_rating, gameId: row.id, startedAt: Date.parse(row.created_at),
+  });
+  seenGames.add(row.id);
+  G.row = null;
+  G.watch = watchGame(row.id, applyRow);
+  G.watch.seed(row);
+  setSession('lastOnline', row.id);
+}
+
+function applyRow(row) {
+  if (!row || !G || G.gameId !== row.id) return;
+  G.row = row;
+  const local = G.chess.history();
+  const srv = row.sans || [];
+  const prefix = srv.every((s, i) => i >= local.length || local[i] === s) && local.every((s, i) => i >= srv.length || srv[i] === s);
+  if (G.pending && srv.length < local.length && prefix) {
+    // nuestra jugada aún viaja al servidor
+  } else if (!prefix || srv.length < local.length) {
+    G.chess = new Chess(); for (const s of srv) G.chess.move(s);
+  } else if (srv.length > local.length) {
+    for (let i = local.length; i < srv.length; i++) {
+      const m = G.chess.move(srv[i]);
+      if (i === srv.length - 1) { moveSound(m, G.chess); if (G.chess.turn() === G.myColor) vibrate(20); }
+    }
+  }
+  // reloj según el servidor
+  if (row.base_ms != null) {
+    G.clock = { w: row.white_ms, b: row.black_ms };
+    G.running = row.status === 'active' && srv.length >= 1;
+  }
+  G.turnStart = serverToLocal(row.last_move_at);
+  // tablas / revancha
+  const me = cloud.user.id;
+  $('#drawOffer').classList.toggle('hidden', !(row.status === 'active' && row.draw_offer && row.draw_offer !== me));
+  $('#resignBtn').textContent = srv.length < 2 && row.status === 'active' ? '✕ Anular' : '⚑ Rendirse';
+  if (row.status === 'finished') {
+    if (!G.over) endFromRow(row);
+    const info = $('#endRematchInfo');
+    if (row.rematch_game) { if (G.wantRematch || G.autoRematch) openOnlineGame(row.rematch_game); }
+    else if (row.rematch_offer && row.rematch_offer !== me) {
+      info.textContent = 'Tu rival quiere la revancha'; info.classList.remove('hidden');
+      $('#endModal').classList.remove('hidden');
+    }
+  }
+  syncBoard(); renderPlayers(); renderMoves();
+  // si la jugada recibida terminó la partida y el rival no lo informó, lo informamos nosotros
+  if (row.status === 'active' && !G.pending) {
+    const end = gameOverReason(G.chess);
+    if (end) finishOnline(end.reason, end.result);
+  }
+}
+
+async function onlineUserMove(uci) {
+  if (G.over || G.pending) { syncBoard(); return; }
+  const c = G.chess;
+  let m;
+  try { m = c.move({ from: uci.slice(0, 2), to: uci.slice(2, 4), promotion: uci[4] || 'q' }); } catch { syncBoard(); return; }
+  const mover = m.color;
+  if (G.clock && G.running) G.clock[mover] += (G.tc ? G.tc.inc : 0) - (Date.now() - G.turnStart);
+  G.turnStart = Date.now(); G.running = !!G.clock && c.history().length >= 1;
+  moveSound(m, c);
+  G.pending = true;
+  syncBoard(); renderPlayers(); renderMoves();
+  $('#drawOffer').classList.add('hidden');
+  const gid = G.gameId;
+  try {
+    const row = await rpc('make_move', { p_game: gid, p_ply: c.history().length, p_san: m.san });
+    if (!G || G.gameId !== gid) return;
+    G.pending = false;
+    applyRow(row);
+    const end = gameOverReason(G.chess);
+    if (end && row.status === 'active') finishOnline(end.reason, end.result);
+  } catch (e) {
+    if (!G || G.gameId !== gid) return;
+    G.pending = false;
+    toast('No se pudo enviar la jugada: ' + errMsg(e));
+    G.watch.refresh().then(() => { if (G && G.row) { G.chess = new Chess(); for (const s of G.row.sans) G.chess.move(s); syncBoard(); renderMoves(); } });
+  }
+}
+
+async function finishOnline(reason, result) {
+  if (G.finishing) return;
+  G.finishing = true;
+  try {
+    const op = await classify(G.chess.history()).catch(() => null);
+    const row = await rpc('finish_game', { p_game: G.gameId, p_result: result, p_reason: reason, p_opening_eco: op && op.eco, p_opening_name: op && op.name });
+    applyRow(row);
+  } catch (e) { toast(errMsg(e)); }
+  finally { if (G) G.finishing = false; }
+}
+
+async function endFromRow(row) {
+  G.over = true; G.running = false; G.result = row.result;
+  cg.set({ movable: { color: undefined, dests: new Map() } }); cg.cancelPremove();
+  $('#resignBtn').disabled = true;
+  $('#drawOffer').classList.add('hidden');
+  $('#claimBar').classList.add('hidden');
+  renderClocks();
+  const me = cloud.user.id;
+  const myScore = row.result === '1/2-1/2' ? 0.5 : ((row.result === '1-0') === (G.myColor === 'w') ? 1 : 0);
+  let reason = REASONS[row.reason] || row.reason;
+  if (row.reason === 'resign') reason = myScore === 1 ? 'Tu rival abandonó' : 'Abandonaste';
+  if (row.reason === 'time') reason = myScore === 1 ? 'Tu rival se quedó sin tiempo' : myScore === 0 ? 'Te quedaste sin tiempo' : 'Tiempo agotado sin material para ganar';
+  const delta = G.myColor === 'w' ? row.white_delta : row.black_delta;
+  await refreshProfile().catch(() => {});
+  const rec = rowToRec(row);
+  if (!row.opening_name && (row.sans || []).length >= 2) {
+    const op = await classify(row.sans).catch(() => null);
+    if (op) { rec.opening = op.name; rec.eco = op.eco; rpc('set_opening', { p_game: row.id, p_eco: op.eco, p_name: op.name }).catch(() => {}); }
+  }
+  showEnd(myScore, reason, row.rated && delta != null ? deltaHtml('online', delta) : '<span class="muted">Partida sin rating</span>', rec);
+  renderChips();
+  refreshInbox();
 }
 
 $('#resignBtn').onclick = () => {
   if (!G || G.over) return;
-  if (!confirm('¿Rendirte?')) return;
-  const result = G.myColor === 'w' ? '0-1' : '1-0';
-  if (G.mode === 'online') link && link.send({ t: 'over', result, reason: 'resign', gid: G.gameId });
-  endGame(result, 'Abandono');
+  if (G.mode === 'bot') {
+    if (!confirm('¿Rendirte?')) return;
+    endLocal(G.myColor === 'w' ? '0-1' : '1-0', 'Abandono');
+    return;
+  }
+  const abort = G.chess.history().length < 2;
+  if (!confirm(abort ? '¿Anular la partida? (sin rating)' : '¿Rendirte?')) return;
+  finishOnline(abort ? 'abort' : 'resign', G.myColor === 'w' ? '0-1' : '1-0');
 };
 $('#flipBtn').onclick = () => { G.flipped = !G.flipped; syncBoard(); renderPlayers(); };
 $('#exitBtn').onclick = () => {
-  if (G && !G.over) {
-    if (G.mode === 'online') {
-      if (!confirm('Salir abandona la partida online. ¿Seguro?')) return;
-      const result = G.myColor === 'w' ? '0-1' : '1-0';
-      link && link.send({ t: 'over', result, reason: 'resign', gid: G.gameId });
-      endGame(result, 'Abandono');
-    } else { persist(); G = null; clearInterval(tickTimer); }
-  }
-  if (G && G.mode === 'online') closeLink();
+  if (G && G.mode === 'bot' && !G.over) { persist(); G = null; clearInterval(tickTimer); }
+  else if (G && G.watch) { G.watch.stop(); G = null; clearInterval(tickTimer); }
   $('#endModal').classList.add('hidden');
   renderHome(); show('home');
+  refreshInbox();
 };
-$('#drawBtn').onclick = () => {
-  if (!G || G.over || G.mode !== 'online') return;
-  link && link.send({ t: 'draw-offer', gid: G.gameId });
-  toast('Ofreciste tablas');
+$('#drawBtn').onclick = async () => {
+  if (!G || G.over || G.mode === 'bot') return;
+  try { await rpc('offer_draw', { p_game: G.gameId }); toast('Ofreciste tablas'); G.watch.refresh(); } catch (e) { toast(errMsg(e)); }
 };
-$('#drawAccept').onclick = () => {
-  link && link.send({ t: 'over', result: '1/2-1/2', reason: 'agreement', gid: G.gameId });
-  endGame('1/2-1/2', 'Tablas de mutuo acuerdo');
-};
-$('#drawDecline').onclick = () => { link && link.send({ t: 'draw-decline', gid: G.gameId }); $('#drawOffer').classList.add('hidden'); };
+$('#drawAccept').onclick = async () => { try { await rpc('answer_draw', { p_game: G.gameId, p_accept: true }); G.watch.refresh(); } catch (e) { toast(errMsg(e)); } };
+$('#drawDecline').onclick = async () => { $('#drawOffer').classList.add('hidden'); try { await rpc('answer_draw', { p_game: G.gameId, p_accept: false }); } catch {} };
+$('#claimBtn').onclick = () => finishOnline('time', G.myColor === 'w' ? '1-0' : '0-1');
 
 $('#endClose').onclick = () => $('#endModal').classList.add('hidden');
-$('#endHome').onclick = () => { $('#endModal').classList.add('hidden'); if (G && G.mode === 'online') closeLink(); renderHome(); show('home'); };
+$('#endHome').onclick = () => $('#exitBtn').onclick();
 $('#endAnalyze').onclick = () => { $('#endModal').classList.add('hidden'); openAnalysis(G.record, 'game'); };
-$('#endRematch').onclick = () => {
+$('#endRematch').onclick = async () => {
   $('#endModal').classList.add('hidden');
   if (G.mode === 'bot') {
-    startBotGame(G.myColor === 'w' ? 'b' : 'w', G.levelId, G.tcId);
-  } else {
-    link && link.send({ t: 'rematch', gid: G.gameId });
-    G.wantRematch = true;
-    toast('Revancha propuesta…');
-    if (G.theyWantRematch && G.role === 'host') hostStartGame(true);
+    if (G.practice) startBotGame(G.myColor, G.levelId, 'none', { practice: true, sans: G.startSans, startSans: G.startSans });
+    else startBotGame(G.myColor === 'w' ? 'b' : 'w', G.levelId, G.tcId);
+    return;
   }
+  try {
+    G.wantRematch = true;
+    const gid = await rpc('offer_rematch', { p_game: G.gameId });
+    if (gid) openOnlineGame(gid); else toast('Revancha propuesta. Esperando a tu rival…');
+  } catch (e) { toast(errMsg(e)); }
 };
-
-// ---------------------------------------------------------------- vs bot
-function startBotGame(color, levelId, tcId) {
-  if (color === 'r') color = Math.random() < 0.5 ? 'w' : 'b';
-  const lv = LEVELS.find((l) => l.id === levelId);
-  getEngine().newGame();
-  newGame({ mode: 'bot', myColor: color, tc: tcId, opp: { name: 'Bot ' + lv.name, rating: lv.elo }, levelId });
-}
 $('#startBot').onclick = () => { const s = state.lastSetup; startBotGame(s.color, s.level, s.tc); };
 $('#resumeBtn').onclick = () => {
   const cur = getSession('current');
   if (!cur) return;
-  newGame(cur);
+  const lv = LEVELS.find((l) => l.id === cur.levelId);
+  getEngine().newGame();
+  setupGame({ ...cur, myRating: ratings().bot.r, opp: cur.opp || { name: 'Bot ' + lv.name, rating: lv.elo } });
+  beginBotTurn();
 };
 
-// ---------------------------------------------------------------- online
-function closeLink() { if (link) { link.destroy(); link = null; } setSession('online', null); $('#netBanner').classList.add('hidden'); }
-function netBanner(msg) {
-  const b = $('#netBanner');
-  const was = !b.classList.contains('hidden');
-  if (!msg) b.classList.add('hidden'); else { b.textContent = msg; b.classList.remove('hidden'); }
-  if (was !== !!msg) resizeBoards(); // el tablero se movió: recalcular su posición
+// ---------------------------------------------------------------- bandeja online / amigos
+let inboxBusy = false;
+async function refreshInbox() {
+  if (!loggedIn() || inboxBusy) return;
+  inboxBusy = true;
+  try {
+    const [games, chs, friends] = await Promise.all([rpc('my_active_games'), rpc('my_challenges'), rpc('my_friends')]);
+    FRIENDS = friends;
+    await loadProfiles(games.flatMap((g) => [g.white, g.black]));
+    // abrir automáticamente una partida en vivo recién creada (el rival aceptó mi desafío)
+    for (const g of games) {
+      const fresh = Date.now() - serverToLocal(g.created_at) < 120000 && g.mode === 'online' && (g.sans || []).length === 0;
+      if (fresh && !seenGames.has(g.id) && !(G && !G.over)) { seenGames.add(g.id); beep(660, 0.15, 'sine'); toast('¡Partida lista!'); openOnlineGame(g.id); break; }
+      seenGames.add(g.id);
+    }
+    ACTIVE = games;
+    renderActive(games); renderChallenges(chs); renderFriends(friends);
+    const me = cloud.user.id;
+    const myTurn = games.filter((g) => ((g.sans || []).length % 2 === 0 ? g.white : g.black) === me).length;
+    const inc = chs.filter((c) => c.incoming).length;
+    setBadge('#onlineBadge', myTurn + inc);
+    setBadge('#friendsBadge', friends.filter((f) => f.incoming).length);
+  } catch (e) { console.warn(e); }
+  finally { inboxBusy = false; }
 }
+function setBadge(sel, n) { const b = $(sel); b.textContent = n; b.classList.toggle('hidden', !n); }
 
-function onlineHandlers() {
-  return {
-    onOpen() {
-      netBanner(null);
-      if (link.role === 'guest') {
-        link.send({ t: 'hello', name: state.name, rating: state.ratings.online.r, gid: G && G.mode === 'online' ? G.gameId : (getSession('online') || {}).gid });
-        $('#joinStatus').textContent = 'Conectado. Esperando inicio…';
-      } else {
-        $('#hostStatus').textContent = 'Tu amigo se conectó';
-      }
-    },
-    onData(d) { handleMsg(d); },
-    onClose() { if (G && G.mode === 'online' && !G.over) netBanner('Rival desconectado. Esperando que vuelva…'); },
-    onStatus(s) {
-      const txt = { waiting: 'Esperando a que tu amigo abra el link…', connecting: 'Conectando…', 'not-found': 'No encuentro la partida. Reintentando…', network: 'Sin conexión al servidor de enlace. Reintentando…' }[s] || s;
-      if (link && link.role === 'host') $('#hostStatus').textContent = txt; else $('#joinStatus').textContent = txt;
-      if (G && G.mode === 'online' && !G.over && s !== 'waiting' && !(link && link.connected)) netBanner(txt);
-    },
-    onError(e) { toast('Error de conexión: ' + (e.type || e.message)); },
-  };
+function renderActive(games) {
+  const me = cloud.user.id;
+  $('#activeGames').innerHTML = games.length ? '<div class="list-title">Partidas en curso</div>' + games.map((g) => {
+    const myColor = g.white === me ? 'w' : 'b';
+    const op = PROFILES[myColor === 'w' ? g.black : g.white] || { username: '?' };
+    const n = (g.sans || []).length;
+    const myTurn = (n % 2 === 0 ? 'w' : 'b') === myColor;
+    let extra = tcLabel(g.tc);
+    if (g.corr_days) extra += ' · ' + fmtLeft(serverToLocal(g.last_move_at) + g.corr_days * DAY - Date.now());
+    return `<div class="litem ${myTurn ? 'turn' : ''}" data-game="${g.id}"><div class="grow"><b>${myColor === 'w' ? '♔' : '♚'} vs ${esc(op.username)}</b>
+      <div class="small muted">${extra} · ${Math.ceil(n / 2)} jug.</div></div><span class="pill ${myTurn ? 'go' : ''}">${myTurn ? 'Tu turno' : 'Esperando'}</span></div>`;
+  }).join('') : '';
 }
+$('#activeGames').onclick = (e) => { const it = e.target.closest('[data-game]'); if (it) openOnlineGame(it.dataset.game); };
 
-$('#createOnline').onclick = () => {
-  closeLink();
-  const code = newCode();
-  const s = state.lastSetup;
-  setSession('online', { role: 'host', code, tc: s.onlineTc, color: s.onlineColor });
-  startHosting(code);
-};
-
-function startHosting(code) {
-  link = new Link(onlineHandlers());
-  link.host(code);
+function renderChallenges(chs) {
+  const inc = chs.filter((c) => c.incoming), out = chs.filter((c) => !c.incoming);
+  $('#incomingCh').innerHTML = inc.length ? '<div class="list-title">Desafíos recibidos</div>' + inc.map((c) => `
+    <div class="litem turn"><div class="grow"><b>@${esc(c.from_username)} te desafía</b><div class="small muted">${tcLabel(c.tc)} · ${c.color === 'r' ? 'color aleatorio' : c.color === 'w' ? 'tú con negras' : 'tú con blancas'}</div></div>
+    <button class="btn small primary" data-acc="${c.id}">Aceptar</button><button class="btn small ghost" data-dec="${c.id}">✕</button></div>`).join('') : '';
+  $('#outgoingCh').innerHTML = out.length ? '<div class="list-title">Desafíos enviados</div>' + out.map((c) => `
+    <div class="litem"><div class="grow"><b>${c.to_username ? 'Esperando a @' + esc(c.to_username) : 'Link abierto · ' + c.code}</b><div class="small muted">${tcLabel(c.tc)}</div></div>
+    ${c.code ? `<button class="btn small" data-share="${c.code}">Compartir</button>` : ''}<button class="btn small ghost" data-dec="${c.id}">Cancelar</button></div>`).join('') : '';
+}
+document.addEventListener('click', async (e) => {
+  const acc = e.target.closest('[data-acc]'), dec = e.target.closest('[data-dec]'), sh = e.target.closest('[data-share]');
+  try {
+    if (acc) { const gid = await rpc('accept_challenge', { p_id: acc.dataset.acc }); openOnlineGame(gid); }
+    if (dec) { await rpc('decline_challenge', { p_id: dec.dataset.dec }); refreshInbox(); }
+    if (sh) shareCode(sh.dataset.share);
+  } catch (err) { toast(errMsg(err)); refreshInbox(); }
+});
+async function shareCode(code) {
   const url = APP_URL + '#j=' + code;
-  $('#hostCode').textContent = code;
-  $('#hostLink').textContent = url;
-  $('#onlineSetup').classList.add('hidden');
-  $('#onlineWait').classList.remove('hidden');
-  $('#hostStatus').textContent = 'Conectando al servidor de enlace…';
+  const text = `Te desafío a una partida en Jaque (código ${code})`;
+  if (navigator.share) { try { await navigator.share({ title: 'Jaque', text, url }); return; } catch { return; } }
+  await navigator.clipboard.writeText(url).catch(() => {}); toast('Link copiado');
 }
-$('#shareLink').onclick = async () => {
-  const url = $('#hostLink').textContent;
-  const text = `Juguemos ajedrez en Jaque. Código ${$('#hostCode').textContent}`;
-  if (navigator.share) { try { await navigator.share({ title: 'Jaque', text, url }); } catch {} }
-  else { await navigator.clipboard.writeText(url).catch(() => {}); toast('Link copiado'); }
+
+function renderChallengeTargets(pre) {
+  const sel = $('#chTo');
+  const cur = pre || sel.value;
+  sel.innerHTML = '<option value="">Link abierto (lo envías tú)</option>' +
+    FRIENDS.filter((f) => f.status === 'accepted').map((f) => `<option value="${esc(f.username)}">@${esc(f.username)} (${f.rating_online})</option>`).join('');
+  if (cur) sel.value = cur;
+}
+$('#createCh').onclick = async () => {
+  const to = $('#chTo').value || null;
+  try {
+    const c = await rpc('create_challenge', { p_to_username: to, p_tc: state.lastSetup.onlineTc, p_color: state.lastSetup.onlineColor });
+    if (c.code) shareCode(c.code); else toast('Desafío enviado a @' + to);
+    refreshInbox();
+  } catch (e) { toast(errMsg(e)); }
 };
-$('#copyLink').onclick = async () => { await navigator.clipboard.writeText($('#hostLink').textContent).catch(() => {}); toast('Link copiado'); };
-$('#cancelHost').onclick = () => { closeLink(); resetOnlineUI(); };
-$('#cancelJoin').onclick = () => { closeLink(); resetOnlineUI(); };
-function resetOnlineUI() {
-  $('#onlineSetup').classList.remove('hidden');
-  $('#onlineWait').classList.add('hidden');
-  $('#onlineJoin').classList.add('hidden');
-}
-
-function joinGame(code) {
-  code = code.toUpperCase().replace(/[^A-Z0-9]/g, '');
+async function joinCode(code) {
+  code = (code || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
   if (code.length !== 6) { toast('El código tiene 6 caracteres'); return; }
-  closeLink();
-  setSession('online', { role: 'guest', code });
-  goTab('online');
-  $('#onlineSetup').classList.add('hidden');
-  $('#onlineJoin').classList.remove('hidden');
-  $('#joinCodeLbl').textContent = code;
-  link = new Link(onlineHandlers());
-  link.join(code);
+  if (!loggedIn()) { sessionStorage.setItem('jaque.pendingJoin', code); goTab('online'); toast('Entra con Google para unirte'); return; }
+  try { const gid = await rpc('accept_challenge', { p_code: code }); openOnlineGame(gid); }
+  catch (e) { toast(errMsg(e)); }
 }
-$('#joinBtn').onclick = () => joinGame($('#joinCode').value);
+$('#joinBtn').onclick = () => joinCode($('#joinCode').value);
 
-// anfitrión: arranca (o reinicia en revancha) la partida
-function hostStartGame(rematch) {
-  const sess = getSession('online');
-  let hostColor;
-  if (rematch && G) hostColor = G.myColor === 'w' ? 'b' : 'w';
-  else hostColor = sess.color === 'r' ? (Math.random() < 0.5 ? 'w' : 'b') : sess.color;
-  const gid = uid();
-  const msg = { t: 'start', gid, tc: sess.tc, hostColor, host: { name: state.name, rating: state.ratings.online.r } };
-  link.send(msg);
-  setSession('online', { ...sess, gid });
-  newGame({ mode: 'online', myColor: hostColor, tc: sess.tc, opp: { ...link.guestInfo }, gameId: gid, code: sess.code, role: 'host' });
+function renderFriends(list) {
+  const inc = list.filter((f) => f.incoming), pend = list.filter((f) => f.status === 'pending' && !f.incoming), acc = list.filter((f) => f.status === 'accepted');
+  let h = '';
+  if (inc.length) h += '<div class="list-title">Solicitudes</div>' + inc.map((f) => `<div class="litem turn"><div class="grow"><b>@${esc(f.username)}</b><div class="small muted">${f.rating_online} online</div></div>
+    <button class="btn small primary" data-facc="${f.id}">Aceptar</button><button class="btn small ghost" data-fdec="${f.id}">✕</button></div>`).join('');
+  h += '<div class="list-title">Amigos</div>' + (acc.length ? acc.map((f) => `<div class="litem"><div class="grow"><b>@${esc(f.username)}</b><div class="small muted">${f.rating_online} online · ${f.on_games} partidas</div></div>
+    <button class="btn small primary" data-chal="${esc(f.username)}">Desafiar</button><button class="btn small ghost" data-frem="${f.id}" title="Eliminar">✕</button></div>`).join('') : '<div class="empty">Agrega a tus amigos por su nombre de usuario.</div>');
+  if (pend.length) h += '<div class="list-title">Enviadas</div>' + pend.map((f) => `<div class="litem"><div class="grow"><b>@${esc(f.username)}</b><div class="small muted">pendiente</div></div><button class="btn small ghost" data-frem="${f.id}">Cancelar</button></div>`).join('');
+  $('#friendItems').innerHTML = h;
+  renderChallengeTargets();
 }
-
-function handleMsg(d) {
-  if (!d || !d.t) return;
-  const role = link && link.role;
-  switch (d.t) {
-    case 'busy':
-      toast('Esa partida ya tiene dos jugadores'); closeLink(); resetOnlineUI(); break;
-    case 'hello': {
-      if (role !== 'host') return;
-      link.guestInfo = { name: String(d.name || 'Amigo').slice(0, 20), rating: +d.rating || 1200 };
-      if (G && G.mode === 'online' && G.gameId === d.gid && !G.over) {
-        // el invitado volvió: le mando el estado
-        link.send({ t: 'sync', gid: G.gameId, sans: G.chess.history(), clock: G.clock ? { w: liveClock('w'), b: liveClock('b') } : null, tc: G.tcId, hostColor: G.myColor, host: { name: state.name, rating: G.myRating } });
-        netBanner(null);
-        toast('Tu rival volvió');
-      } else if (!G || G.mode !== 'online' || G.over) {
-        hostStartGame(false);
-      }
-      break;
-    }
-    case 'start':
-    case 'sync': {
-      if (role !== 'guest') return;
-      const myColor = d.hostColor === 'w' ? 'b' : 'w';
-      const sess = getSession('online') || {};
-      setSession('online', { ...sess, gid: d.gid });
-      if (d.t === 'sync' && G && G.mode === 'online' && G.gameId === d.gid && !G.over) {
-        // resincronizar sin reiniciar si ya tenemos la misma partida
-        if (G.chess.history().length !== d.sans.length) {
-          G.chess = new Chess(); for (const s of d.sans) G.chess.move(s);
-        }
-        if (d.clock) G.clock = d.clock;
-        G.turnStart = now();
-        syncBoard(); renderPlayers(); renderMoves(); netBanner(null);
-        break;
-      }
-      newGame({ mode: 'online', myColor, tc: d.tc, opp: { name: d.host.name, rating: d.host.rating }, gameId: d.gid, sans: d.sans || [], clock: d.clock || null, code: link.code, role: 'guest' });
-      resetOnlineUI();
-      break;
-    }
-    case 'move': {
-      if (!G || G.gameId !== d.gid || G.over) return;
-      if (d.ply !== G.chess.history().length + 1) { if (role === 'guest') link.send({ t: 'hello', name: state.name, rating: state.ratings.online.r, gid: G.gameId }); return; }
-      playMove(d.uci, false, d.clock);
-      break;
-    }
-    case 'over': {
-      if (!G || G.gameId !== d.gid || G.over) return;
-      const reasons = { resign: 'Tu rival abandonó', time: 'Tiempo agotado', 'time-draw': 'Tiempo agotado y material insuficiente', agreement: 'Tablas de mutuo acuerdo' };
-      let reason = reasons[d.reason] || 'Fin';
-      if (d.reason === 'resign') reason = 'Tu rival abandonó';
-      endGame(d.result, reason, true);
-      break;
-    }
-    case 'draw-offer':
-      if (!G || G.over) return;
-      $('#drawOffer').classList.remove('hidden'); resizeBoards(); beep(700, 0.12, 'sine'); break;
-    case 'draw-decline':
-      toast('Tu rival rechazó las tablas'); break;
-    case 'rematch':
-      if (!G) return;
-      G.theyWantRematch = true;
-      if (G.wantRematch && role === 'host') hostStartGame(true);
-      else { toast('Tu rival quiere la revancha'); if (role === 'host' && G.over) { $('#endModal').classList.remove('hidden'); } }
-      break;
-  }
+$('#friendItems').onclick = async (e) => {
+  const a = e.target.closest('[data-facc]'), d = e.target.closest('[data-fdec]'), r = e.target.closest('[data-frem]'), c = e.target.closest('[data-chal]');
+  try {
+    if (a) await rpc('respond_friend_request', { p_other: a.dataset.facc, p_accept: true });
+    if (d) await rpc('respond_friend_request', { p_other: d.dataset.fdec, p_accept: false });
+    if (r) { if (!confirm('¿Eliminar de tus amigos?')) return; await rpc('remove_friend', { p_other: r.dataset.frem }); }
+    if (c) { goTab('online'); renderChallengeTargets(c.dataset.chal); $('#createCh').scrollIntoView({ block: 'center' }); return; }
+    refreshInbox();
+  } catch (err) { toast(errMsg(err)); }
+};
+$('#addFriendBtn').onclick = async () => {
+  const u = $('#addFriend').value.trim().replace(/^@/, '');
+  if (!u) return;
+  try {
+    const r = await rpc('send_friend_request', { p_username: u });
+    toast({ enviada: 'Solicitud enviada', aceptada: '¡Ahora son amigos!', pendiente: 'Ya habías enviado la solicitud', 'ya son amigos': 'Ya son amigos' }[r] || r);
+    $('#addFriend').value = ''; refreshInbox();
+  } catch (e) { toast(errMsg(e)); }
+};
+bindSeg($('#friendsSeg'), 'list', (v) => {
+  $('#friendsList').classList.toggle('hidden', v !== 'list');
+  $('#friendsRank').classList.toggle('hidden', v !== 'rank');
+  if (v === 'rank') renderRanking();
+});
+async function renderRanking() {
+  try {
+    const rows = await rpc('friends_ranking');
+    $('#friendsRank').innerHTML = `<table class="rank">${rows.map((r, i) => `<tr class="${r.is_me ? 'me' : ''}"><td class="n">${i + 1}</td>
+      <td><b>@${esc(r.username)}</b><div class="small muted">${r.on_w}G · ${r.on_d}T · ${r.on_l}P</div></td><td class="r">${r.rating_online}</td></tr>`).join('')}</table>
+      <p class="muted small">Rating online. Vs bot: ${rows.map((r) => `@${esc(r.username)} ${r.rating_bot}`).join(' · ')}</p>`;
+  } catch (e) { $('#friendsRank').innerHTML = `<div class="empty">${esc(errMsg(e))}</div>`; }
 }
 
-// ---------------------------------------------------------------- historial
+// ================================================================ historial
+function rowToRec(row) {
+  const me = cloud.user.id;
+  const myColor = row.white === me ? 'w' : 'b';
+  let opp;
+  if (row.mode === 'bot') { const lv = LEVELS.find((l) => l.id === row.level) || LEVELS[0]; opp = { name: 'Bot ' + lv.name, rating: myColor === 'w' ? row.black_rating : row.white_rating }; }
+  else { const p = PROFILES[myColor === 'w' ? row.black : row.white] || { username: '?' }; opp = { name: p.username, rating: myColor === 'w' ? row.black_rating : row.white_rating }; }
+  const myScore = row.result === '1/2-1/2' ? 0.5 : ((row.result === '1-0') === (myColor === 'w') ? 1 : 0);
+  const rec = {
+    id: row.id, cloud: true, date: Date.parse(row.created_at), mode: row.mode, myColor, opp, levelId: row.level, tc: row.tc,
+    result: row.result, reason: REASONS[row.reason] || row.reason || '', myScore, delta: (myColor === 'w' ? row.white_delta : row.black_delta) || 0,
+    rated: row.rated, ratingBefore: myColor === 'w' ? row.white_rating : row.black_rating, sans: row.sans || [],
+    opening: row.opening_name, eco: row.opening_eco, analysis: row.analysis,
+  };
+  if (row.analysis && row.analysis.summary) rec.acc = row.analysis.summary[myColor].accuracy;
+  rec.pgn = row.pgn || buildPgn(rec);
+  return rec;
+}
+let HISTORY = null;
 function resultCode(g) { return g.myScore === 1 ? 'W' : g.myScore === 0 ? 'L' : 'D'; }
-function renderHistory() {
+async function renderHistory() {
   const el = $('#historyList');
-  if (!state.games.length) { el.innerHTML = '<div class="empty">Aún no hay partidas.<br>¡Juega la primera!</div>'; return; }
-  el.innerHTML = state.games.map((g, i) => {
+  let games;
+  const pendingUpload = state.games.filter((g) => g.mode === 'bot' && !g.uploaded && !g.practice);
+  if (loggedIn()) {
+    try {
+      const rows = await rpc('my_games', { p_limit: 150 });
+      await loadProfiles(rows.flatMap((r) => [r.white, r.black]));
+      games = rows.map(rowToRec);
+      const practice = state.games.filter((g) => g.practice);
+      games = [...games, ...practice].sort((a, b) => b.date - a.date);
+    } catch (e) { games = state.games; toast('Sin conexión: mostrando partidas de este teléfono'); }
+  } else games = state.games;
+  HISTORY = games;
+  let h = '';
+  if (loggedIn() && pendingUpload.length) h += `<div class="card"><b>${pendingUpload.length} partidas de este teléfono</b><div class="muted small">Súbelas a tu cuenta para verlas en cualquier lado y en Chess Learning (no cambian tu rating).</div><button class="btn primary" id="uploadLocal" style="margin-top:10px">Subir a mi cuenta</button></div>`;
+  if (!games.length) { el.innerHTML = h + '<div class="empty">Aún no hay partidas.<br>¡Juega la primera!</div>'; bindUpload(pendingUpload); return; }
+  h += games.map((g, i) => {
     const rc = resultCode(g);
     const d = new Date(g.date);
     const when = d.toLocaleDateString('es-CL', { day: '2-digit', month: 'short' }) + ' ' + d.toLocaleTimeString('es-CL', { hour: '2-digit', minute: '2-digit' });
     const col = g.myColor === 'w' ? '♔' : '♚';
     const delta = g.rated ? `<span class="hdelta ${g.delta >= 0 ? 'up' : 'down'}">${g.delta >= 0 ? '+' : ''}${g.delta}</span>` : '';
-    const acc = g.acc != null ? ` · precisión ${g.acc}%` : '';
+    const tags = [g.practice ? 'Práctica' : g.mode === 'corr' ? 'Correspondencia' : g.mode === 'online' ? 'Online' : '', g.opening || ''].filter(Boolean).join(' · ');
     return `<div class="hitem" data-i="${i}"><div class="hres ${rc}">${{ W: 'G', L: 'P', D: '½' }[rc]}</div>
       <div class="hmain"><b>${col} vs ${esc(g.opp.name)} ${g.opp.rating ? '(' + g.opp.rating + ')' : ''}</b>
-      <div class="small muted">${when} · ${g.tc === 'none' ? 'sin reloj' : g.tc} · ${Math.ceil(g.sans.length / 2)} jug. · ${esc(g.reason)}${acc}</div></div>${delta}</div>`;
+      ${tags ? `<div class="tagline">${esc(tags)}</div>` : ''}
+      <div class="small muted">${when} · ${tcLabel(g.tc)} · ${Math.ceil(g.sans.length / 2)} jug. · ${esc(g.reason)}${g.acc != null ? ` · precisión ${g.acc}%` : ''}</div></div>${delta}</div>`;
   }).join('');
-  el.onclick = (e) => { const it = e.target.closest('.hitem'); if (it) openAnalysis(state.games[+it.dataset.i], 'history'); };
+  el.innerHTML = h;
+  bindUpload(pendingUpload);
+  el.onclick = (e) => { const it = e.target.closest('.hitem'); if (it) openAnalysis(HISTORY[+it.dataset.i], 'history'); };
+}
+function bindUpload(list) {
+  const b = $('#uploadLocal'); if (!b) return;
+  b.onclick = async () => {
+    b.disabled = true;
+    let ok = 0;
+    for (const g of list) {
+      try {
+        if (!g.opening) { const op = await classify(g.sans).catch(() => null); if (op) { g.opening = op.name; g.eco = op.eco; } }
+        await rpc('import_bot_game', { p_sans: g.sans, p_result: g.result, p_reason: g.reason, p_color: g.myColor, p_level: g.levelId || 1,
+          p_tc: g.tc || 'none', p_opening_eco: g.eco || null, p_opening_name: g.opening || null, p_pgn: g.pgn, p_client_id: g.id, p_played_at: new Date(g.date).toISOString() });
+        g.uploaded = true; ok++;
+      } catch (e) { console.warn(e); }
+    }
+    save(); toast(`${ok} partidas subidas`); renderHistory();
+  };
 }
 $('#exportAll').onclick = () => {
-  if (!state.games.length) { toast('No hay partidas'); return; }
-  const all = state.games.slice().reverse().map((g) => g.pgn).join('\n\n');
-  downloadText(all, 'jaque-partidas.pgn');
+  const list = HISTORY || state.games;
+  if (!list.length) { toast('No hay partidas'); return; }
+  downloadText(list.slice().reverse().map((g) => g.pgn).join('\n\n'), 'jaque-partidas.pgn');
 };
 function downloadText(text, name) {
   const blob = new Blob([text], { type: 'application/x-chess-pgn' });
   const file = new File([blob], name, { type: 'application/x-chess-pgn' });
-  if (navigator.canShare && navigator.canShare({ files: [file] })) {
-    navigator.share({ files: [file], title: name }).catch(() => {});
-    return;
-  }
+  if (navigator.canShare && navigator.canShare({ files: [file] })) { navigator.share({ files: [file], title: name }).catch(() => {}); return; }
   const a = document.createElement('a');
   a.href = URL.createObjectURL(blob); a.download = name; a.click();
   setTimeout(() => URL.revokeObjectURL(a.href), 2000);
 }
 
-// ---------------------------------------------------------------- análisis
-let A = null; // estado del análisis
+// ================================================================ análisis
+let A = null;
 function openAnalysis(rec, from) {
   A = { rec, from, ply: rec.sans.length, data: null };
   show('analysis');
   $('#anaTitle').textContent = `vs ${rec.opp.name}`;
-  if (!anaCg) {
-    anaCg = Chessground($('#anaBoard'), { viewOnly: true, animation: { duration: 150 }, drawable: { enabled: false, visible: true } });
-  }
+  if (!anaCg) anaCg = Chessground($('#anaBoard'), { viewOnly: true, animation: { duration: 150 }, drawable: { enabled: false, visible: true } });
   anaCg.set({ orientation: rec.myColor === 'w' ? 'white' : 'black' });
+  $('#anaOpening').textContent = rec.opening ? `${rec.eco ? rec.eco + ' · ' : ''}${rec.opening}` : '';
+  const tb = $('#trainCL');
+  tb.classList.toggle('hidden', !rec.opening);
+  if (rec.opening) {
+    tb.onclick = () => {
+      const u = new URL(CHESS_LEARNING_URL, location.href);
+      u.searchParams.set('a', 'entrenar'); u.searchParams.set('o', rec.opening); u.searchParams.set('c', rec.myColor);
+      location.href = u.toString();
+    };
+  }
   renderAnaMoves();
   gotoPly(A.ply);
   $('#anaSummary').innerHTML = '';
@@ -752,7 +978,6 @@ function openAnalysis(rec, from) {
   if (!rec.sans.length) { $('#anaInfo').textContent = 'Partida sin jugadas.'; return; }
   runAnalysis();
 }
-
 async function runAnalysis() {
   const rec = A.rec;
   $('#anaProgress').classList.remove('hidden');
@@ -764,7 +989,6 @@ async function runAnalysis() {
       $('#anaPct').textContent = `Analizando… ${Math.round(p * 100)}%`;
     });
     if (!A || A.token !== token) return;
-    // guardar versión compacta en el historial
     const compact = {
       evals: res.evals.map((e) => ({ cpW: e.cpW, mate: e.mate, best: e.best })),
       moves: res.moves.map((m) => ({ cls: m.cls ? m.cls.key : null, isBest: m.isBest, best: m.bestUci })),
@@ -772,53 +996,41 @@ async function runAnalysis() {
     };
     rec.analysis = compact;
     rec.acc = res.summary[rec.myColor].accuracy;
-    const stored = state.games.find((g) => g.id === rec.id);
+    const stored = state.games.find((g) => g.id === rec.id || g.cloudId === rec.id);
     if (stored) { stored.analysis = compact; stored.acc = rec.acc; save(); }
+    if (loggedIn()) {
+      const cid = rec.cloud ? rec.id : rec.cloudId;
+      if (cid) rpc('save_analysis', { p_game: cid, p_analysis: compact }).catch(() => {});
+    }
     A.data = compact;
     afterAnalysis();
-  } catch (e) {
-    console.error(e); toast('No se pudo analizar: ' + e.message);
-  } finally { $('#anaProgress').classList.add('hidden'); }
+  } catch (e) { console.error(e); toast('No se pudo analizar: ' + errMsg(e)); }
+  finally { $('#anaProgress').classList.add('hidden'); }
 }
-
-function afterAnalysis() {
-  renderAnaMoves();
-  renderGraph();
-  renderSummary();
-  gotoPly(A.ply);
-}
-
+function afterAnalysis() { renderAnaMoves(); renderGraph(); renderSummary(); gotoPly(A.ply); }
 function renderSummary() {
   const s = A.data.summary, rec = A.rec;
-  const names = { w: rec.myColor === 'w' ? state.name : rec.opp.name, b: rec.myColor === 'b' ? state.name : rec.opp.name };
+  const names = { w: rec.myColor === 'w' ? myName() : rec.opp.name, b: rec.myColor === 'b' ? myName() : rec.opp.name };
   $('#anaSummary').innerHTML = ['w', 'b'].map((c) => `<div class="stat"><div class="small muted">${c === 'w' ? '♔' : '♚'} ${esc(names[c])}</div>
     <div class="big">${s[c].accuracy ?? '–'}%</div><div class="small">precisión</div>
     <div class="small"><span class="tag inaccuracy">${s[c].inaccuracy}</span> imprecisiones · <span class="tag mistake">${s[c].mistake}</span> errores · <span class="tag blunder">${s[c].blunder}</span> graves</div></div>`).join('');
 }
-
 function renderGraph() {
-  const ev = A.data.evals;
-  const n = ev.length;
+  const ev = A.data.evals, n = ev.length;
   if (n < 2) return;
   const W = 300, H = 70;
   const pts = ev.map((e, i) => [i / (n - 1) * W, H - winPct(Math.max(-1500, Math.min(1500, e.cpW))) / 100 * H]);
   const line = pts.map((p) => p.map((v) => v.toFixed(1)).join(',')).join(' ');
-  const marks = A.data.moves.map((m, i) => m.cls === 'blunder' || m.cls === 'mistake'
+  const marks = A.data.moves.map((m, i) => (m.cls === 'blunder' || m.cls === 'mistake')
     ? `<circle cx="${pts[i + 1][0].toFixed(1)}" cy="${pts[i + 1][1].toFixed(1)}" r="2.2" fill="${m.cls === 'blunder' ? '#f06b66' : '#f0a24c'}"/>` : '').join('');
-  $('#evalGraph').innerHTML = `
-    <rect x="0" y="0" width="${W}" height="${H}" fill="#2b241c"/>
+  $('#evalGraph').innerHTML = `<rect x="0" y="0" width="${W}" height="${H}" fill="#2b241c"/>
     <polygon points="0,${H} ${line} ${W},${H}" fill="#efe6d8"/>
     <line x1="0" y1="${H / 2}" x2="${W}" y2="${H / 2}" stroke="#8a7a66" stroke-width=".5" stroke-dasharray="2 2"/>
     ${marks}<line id="gCursor" x1="0" y1="0" x2="0" y2="${H}" stroke="#d4a24c" stroke-width="1.2"/>`;
-  $('#evalGraph').onclick = (e) => {
-    const r = e.currentTarget.getBoundingClientRect();
-    gotoPly(Math.round((e.clientX - r.left) / r.width * (n - 1)));
-  };
+  $('#evalGraph').onclick = (e) => { const r = e.currentTarget.getBoundingClientRect(); gotoPly(Math.round((e.clientX - r.left) / r.width * (n - 1))); };
 }
-
 function renderAnaMoves() {
-  const sans = A.rec.sans;
-  const mv = A.data ? A.data.moves : [];
+  const sans = A.rec.sans, mv = A.data ? A.data.moves : [];
   let h = '';
   for (let i = 0; i < sans.length; i += 2) {
     h += `<div class="n">${i / 2 + 1}.</div>`;
@@ -830,7 +1042,6 @@ function renderAnaMoves() {
   $('#anaMoves').innerHTML = h;
   $('#anaMoves').onclick = (e) => { const m = e.target.closest('.m'); if (m) gotoPly(+m.dataset.ply); };
 }
-
 function gotoPly(ply) {
   const sans = A.rec.sans;
   ply = Math.max(0, Math.min(sans.length, ply));
@@ -839,58 +1050,47 @@ function gotoPly(ply) {
   let last = null;
   for (let i = 0; i < ply; i++) last = c.move(sans[i]);
   const shapes = [];
-  let info = '';
+  let info;
   if (A.data) {
     const ev = A.data.evals[ply];
     setEvalBar(ev);
     if (ply > 0) {
       const m = A.data.moves[ply - 1];
-      const prevFen = (() => { const x = new Chess(); for (let i = 0; i < ply - 1; i++) x.move(sans[i]); return x.fen(); })();
+      const prev = new Chess(); for (let i = 0; i < ply - 1; i++) prev.move(sans[i]);
       const num = Math.ceil(ply / 2) + (ply % 2 ? '.' : '...');
       const tag = m.cls ? `<span class="tag ${m.cls}">${{ blunder: 'Error grave', mistake: 'Error', inaccuracy: 'Imprecisión' }[m.cls]}</span>`
         : m.isBest ? '<span class="tag best">Mejor jugada</span>' : '<span class="muted">Buena</span>';
       info = `<b>${num} ${fig(sans[ply - 1])}</b> · ${tag} · ${fmtEval(ev.cpW, ev.mate)}`;
       if (m.cls && m.best) {
-        info += `<br><span class="muted">Mejor era</span> <b>${fig(uciToSan(prevFen, m.best))}</b>`;
+        info += `<br><span class="muted">Mejor era</span> <b>${fig(uciToSan(prev.fen(), m.best))}</b>`;
         shapes.push({ orig: m.best.slice(0, 2), dest: m.best.slice(2, 4), brush: 'green' });
         shapes.push({ orig: last.from, dest: last.to, brush: 'red' });
       }
     } else info = `Posición inicial · ${fmtEval(ev.cpW, ev.mate)}`;
-    if (!(ply > 0 && A.data.moves[ply - 1].cls) && ev.best && ply < sans.length + 1 && !c.isGameOver()) {
-      shapes.push({ orig: ev.best.slice(0, 2), dest: ev.best.slice(2, 4), brush: 'paleGreen' });
-    }
+    if (!(ply > 0 && A.data.moves[ply - 1].cls) && ev.best && !c.isGameOver()) shapes.push({ orig: ev.best.slice(0, 2), dest: ev.best.slice(2, 4), brush: 'paleGreen' });
     const gc = document.getElementById('gCursor');
     if (gc) { const x = ply / Math.max(1, sans.length) * 300; gc.setAttribute('x1', x); gc.setAttribute('x2', x); }
-  } else {
-    info = ply ? `<b>${Math.ceil(ply / 2)}${ply % 2 ? '.' : '...'} ${fig(sans[ply - 1])}</b>` : 'Posición inicial';
-  }
+  } else info = ply ? `<b>${Math.ceil(ply / 2)}${ply % 2 ? '.' : '...'} ${fig(sans[ply - 1])}</b>` : 'Posición inicial';
   if (ply === sans.length && A.rec.result) info += `<br><b>${A.rec.result}</b> <span class="muted">· ${esc(A.rec.reason)}</span>`;
   $('#anaInfo').innerHTML = info;
   anaCg.set({ fen: c.fen(), lastMove: last ? [last.from, last.to] : undefined, check: c.isCheck() ? colorName(c.turn()) : false });
   anaCg.setAutoShapes(shapes);
   $$('#anaMoves .m').forEach((el) => el.classList.toggle('cur', +el.dataset.ply === ply));
 }
-
 function setEvalBar(ev) {
   const pct = winPct(Math.max(-1500, Math.min(1500, ev.cpW)));
-  const whiteBottom = A.rec.myColor === 'w';
-  const fill = $('#evalFill');
-  fill.style.height = (whiteBottom ? pct : 100 - pct) + '%';
-  fill.style.background = whiteBottom ? '#f3ece0' : '#222';
-  $('#evalBar').style.background = whiteBottom ? '#222' : '#f3ece0';
+  const wb = A.rec.myColor === 'w';
+  $('#evalFill').style.height = (wb ? pct : 100 - pct) + '%';
+  $('#evalFill').style.background = wb ? '#f3ece0' : '#222';
+  $('#evalBar').style.background = wb ? '#222' : '#f3ece0';
   $('#evalTxt').textContent = fmtEval(ev.cpW, ev.mate);
 }
-
-$$('.ana-nav .btn').forEach((b) => b.onclick = () => {
-  const n = A.rec.sans.length;
-  gotoPly({ first: 0, prev: A.ply - 1, next: A.ply + 1, last: n }[b.dataset.nav]);
-});
+$$('.ana-nav .btn').forEach((b) => b.onclick = () => gotoPly({ first: 0, prev: A.ply - 1, next: A.ply + 1, last: A.rec.sans.length }[b.dataset.nav]));
 document.addEventListener('keydown', (e) => {
   if (!$('#analysis').classList.contains('active')) return;
   if (e.key === 'ArrowLeft') gotoPly(A.ply - 1);
   if (e.key === 'ArrowRight') gotoPly(A.ply + 1);
 });
-// deslizar sobre el tablero de análisis para avanzar/retroceder
 (() => {
   let x0 = null;
   const el = $('#anaBoard');
@@ -898,8 +1098,7 @@ document.addEventListener('keydown', (e) => {
   el.addEventListener('touchend', (e) => {
     if (x0 == null) return;
     const dx = e.changedTouches[0].clientX - x0; x0 = null;
-    if (Math.abs(dx) > 40) gotoPly(A.ply + (dx < 0 ? 1 : -1));
-    else if (Math.abs(dx) < 8) gotoPly(A.ply + 1);
+    if (Math.abs(dx) > 40) gotoPly(A.ply + (dx < 0 ? 1 : -1)); else if (Math.abs(dx) < 8) gotoPly(A.ply + 1);
   });
 })();
 $('#anaBack').onclick = () => {
@@ -914,39 +1113,46 @@ $('#sharePgn').onclick = () => {
   downloadText(A.rec.pgn, `jaque-${d.toISOString().slice(0, 10)}-vs-${A.rec.opp.name.replace(/[^\w]+/g, '_')}.pgn`);
 };
 
-// ---------------------------------------------------------------- arranque
-function boot() {
-  renderHome();
-  const m = location.hash.match(/j=([A-Za-z0-9]{6})/);
-  if (m) {
-    history.replaceState(null, '', location.pathname + location.search);
-    joinGame(m[1]);
-    return;
-  }
-  // reanudar sesión online interrumpida (recarga de página)
-  const on = getSession('online');
-  const cur = getSession('current');
-  if (on && cur && cur.mode === 'online' && !cur.over) {
-    if (on.role === 'host') {
-      newGame(cur);
-      link = new Link(onlineHandlers());
-      link.guestInfo = cur.opp;
-      link.host(on.code);
-      netBanner('Reconectando con tu rival…');
-    } else {
-      newGame(cur);
-      link = new Link(onlineHandlers());
-      link.join(on.code);
-      netBanner('Reconectando…');
-    }
-  } else if (on && on.role === 'host' && !cur) {
-    // estaba esperando a un amigo
-    goTab('online');
-    startHosting(on.code);
-  }
+// ================================================================ práctica desde Chess Learning
+// ?practica=e4,c5,Nf3&color=w&nombre=Defensa%20Siciliana
+function startPracticeFromUrl(qs) {
+  const raw = qs.get('practica');
+  const sans = raw.split(',').map((s) => s.trim()).filter(Boolean).slice(0, 40);
+  const c = new Chess();
+  const ok = [];
+  for (const s of sans) { try { c.move(s); ok.push(c.history().at(-1)); } catch { break; } }
+  const color = qs.get('color') === 'b' ? 'b' : 'w';
+  startBotGame(color, state.lastSetup.level, 'none', { practice: true, sans: ok, startSans: ok });
+  toast(`Práctica: ${qs.get('nombre') || 'línea de apertura'} · nivel ${state.lastSetup.level}`, 3500);
 }
+
+// ================================================================ arranque
+async function boot() {
+  renderHome();
+  await initCloud();
+  onAuthChange(async () => {
+    if (loggedIn()) { await refreshProfile().catch(() => {}); syncTime(); startInbox(); } else stopInbox();
+    renderHome();
+  });
+  renderHome();
+  if (loggedIn()) startInbox();
+
+  const qs = new URLSearchParams(location.search);
+  const m = location.hash.match(/j=([A-Za-z0-9]{6})/);
+  const clean = () => {
+    const keep = new URLSearchParams(location.search);
+    for (const k of ['practica', 'color', 'nombre', 'code']) keep.delete(k);
+    const q = keep.toString();
+    history.replaceState(null, '', location.pathname + (q ? '?' + q : ''));
+  };
+  if (qs.get('practica')) { clean(); startPracticeFromUrl(qs); return; }
+  if (m) { clean(); joinCode(m[1]); return; }
+  const pend = sessionStorage.getItem('jaque.pendingJoin');
+  if (pend && loggedIn()) { sessionStorage.removeItem('jaque.pendingJoin'); joinCode(pend); return; }
+  if (location.search.includes('code=')) clean(); // vuelta del login de Google
+}
+function startInbox() { stopInbox(); inbox = watchInbox(refreshInbox); refreshInbox(); }
+function stopInbox() { if (inbox) { inbox.stop(); inbox = null; } setBadge('#onlineBadge', 0); setBadge('#friendsBadge', 0); }
 boot();
 
-if ('serviceWorker' in navigator && location.protocol === 'https:') {
-  navigator.serviceWorker.register('sw.js').catch(() => {});
-}
+if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(() => {});

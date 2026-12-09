@@ -45,39 +45,44 @@
 
     <!-- Online -->
     <div class="tab" id="tab-online">
-      <h2>Online con amigos</h2>
-      <p class="muted small">Crea una partida y envía el link. Tu amigo la abre en su celular y juegan en vivo (conexión directa entre teléfonos).</p>
-      <div id="onlineSetup">
+      <div class="needlogin card hidden"><h3>Juega online con tu cuenta</h3>
+        <p class="muted small">Entra con Google para desafiar amigos, jugar por correspondencia y tener tu rating en la nube.</p>
+        <button class="btn primary big loginBtn">Entrar con Google</button></div>
+      <div class="whenlogin">
+        <div id="activeGames"></div>
+        <div id="incomingCh"></div>
         <div class="card">
-          <h3>Crear partida</h3>
-          <label class="lbl">Reloj</label>
+          <h3>Nuevo desafío</h3>
+          <label class="lbl">Rival</label>
+          <select id="chTo"></select>
+          <label class="lbl">Ritmo</label>
           <div class="seg wrap" id="tcSegOnline"></div>
           <label class="lbl">Tu color</label>
           <div class="seg" id="colorSegOnline">
             <button data-v="w">Blancas</button><button data-v="r">Aleatorio</button><button data-v="b">Negras</button>
           </div>
-          <button class="btn primary big" id="createOnline">Crear y compartir link</button>
+          <button class="btn primary big" id="createCh">Desafiar</button>
         </div>
+        <div id="outgoingCh"></div>
         <div class="card">
           <h3>Unirme con código</h3>
           <div class="row"><input id="joinCode" maxlength="6" placeholder="Código (6 letras)" autocapitalize="characters" autocomplete="off"><button class="btn" id="joinBtn">Unirme</button></div>
         </div>
       </div>
-      <div id="onlineWait" class="card hidden">
-        <h3>Esperando a tu amigo…</h3>
-        <div class="code" id="hostCode">------</div>
-        <div class="muted small center" id="hostLink"></div>
-        <div class="row">
-          <button class="btn primary" id="shareLink">Compartir link</button>
-          <button class="btn" id="copyLink">Copiar</button>
+    </div>
+
+    <!-- Amigos -->
+    <div class="tab" id="tab-friends">
+      <div class="needlogin card hidden"><h3>Amigos</h3>
+        <p class="muted small">Entra con Google para agregar amigos y ver el ranking.</p>
+        <button class="btn primary big loginBtn">Entrar con Google</button></div>
+      <div class="whenlogin">
+        <div class="seg" id="friendsSeg"><button data-v="list">Amigos</button><button data-v="rank">Ranking</button></div>
+        <div id="friendsList">
+          <div class="row"><input id="addFriend" placeholder="Nombre de usuario" autocomplete="off" autocapitalize="off"><button class="btn" id="addFriendBtn">Agregar</button></div>
+          <div id="friendItems"></div>
         </div>
-        <div class="status" id="hostStatus">Conectando…</div>
-        <button class="btn ghost" id="cancelHost">Cancelar</button>
-      </div>
-      <div id="onlineJoin" class="card hidden">
-        <h3>Uniéndome a <span id="joinCodeLbl"></span></h3>
-        <div class="status" id="joinStatus">Conectando…</div>
-        <button class="btn ghost" id="cancelJoin">Cancelar</button>
+        <div id="friendsRank" class="hidden"></div>
       </div>
     </div>
 
@@ -90,18 +95,20 @@
     <!-- Perfil -->
     <div class="tab" id="tab-profile">
       <h2>Perfil</h2>
-      <label class="lbl">Tu nombre</label>
+      <div class="card account" id="accountCard"></div>
+      <label class="lbl">Tu nombre en este teléfono (sin cuenta)</label>
       <input id="nameInput" maxlength="20">
       <div class="stats" id="stats"></div>
       <label class="toggle"><input type="checkbox" id="soundToggle"> Sonido</label>
-      <button class="btn ghost danger" id="resetData">Borrar historial y rating</button>
-      <p class="muted small credits">Motor: Stockfish 19 (GPLv3, vía stockfish.js). Tablero: chessground de lichess (GPLv3) y piezas cburnett (CC BY-SA 3.0). Reglas: chess.js. Conexión online: PeerJS.</p>
+      <button class="btn ghost danger" id="resetData">Borrar datos de este teléfono</button>
+      <p class="muted small credits">Motor: Stockfish 19 (GPLv3, vía stockfish.js). Tablero: chessground de lichess (GPLv3) y piezas cburnett (CC BY-SA 3.0). Reglas: chess.js. Nombres de aperturas: lichess chess-openings (CC0). Nube: Supabase.</p>
     </div>
   </div>
 
   <nav class="bottomnav">
     <button data-tab="play" class="active"><span>♟</span>Jugar</button>
-    <button data-tab="online"><span>⇄</span>Online</button>
+    <button data-tab="online"><span>⇄</span>Online<i class="badge hidden" id="onlineBadge"></i></button>
+    <button data-tab="friends"><span>☻</span>Amigos<i class="badge hidden" id="friendsBadge"></i></button>
     <button data-tab="history"><span>☰</span>Historial</button>
     <button data-tab="profile"><span>☺</span>Perfil</button>
   </nav>
@@ -127,6 +134,10 @@
     <button class="btn small primary" id="drawAccept">Aceptar</button>
     <button class="btn small" id="drawDecline">Rechazar</button>
   </div>
+  <div class="drawoffer hidden" id="claimBar">
+    <span id="claimTxt">Se acabó el plazo de tu rival</span>
+    <button class="btn small primary" id="claimBtn">Reclamar victoria</button>
+  </div>
   <div class="actions">
     <button class="btn" id="flipBtn" title="Girar">⟲ Girar</button>
     <button class="btn" id="drawBtn">½ Tablas</button>
@@ -148,6 +159,7 @@
       <div class="evalbar" id="evalBar"><div class="fill" id="evalFill"></div><span id="evalTxt">0.0</span></div>
       <div class="boardbox"><div id="anaBoard" class="board"></div></div>
     </div>
+    <div class="ana-opening muted small" id="anaOpening"></div>
     <div class="ana-info" id="anaInfo"></div>
     <div class="ana-nav">
       <button class="btn" data-nav="first">⏮</button><button class="btn" data-nav="prev">◀</button>
@@ -156,6 +168,7 @@
     <svg id="evalGraph" class="graph" viewBox="0 0 300 70" preserveAspectRatio="none"></svg>
     <div class="ana-summary" id="anaSummary"></div>
     <div class="ana-moves" id="anaMoves"></div>
+    <button class="btn primary big hidden" id="trainCL">Entrenar esta apertura en Chess Learning</button>
     <div class="row">
       <button class="btn" id="copyPgn">Copiar PGN</button>
       <button class="btn" id="sharePgn">Descargar / compartir</button>
@@ -167,6 +180,7 @@
 <div class="modal hidden" id="endModal">
   <div class="sheet">
     <div class="endtitle" id="endTitle"></div>
+    <div class="muted small hidden" id="endRematchInfo"></div>
     <div class="muted" id="endReason"></div>
     <div class="enddelta" id="endDelta"></div>
     <button class="btn primary big" id="endAnalyze">Analizar partida</button>
@@ -180,7 +194,7 @@
 
 <div class="toast hidden" id="toast"></div>
 
-<script src="vendor/peerjs.min.js"></script>
+<script src="vendor/supabase.js"></script>
 <script type="module" src="js/app.js"></script>
 </body>
 </html>

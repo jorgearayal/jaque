@@ -184,3 +184,27 @@ cg-board square.check { background: radial-gradient(ellipse at center, rgba(255,
 .ana-moves .m.inaccuracy::after { content: " ?!"; color: #e5d36b; font-weight: 800; }
 
 @media (min-height: 760px) { .boardbox { width: min(100vw, calc(100dvh - 280px), 640px); } }
+
+/* ---- v2: cuentas, online, amigos ---- */
+select { width: 100%; background: var(--surface2); border: 1px solid var(--line); color: var(--text); border-radius: 10px; padding: 11px 12px; font: inherit; }
+.bottomnav button { position: relative; }
+.badge { position: absolute; top: 4px; left: 50%; margin-left: 8px; background: var(--bad); color: #fff; font-style: normal; font-size: 11px; font-weight: 800; min-width: 18px; height: 18px; line-height: 18px; border-radius: 9px; padding: 0 5px; }
+.account { display: flex; align-items: center; gap: 12px; }
+.account img, .avatar { width: 44px; height: 44px; border-radius: 50%; background: var(--surface2); object-fit: cover; flex: 0 0 auto; display: grid; place-items: center; font-weight: 800; color: var(--accent); }
+.account .grow { flex: 1; min-width: 0; }
+.account .uname { font-weight: 800; font-size: 17px; }
+.list-title { font-size: 12px; text-transform: uppercase; letter-spacing: .6px; color: var(--muted); margin: 16px 0 8px; }
+.litem { display: flex; gap: 10px; align-items: center; padding: 11px 12px; background: var(--surface); border: 1px solid var(--line); border-radius: 12px; margin-bottom: 8px; }
+.litem .grow { flex: 1; min-width: 0; }
+.litem b { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.litem.turn { border-color: var(--accent); }
+.pill { font-size: 11px; font-weight: 800; padding: 3px 8px; border-radius: 99px; background: var(--surface2); color: var(--muted); white-space: nowrap; }
+.pill.go { background: var(--accent); color: var(--accent-ink); }
+.rank { width: 100%; border-collapse: collapse; margin-top: 12px; }
+.rank td { padding: 10px 6px; border-bottom: 1px solid var(--line); }
+.rank td.n { color: var(--muted); width: 28px; }
+.rank td.r { text-align: right; font-weight: 800; color: var(--accent); }
+.rank tr.me td { background: #2f2619; }
+#friendsSeg { margin-bottom: 12px; }
+.ana-opening { text-align: center; margin-top: 8px; }
+.hitem .tagline { font-size: 11px; color: var(--accent); }
