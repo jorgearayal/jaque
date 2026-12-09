@@ -178,6 +178,9 @@ begin
   select id into other from profiles where lower(username) = lower(p_username);
   if other is null then raise exception 'No existe el usuario %', p_username; end if;
   if other = me then raise exception 'No puedes agregarte a ti mismo'; end if;
+  if (select count(*) from friendships where requested_by = me and created_at > now() - interval '1 hour') >= 30 then
+    raise exception 'Demasiadas solicitudes en la última hora. Espera un poco.';
+  end if;
   x := least(me, other); y := greatest(me, other);
   select * into cur from friendships where a = x and b = y;
   if found then
@@ -260,6 +263,12 @@ declare me uuid := _require_me(); other uuid; c public.challenges; v_code text;
 begin
   perform _parse_tc(p_tc);
   if p_color not in ('w', 'b', 'r') then raise exception 'Color inválido'; end if;
+  if (select count(*) from challenges where from_id = me and created_at > now() - interval '1 hour') >= 30 then
+    raise exception 'Demasiados desafíos en la última hora. Espera un poco.';
+  end if;
+  if (select count(*) from challenges where from_id = me and status = 'open') >= 20 then
+    raise exception 'Tienes 20 desafíos abiertos: cancela alguno antes de crear otro.';
+  end if;
   if p_to_username is not null then
     select id into other from profiles where lower(username) = lower(p_to_username);
     if other is null then raise exception 'No existe el usuario %', p_to_username; end if;
@@ -308,11 +317,15 @@ begin
 end $$;
 
 -- ---------------------------------------------------------------- jugadas y reloj
--- p_ply: número de jugada esperado tras mover (largo de sans + 1). El servidor lleva el reloj.
-create or replace function public.make_move(p_game uuid, p_ply int, p_san text) returns public.games
+-- Las jugadas las registra la Edge Function «jugar», que antes valida su legalidad con chess.js
+-- y detecta mate, ahogado y tablas. Esta función solo la puede llamar el servidor (service_role).
+drop function if exists public.make_move(uuid, int, text);
+create or replace function public.server_move(p_user uuid, p_game uuid, p_ply int, p_san text,
+                                              p_end_reason text default null, p_end_result text default null)
+returns public.games
 language plpgsql security definer set search_path = public as $$
 declare
-  me uuid := _require_me(); g public.games; n int; mover text; left_ms int; el int;
+  g public.games; n int; mover text; left_ms int; el int;
 begin
   select * into g from games where id = p_game for update;
   if not found then raise exception 'Partida no encontrada'; end if;
@@ -321,10 +334,9 @@ begin
   n := coalesce(array_length(g.sans, 1), 0);
   if p_ply <> n + 1 then raise exception 'Jugada desfasada (esperaba %)', n + 1 using errcode = 'P0002'; end if;
   mover := case when n % 2 = 0 then 'w' else 'b' end;
-  if (mover = 'w' and me is distinct from g.white) or (mover = 'b' and me is distinct from g.black) then
+  if (mover = 'w' and p_user is distinct from g.white) or (mover = 'b' and p_user is distinct from g.black) then
     raise exception 'No es tu turno';
   end if;
-  if length(p_san) > 10 or p_san !~ '^[a-hKQRBNO1-8x=+#\-]+$' then raise exception 'Jugada inválida'; end if;
 
   if g.mode = 'online' and g.base_ms is not null then
     left_ms := case when mover = 'w' then g.white_ms else g.black_ms end;
@@ -342,9 +354,15 @@ begin
   end if;
 
   update games set sans = array_append(sans, p_san), white_ms = g.white_ms, black_ms = g.black_ms,
-                   last_move_at = now(), updated_at = now(),
-                   draw_offer = null
+                   last_move_at = now(), updated_at = now(), draw_offer = null
    where id = p_game returning * into g;
+
+  -- fin de partida detectado por el servidor (mate, ahogado, repetición, material, 50 jugadas)
+  if p_end_reason in ('mate', 'stalemate', 'repetition', 'insufficient', 'fifty') then
+    perform _finish(p_game, case when p_end_reason = 'mate' then (case when mover = 'w' then '1-0' else '0-1' end) else '1/2-1/2' end,
+                    p_end_reason, true);
+    select * into g from games where id = p_game;
+  end if;
   return g;
 end $$;
 
@@ -413,12 +431,8 @@ begin
     end if;
     res := case when turn = 'w' then '0-1' else '1-0' end;
     if p_result = '1/2-1/2' then res := '1/2-1/2'; end if;  -- sin material para dar mate
-  elsif p_reason = 'mate' then
-    -- gana quien hizo la última jugada; la jugada debe terminar en '#'
-    if n = 0 or right(g.sans[n], 1) <> '#' then raise exception 'No hay mate'; end if;
-    res := case when turn = 'w' then '0-1' else '1-0' end;
-  elsif p_reason in ('stalemate', 'repetition', 'insufficient', 'fifty') then
-    res := '1/2-1/2';
+  elsif p_reason in ('mate', 'stalemate', 'repetition', 'insufficient', 'fifty') then
+    return g;  -- estos finales los decide el servidor al registrar la jugada
   else
     raise exception 'Motivo inválido';
   end if;
@@ -589,6 +603,21 @@ $$;
 -- hora del servidor (para sincronizar los relojes)
 create or replace function public.server_time() returns timestamptz language sql stable as $$ select now() $$;
 
+-- ---------------------------------------------------------------- borrar la cuenta
+-- Borra al usuario y todo lo suyo. Las partidas online quedan para el rival, sin tu nombre.
+-- (El respaldo de Chess Learning en Storage lo borra la app antes de llamar a esta función.)
+create or replace function public.delete_my_account() returns void
+language plpgsql security definer set search_path = public, auth as $$
+declare me uuid := _require_me();
+begin
+  delete from games where owner = me;
+  delete from auth.users where id = me;  -- perfil, amistades y desafíos se borran en cascada
+end $$;
+
+-- ---------------------------------------------------------------- mantener activo el proyecto
+-- Lo llama un GitHub Action una vez por semana para que el plan gratuito no pause el proyecto.
+create or replace function public.ping() returns text language sql stable as $$ select 'ok' $$;
+
 -- ---------------------------------------------------------------- permisos de funciones
 do $$
 declare f record;
@@ -596,7 +625,7 @@ begin
   for f in select p.oid::regprocedure as sig from pg_proc p join pg_namespace n on n.oid = p.pronamespace
             where n.nspname = 'public' and p.proname in (
               'set_username', 'send_friend_request', 'respond_friend_request', 'remove_friend', 'my_friends', 'friends_ranking',
-              'create_challenge', 'accept_challenge', 'decline_challenge', 'make_move', 'finish_game', 'offer_draw',
+              'create_challenge', 'accept_challenge', 'decline_challenge', 'finish_game', 'offer_draw', 'delete_my_account',
               'answer_draw', 'offer_rematch', 'record_bot_game', 'import_bot_game', 'save_analysis',
               'set_opening', 'my_profile', 'get_profiles', 'get_game', 'my_games', 'my_active_games', 'my_challenges', 'server_time')
   loop
@@ -604,9 +633,20 @@ begin
     execute format('grant execute on function %s to authenticated', f.sig);
   end loop;
   for f in select p.oid::regprocedure as sig from pg_proc p join pg_namespace n on n.oid = p.pronamespace
-            where n.nspname = 'public' and p.proname in ('_new_game', '_finish', 'handle_new_user')
+            where n.nspname = 'public' and p.proname in ('_new_game', '_finish', 'handle_new_user', 'server_move')
   loop
     execute format('revoke all on function %s from public, anon, authenticated', f.sig);
+  end loop;
+  -- solo el servidor registra jugadas
+  for f in select p.oid::regprocedure as sig from pg_proc p join pg_namespace n on n.oid = p.pronamespace
+            where n.nspname = 'public' and p.proname = 'server_move'
+  loop
+    execute format('grant execute on function %s to service_role', f.sig);
+  end loop;
+  for f in select p.oid::regprocedure as sig from pg_proc p join pg_namespace n on n.oid = p.pronamespace
+            where n.nspname = 'public' and p.proname = 'ping'
+  loop
+    execute format('grant execute on function %s to anon, authenticated', f.sig);
   end loop;
 end $$;
 
