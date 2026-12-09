@@ -712,6 +712,11 @@ end $$;
 -- Lo llama un GitHub Action una vez por semana para que el plan gratuito no pause el proyecto.
 create or replace function public.ping() returns text language sql stable as $$ select 'ok' $$;
 
+-- ---------------------------------------------------------------- acceso del servidor (Edge Functions)
+-- El proyecto no da acceso automático a tablas nuevas: el rol del servidor lo recibe aquí.
+grant usage on schema public to service_role;
+grant select, insert, update, delete on all tables in schema public to service_role;
+
 -- ---------------------------------------------------------------- permisos de funciones
 do $$
 declare f record;
