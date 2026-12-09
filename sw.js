@@ -1,5 +1,5 @@
 // Cache para jugar contra el bot sin conexión.
-const CACHE = 'jaque-v4';
+const CACHE = 'jaque-v5';
 const ASSETS = [
   './', 'index.html', 'style.css', 'manifest.webmanifest',
   'js/app.js', 'js/engine.js', 'js/analysis.js', 'js/cloud.js', 'js/config.js', 'js/openings.js', 'js/book.js', 'js/store.js',

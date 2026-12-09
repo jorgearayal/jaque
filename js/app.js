@@ -34,7 +34,7 @@ let engine = null, anaEngine = null;
 const getEngine = () => (engine ||= new Engine());
 const getAnaEngine = () => (anaEngine ||= new Engine());
 
-let cg = null, anaCg = null;
+let cg = null, anaCg = null, guessCg = null;
 let G = null;           // partida actual
 let tickTimer = null;
 let inbox = null;       // vigilante de la bandeja online
@@ -52,7 +52,7 @@ function toast(msg, ms = 2400) {
 function show(id) { $$('.screen').forEach((s) => s.classList.toggle('active', s.id === id)); resizeBoards(); }
 // chessground guarda la posición del tablero; si algo lo desplaza sin cambiar su tamaño hay que recalcularla
 function resizeBoards() {
-  requestAnimationFrame(() => { for (const b of [cg, anaCg]) if (b && b.state.dom.elements.wrap.offsetParent) { try { b.state.dom.bounds.clear(); } catch {} b.redrawAll(); } });
+  requestAnimationFrame(() => { for (const b of [cg, anaCg, guessCg]) if (b && b.state.dom.elements.wrap.offsetParent) { try { b.state.dom.bounds.clear(); } catch {} b.redrawAll(); } });
 }
 window.addEventListener('resize', resizeBoards);
 function parseTc(id) {
@@ -197,6 +197,7 @@ $$('.bottomnav button').forEach((b) => b.onclick = () => {
   $$('.bottomnav button').forEach((x) => x.classList.toggle('active', x === b));
   $$('.tab').forEach((t) => t.classList.toggle('active', t.id === 'tab-' + b.dataset.tab));
   if (b.dataset.tab === 'history') renderHistory();
+  if (b.dataset.tab === 'masters') renderMasters();
   if (b.dataset.tab === 'profile') { renderStats(); renderAccount(); }
   if (b.dataset.tab === 'online' || b.dataset.tab === 'friends') refreshInbox();
 });
@@ -1012,10 +1013,11 @@ let A = null;
 function openAnalysis(rec, from) {
   A = { rec, from, ply: rec.sans.length, data: null };
   show('analysis');
-  $('#anaTitle').textContent = `vs ${rec.opp.name}`;
+  $('#anaTitle').textContent = rec.names ? `${shortName(rec.names.w)} – ${shortName(rec.names.b)}` : `vs ${rec.opp.name}`;
   if (!anaCg) anaCg = Chessground($('#anaBoard'), { viewOnly: true, animation: { duration: 150 }, drawable: { enabled: false, visible: true } });
   anaCg.set({ orientation: rec.myColor === 'w' ? 'white' : 'black' });
-  $('#anaOpening').textContent = rec.opening ? `${rec.eco ? rec.eco + ' · ' : ''}${rec.opening}` : '';
+  $('#anaOpening').textContent = [rec.famous ? rec.reason : '', rec.opening ? `${rec.eco ? rec.eco + ' · ' : ''}${rec.opening}` : ''].filter(Boolean).join(' · ');
+  $('#famActions').classList.toggle('hidden', !rec.famous);
   const tb = $('#trainCL');
   tb.classList.toggle('hidden', !rec.opening);
   if (rec.opening) {
@@ -1029,6 +1031,7 @@ function openAnalysis(rec, from) {
   gotoPly(A.ply);
   $('#anaSummary').innerHTML = '';
   $('#evalGraph').innerHTML = '';
+  if (rec.famous && !rec.analysis && state.famAna && state.famAna[rec.id]) rec.analysis = state.famAna[rec.id];
   if (rec.analysis) { A.data = rec.analysis; afterAnalysis(); return; }
   if (!rec.sans.length) { $('#anaInfo').textContent = 'Partida sin jugadas.'; return; }
   runAnalysis();
@@ -1051,6 +1054,13 @@ async function runAnalysis() {
     };
     rec.analysis = compact;
     rec.acc = res.summary[rec.myColor].accuracy;
+    if (rec.famous) {
+      state.famAna ||= {};
+      state.famAna[rec.id] = compact;
+      const keys = Object.keys(state.famAna);
+      if (keys.length > 40) delete state.famAna[keys[0]];
+      save();
+    }
     const stored = state.games.find((g) => g.id === rec.id || g.cloudId === rec.id);
     if (stored) { stored.analysis = compact; stored.acc = rec.acc; save(); }
     if (loggedIn()) {
@@ -1065,7 +1075,7 @@ async function runAnalysis() {
 function afterAnalysis() { renderAnaMoves(); renderGraph(); renderSummary(); gotoPly(A.ply); }
 function renderSummary() {
   const s = A.data.summary, rec = A.rec;
-  const names = { w: rec.myColor === 'w' ? myName() : rec.opp.name, b: rec.myColor === 'b' ? myName() : rec.opp.name };
+  const names = rec.names || { w: rec.myColor === 'w' ? myName() : rec.opp.name, b: rec.myColor === 'b' ? myName() : rec.opp.name };
   $('#anaSummary').innerHTML = ['w', 'b'].map((c) => `<div class="stat"><div class="small muted">${c === 'w' ? '♔' : '♚'} ${esc(names[c])}</div>
     <div class="big">${s[c].accuracy ?? '–'}%</div><div class="small">precisión</div>
     <div class="small"><span class="tag inaccuracy">${s[c].inaccuracy}</span> imprecisiones · <span class="tag mistake">${s[c].mistake}</span> errores · <span class="tag blunder">${s[c].blunder}</span> graves</div></div>`).join('');
@@ -1127,6 +1137,7 @@ function gotoPly(ply) {
     if (gc) { const x = ply / Math.max(1, sans.length) * 300; gc.setAttribute('x1', x); gc.setAttribute('x2', x); }
   } else info = ply ? `<b>${Math.ceil(ply / 2)}${ply % 2 ? '.' : '...'} ${fig(sans[ply - 1])}</b>` : 'Posición inicial';
   if (ply === sans.length && A.rec.result) info += `<br><b>${A.rec.result}</b> <span class="muted">· ${esc(A.rec.reason)}</span>`;
+  if (A.rec.notes && A.rec.notes[ply]) info += `<div class="note">${esc(A.rec.notes[ply])}</div>`;
   $('#anaInfo').innerHTML = info;
   anaCg.set({ fen: c.fen(), lastMove: last ? [last.from, last.to] : undefined, check: c.isCheck() ? colorName(c.turn()) : false });
   anaCg.setAutoShapes(shapes);
@@ -1160,6 +1171,7 @@ $('#anaBack').onclick = () => {
   if (A) A.token = null;
   if (anaEngine) { anaEngine.terminate(); anaEngine = null; }
   if (A && A.from === 'game' && G) { show('game'); $('#endModal').classList.remove('hidden'); }
+  else if (A && A.from === 'famous') { show('home'); goTab('masters'); }
   else { renderHome(); goTab('history'); show('home'); }
 };
 $('#copyPgn').onclick = async () => { await navigator.clipboard.writeText(A.rec.pgn).catch(() => {}); toast('PGN copiado'); };
@@ -1232,6 +1244,164 @@ $('#opList').onclick = (e) => {
   $('#openingSheet').classList.add('hidden');
   renderOpeningPick();
 };
+
+// ================================================================ partidas de maestros
+let FAM = null;
+const loadFamous = () => (FAM ||= fetch('vendor/famous.json').then((r) => r.json()).then((d) => {
+  d.cols.forEach((c) => c.games.forEach((g, i) => { g.col = c; g.i = i; }));
+  return d;
+}));
+function shortName(n) { return String(n || '?').split(',')[0].trim(); }
+function famRes(g) { return g.r === '1/2-1/2' ? '½–½' : g.r === '1-0' ? '1–0' : g.r === '0-1' ? '0–1' : ''; }
+function famItem(g) {
+  const sub = [g.col.games.length > 20 && g.rd ? 'Ronda ' + g.rd : '', g.t || '', g.op ? g.op.split(':')[0] : '', Math.ceil(g.s.split(' ').length / 2) + ' jug.'].filter(Boolean).join(' · ');
+  return `<div class="fgame" data-col="${g.col.id}" data-i="${g.i}"><div class="grow"><b>${esc(shortName(g.w))} – ${esc(shortName(g.b))}</b><div class="small muted">${esc(sub)}</div></div><span class="res">${famRes(g)}</span></div>`;
+}
+async function renderMasters() {
+  const d = await loadFamous();
+  $('#famCols').innerHTML = d.cols.map((c) => `<div class="colcard" data-colid="${c.id}"><b>${esc(c.name)}</b><div class="small muted">${esc(c.desc)}</div><div class="meta">${c.games.length} partidas · ${esc(c.src)}</div></div>`).join('');
+}
+$('#famCols').onclick = (e) => { const c = e.target.closest('[data-colid]'); if (c) openFamCol(c.dataset.colid); };
+async function openFamCol(id) {
+  const d = await loadFamous();
+  const col = d.cols.find((c) => c.id === id);
+  $('#famHome').classList.add('hidden'); $('#famCol').classList.remove('hidden');
+  $('#famColTitle').textContent = col.name; $('#famColDesc').textContent = col.desc + ' Fuente: ' + col.src + '.';
+  const players = [...new Set(col.games.flatMap((g) => [g.w, g.b]))].sort();
+  $('#famPlayer').innerHTML = '<option value="">Todos los jugadores</option>' + players.map((p) => `<option>${esc(p)}</option>`).join('');
+  const render = () => { const p = $('#famPlayer').value; $('#famGames').innerHTML = col.games.filter((g) => !p || g.w === p || g.b === p).map(famItem).join(''); };
+  $('#famPlayer').onchange = render; render();
+  document.querySelector('.tabs-body').scrollTop = 0;
+}
+$('#famBack').onclick = () => { $('#famCol').classList.add('hidden'); $('#famHome').classList.remove('hidden'); };
+$('#famSearch').oninput = async () => {
+  const q = $('#famSearch').value.trim().toLowerCase();
+  if (q.length < 2) { $('#famResults').innerHTML = ''; $('#famCols').classList.remove('hidden'); return; }
+  const d = await loadFamous();
+  const hits = [];
+  const words = q.split(/\s+/).filter(Boolean);
+  for (const c of d.cols) for (const g of c.games) {
+    const hay = (g.w + ' ' + g.b + ' ' + g.op + ' ' + g.eco + ' ' + c.name + ' ' + (g.t || '') + ' ' + (g.d || '')).toLowerCase();
+    if (words.every((w) => hay.includes(w))) hits.push(g);
+  }
+  $('#famCols').classList.add('hidden');
+  $('#famResults').innerHTML = `<div class="list-title">${hits.length} partidas</div>` + hits.slice(0, 80).map((g) => famItem(g).replace('<div class="small muted">', `<div class="small muted">${esc(g.col.name)} · `)).join('');
+};
+document.addEventListener('click', async (e) => {
+  const it = e.target.closest('.fgame'); if (!it) return;
+  const d = await loadFamous();
+  const g = d.cols.find((c) => c.id === it.dataset.col).games[+it.dataset.i];
+  openAnalysis(famousRec(g), 'famous');
+});
+function famousRec(g) {
+  const sans = g.s.split(' ');
+  const c = new Chess(); for (const m of sans) c.move(m);
+  c.setHeader('Event', g.ev || g.col.name); if (g.rd) c.setHeader('Round', g.rd);
+  if (g.d) c.setHeader('Date', g.d.replace(/-/g, '.'));
+  c.setHeader('White', g.w); c.setHeader('Black', g.b); c.setHeader('Result', g.r);
+  if (g.eco) c.setHeader('ECO', g.eco); if (g.op) c.setHeader('Opening', g.op);
+  c.setHeader('Annotator', 'Fuente: ' + g.col.src);
+  return {
+    id: 'fam:' + g.col.id + ':' + g.i, famous: true, g, names: { w: g.w, b: g.b }, myColor: g.r === '0-1' ? 'b' : 'w',
+    opp: { name: g.r === '0-1' ? g.w : g.b }, sans, result: g.r === '*' ? null : g.r,
+    reason: g.col.name + (g.rd && g.col.games.length > 20 ? ' · ronda ' + g.rd : '') + (g.t ? ' · ' + g.t : ''),
+    opening: g.op || null, eco: g.eco || null, notes: g.n || null, date: Date.parse(g.d) || Date.now(), pgn: c.pgn(),
+  };
+}
+// practicar la apertura de la partida contra el bot
+$('#famPractice').onclick = () => {
+  const rec = A.rec;
+  const n = Math.min(rec.sans.length, 14);
+  startBotGame(rec.myColor, state.lastSetup.level, 'none', { practice: true, sans: rec.sans.slice(0, n), startSans: rec.sans.slice(0, n) });
+  toast(`Práctica: ${rec.opening ? rec.opening.split(':')[0] : 'apertura'} tras ${Math.ceil(n / 2)} jugadas · nivel ${state.lastSetup.level}`, 3200);
+};
+
+// ---------------------------------------------------------------- adivina la jugada
+let GU = null;
+$('#guessBtn').onclick = () => {
+  const rec = A.rec;
+  GU = { rec, side: rec.result === '0-1' ? 'b' : 'w', from: 16, ply: 0, ok: 0, total: 0, busy: false };
+  if (anaEngine) { A.token = null; }
+  show('guess');
+  $('#guessTitle').textContent = `${shortName(rec.names.w)} – ${shortName(rec.names.b)}`;
+  const side = $('#guessSide');
+  side.innerHTML = `<button data-v="w">♔ ${esc(shortName(rec.names.w))}</button><button data-v="b">♚ ${esc(shortName(rec.names.b))}</button>`;
+  bindSeg(side, GU.side, (v) => { GU.side = v; });
+  bindSeg($('#guessFrom'), String(GU.from), (v) => { GU.from = +v; });
+  $('#guessSetup').classList.remove('hidden');
+  $('#guessScore').textContent = '0/0';
+  $('#guessInfo').innerHTML = '';
+  if (!guessCg) guessCg = Chessground($('#guessBoard'), { animation: { duration: 200 }, movable: { free: false, showDests: true, events: { after: onGuessMove } }, drawable: { enabled: false, visible: true } });
+  guessCg.set({ fen: 'start', orientation: 'white', movable: { color: undefined, dests: new Map() }, lastMove: undefined });
+  guessCg.setAutoShapes([]);
+};
+$('#guessStart').onclick = () => {
+  $('#guessSetup').classList.add('hidden');
+  const sans = GU.rec.sans;
+  GU.ply = Math.min(GU.from, Math.max(0, sans.length - 2));
+  if ((GU.ply % 2 === 0 ? 'w' : 'b') !== GU.side) GU.ply++;  // que parta en tu turno
+  GU.ok = 0; GU.total = 0;
+  guessCg.set({ orientation: GU.side === 'w' ? 'white' : 'black' });
+  resizeBoards();
+  guessPosition(`Tu turno: juega lo que jugó ${esc(shortName(GU.rec.names[GU.side]))}.`);
+};
+function guessChess(n) { const c = new Chess(); for (let i = 0; i < n; i++) c.move(GU.rec.sans[i]); return c; }
+function guessPosition(msg, shapes = []) {
+  const c = guessChess(GU.ply);
+  const h = c.history({ verbose: true });
+  const last = GU.ply ? (() => { const p = guessChess(GU.ply - 1); const m = p.move(GU.rec.sans[GU.ply - 1]); return [m.from, m.to]; })() : undefined;
+  const end = GU.ply >= GU.rec.sans.length;
+  guessCg.set({ fen: c.fen(), turnColor: colorName(c.turn()), lastMove: last, check: c.isCheck() ? colorName(c.turn()) : false,
+    movable: { color: end ? undefined : colorName(GU.side), dests: !end && c.turn() === GU.side ? dests(c) : new Map() } });
+  guessCg.setAutoShapes(shapes);
+  $('#guessScore').textContent = `${GU.ok}/${GU.total}`;
+  if (end) {
+    const pct = GU.total ? Math.round(GU.ok / GU.total * 100) : 0;
+    msg += `<br><b>Fin de la partida (${esc(GU.rec.result || '')}).</b> Coincidiste en ${GU.ok} de ${GU.total} jugadas: ${pct}%.`;
+  }
+  $('#guessInfo').innerHTML = msg;
+}
+function onGuessMove(from, to) {
+  if (!GU || GU.busy) return;
+  const c = guessChess(GU.ply);
+  let mine;
+  try { mine = c.move({ from, to, promotion: 'q' }); } catch { guessPosition('Jugada ilegal'); return; }
+  const master = GU.rec.sans[GU.ply];
+  const mm = guessChess(GU.ply).move(master);
+  GU.total++;
+  const num = Math.ceil((GU.ply + 1) / 2) + (GU.ply % 2 === 0 ? '.' : '...');
+  let msg, shapes = [];
+  if (mine.san === master) { GU.ok++; msg = `<span class="guess-ok">✓ ${num} ${fig(master)}</span> — igual que ${esc(shortName(GU.rec.names[GU.side]))}.`; beep(760, 0.08, 'sine'); }
+  else {
+    msg = `<span class="guess-no">${num} ${fig(mine.san)}</span> — ${esc(shortName(GU.rec.names[GU.side]))} jugó <b>${fig(master)}</b>.`;
+    shapes = [{ orig: mine.from, dest: mine.to, brush: 'red' }, { orig: mm.from, dest: mm.to, brush: 'green' }];
+    beep(300, 0.08, 'triangle');
+  }
+  GU.ply++;
+  guessAdvance(msg, shapes);
+}
+function guessAdvance(msg, shapes) {
+  GU.busy = true;
+  guessPosition(msg, shapes);
+  if (GU.ply >= GU.rec.sans.length) { GU.busy = false; return; }
+  setTimeout(() => {
+    if (!GU) return;
+    // jugada del rival
+    GU.ply++;
+    guessPosition(msg + (GU.ply < GU.rec.sans.length ? '<br><span class="muted">Tu turno.</span>' : ''), shapes);
+    GU.busy = false;
+  }, 900);
+}
+$('#guessReveal').onclick = () => {
+  if (!GU || GU.busy || GU.ply >= GU.rec.sans.length) return;
+  const master = GU.rec.sans[GU.ply];
+  const mm = guessChess(GU.ply).move(master);
+  const num = Math.ceil((GU.ply + 1) / 2) + (GU.ply % 2 === 0 ? '.' : '...');
+  GU.total++; GU.ply++;
+  guessAdvance(`<span class="guess-no">${num} ${fig(master)}</span> — la jugada de ${esc(shortName(GU.rec.names[GU.side]))}.`, [{ orig: mm.from, dest: mm.to, brush: 'green' }]);
+};
+$('#guessAnalyze').onclick = () => { const rec = GU.rec; GU = null; openAnalysis(rec, 'famous'); };
+$('#guessBack').onclick = () => { const rec = GU && GU.rec; GU = null; if (rec) openAnalysis(rec, 'famous'); else { show('home'); goTab('masters'); } };
 
 // ================================================================ práctica desde Chess Learning
 // ?practica=e4,c5,Nf3&color=w&nombre=Defensa%20Siciliana

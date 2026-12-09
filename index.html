@@ -89,6 +89,23 @@
       </div>
     </div>
 
+    <!-- Maestros -->
+    <div class="tab" id="tab-masters">
+      <div id="famHome">
+        <h2>Partidas de maestros</h2>
+        <input id="famSearch" placeholder="Buscar jugador, apertura o torneo" autocomplete="off">
+        <div id="famResults"></div>
+        <div id="famCols"></div>
+      </div>
+      <div id="famCol" class="hidden">
+        <div class="row between"><button class="btn ghost small" id="famBack">‹ Colecciones</button><span></span></div>
+        <h2 id="famColTitle"></h2>
+        <div class="muted small" id="famColDesc"></div>
+        <select id="famPlayer" style="margin-top:12px"></select>
+        <div id="famGames" style="margin-top:12px"></div>
+      </div>
+    </div>
+
     <!-- Historial -->
     <div class="tab" id="tab-history">
       <div class="row between"><h2>Historial</h2><button class="btn small" id="exportAll">Exportar PGN</button></div>
@@ -104,7 +121,7 @@
       <div class="stats" id="stats"></div>
       <label class="toggle"><input type="checkbox" id="soundToggle"> Sonido</label>
       <button class="btn ghost danger" id="resetData">Borrar datos de este teléfono</button>
-      <p class="muted small credits">Motor: Stockfish 19 (GPLv3, vía stockfish.js). Tablero: chessground de lichess (GPLv3) y piezas cburnett (CC BY-SA 3.0). Reglas: chess.js. Nombres de aperturas: lichess chess-openings (CC0). Nube: Supabase. <a href="privacidad.html" style="color:var(--accent)">Privacidad</a>.</p>
+      <p class="muted small credits">Motor: Stockfish 19 (GPLv3, vía stockfish.js). Tablero: chessground de lichess (GPLv3) y piezas cburnett (CC BY-SA 3.0). Reglas: chess.js. Nombres de aperturas: lichess chess-openings (CC0). Partidas de torneos modernos: transmisiones de lichess.org (CC BY-SA 4.0); partidas clásicas de dominio público. Nube: Supabase. <a href="privacidad.html" style="color:var(--accent)">Privacidad</a>.</p>
     </div>
   </div>
 
@@ -112,6 +129,7 @@
     <button data-tab="play" class="active"><span>♟</span>Jugar</button>
     <button data-tab="online"><span>⇄</span>Online<i class="badge hidden" id="onlineBadge"></i></button>
     <button data-tab="friends"><span>☻</span>Amigos<i class="badge hidden" id="friendsBadge"></i></button>
+    <button data-tab="masters"><span>♔</span>Maestros</button>
     <button data-tab="history"><span>☰</span>Historial</button>
     <button data-tab="profile"><span>☺</span>Perfil</button>
   </nav>
@@ -171,10 +189,38 @@
     <svg id="evalGraph" class="graph" viewBox="0 0 300 70" preserveAspectRatio="none"></svg>
     <div class="ana-summary" id="anaSummary"></div>
     <div class="ana-moves" id="anaMoves"></div>
+    <div class="row hidden" id="famActions">
+      <button class="btn primary" id="guessBtn">Adivina la jugada</button>
+      <button class="btn" id="famPractice">Practicar apertura vs bot</button>
+    </div>
     <button class="btn primary big hidden" id="trainCL">Entrenar esta apertura en Chess Learning</button>
     <div class="row">
       <button class="btn" id="copyPgn">Copiar PGN</button>
       <button class="btn" id="sharePgn">Descargar / compartir</button>
+    </div>
+  </div>
+</section>
+
+<!-- ============ ADIVINA LA JUGADA ============ -->
+<section id="guess" class="screen">
+  <header class="topbar">
+    <button class="btn ghost" id="guessBack">‹ Volver</button>
+    <div class="brand small" id="guessTitle">Adivina la jugada</div>
+    <div class="chip" id="guessScore">0/0</div>
+  </header>
+  <div class="ana-scroll">
+    <div id="guessSetup" class="card">
+      <h3>¿Con qué color juegas?</h3>
+      <div class="seg" id="guessSide"></div>
+      <label class="lbl">Empezar desde</label>
+      <div class="seg" id="guessFrom"><button data-v="0">Jugada 1</button><button data-v="16">Jugada 9</button><button data-v="30">Jugada 16</button></div>
+      <button class="btn primary big" id="guessStart">Comenzar</button>
+    </div>
+    <div class="boardbox"><div id="guessBoard" class="board"></div></div>
+    <div class="ana-info" id="guessInfo"></div>
+    <div class="row">
+      <button class="btn" id="guessReveal">Mostrar jugada</button>
+      <button class="btn" id="guessAnalyze">Ver análisis</button>
     </div>
   </div>
 </section>

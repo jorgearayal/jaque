@@ -10,6 +10,7 @@ Ajedrez para el celular (PWA instalable, sin servidor propio).
 - **Reloj**: sin reloj, 3+2, 5+0, 10+0, 15+10, 30+0.
 - **Análisis post-partida**: evaluación por jugada, gráfico, barra de evaluación, imprecisiones/errores/errores graves, mejor jugada sugerida y precisión de cada jugador.
 - **Historial** con export PGN (una partida o todas).
+- **Partidas de maestros**: Candidatos 2024 y 2026, Mundial 2024, Tata Steel 2026, Norway Chess 2025, Sinquefield 2025, Nueva York 1924, Capablanca comentado y clásicos del siglo XIX; análisis con Stockfish, modo «Adivina la jugada» y práctica de la apertura contra el bot.
 - **Rating propio (Elo)**, separado vs bot y online.
 
 Sin cuenta, todo queda en el teléfono. Configuración de la nube: ver `supabase/README.md`.
@@ -19,6 +20,8 @@ Sin cuenta, todo queda en el teléfono. Configuración de la nube: ver `supabase
 - [chessground](https://github.com/lichess-org/chessground) (lichess) — GPLv3; piezas cburnett — CC BY-SA 3.0
 - [chess.js](https://github.com/jhlywa/chess.js) — BSD-2
 - [supabase-js](https://github.com/supabase/supabase-js) — MIT
+- Partidas de torneos modernos: transmisiones de [lichess.org](https://lichess.org/broadcast) — CC BY-SA 4.0 (`data/broadcasts.txt`, `vendor/famous.json`)
+- Partidas clásicas (Nueva York 1924, Capablanca «Chess Fundamentals», Manual de Lasker) — dominio público
 - Nombres de aperturas: [lichess chess-openings](https://github.com/lichess-org/chess-openings) — CC0
 
 Por incluir componentes GPLv3, este repositorio se distribuye bajo GPLv3 (ver `LICENSE`).
