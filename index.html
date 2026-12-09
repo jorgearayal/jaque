@@ -1,0 +1,186 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
+<title>Jaque</title>
+<meta name="theme-color" content="#1b1714">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Jaque">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icons/icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="icons/icon-192.png">
+<link rel="stylesheet" href="vendor/chessground.base.css">
+<link rel="stylesheet" href="vendor/chessground.cburnett.css">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+
+<!-- ============ INICIO ============ -->
+<section id="home" class="screen active">
+  <header class="topbar">
+    <div class="brand"><span class="logo">♞</span> Jaque</div>
+    <div class="chips"><span class="chip" id="chipBot">Bot 1200</span><span class="chip" id="chipOnline">Online 1200</span></div>
+  </header>
+
+  <div class="tabs-body">
+    <!-- Jugar vs bot -->
+    <div class="tab active" id="tab-play">
+      <div class="resume card hidden" id="resumeCard">
+        <div><b>Partida en curso</b><div class="muted" id="resumeInfo"></div></div>
+        <button class="btn primary" id="resumeBtn">Continuar</button>
+      </div>
+      <h2>Contra el computador</h2>
+      <label class="lbl">Nivel</label>
+      <div class="levels" id="levels"></div>
+      <label class="lbl">Tu color</label>
+      <div class="seg" id="colorSeg">
+        <button data-v="w">Blancas</button><button data-v="r">Aleatorio</button><button data-v="b">Negras</button>
+      </div>
+      <label class="lbl">Reloj</label>
+      <div class="seg wrap" id="tcSeg"></div>
+      <button class="btn primary big" id="startBot">Jugar</button>
+    </div>
+
+    <!-- Online -->
+    <div class="tab" id="tab-online">
+      <h2>Online con amigos</h2>
+      <p class="muted small">Crea una partida y envía el link. Tu amigo la abre en su celular y juegan en vivo (conexión directa entre teléfonos).</p>
+      <div id="onlineSetup">
+        <div class="card">
+          <h3>Crear partida</h3>
+          <label class="lbl">Reloj</label>
+          <div class="seg wrap" id="tcSegOnline"></div>
+          <label class="lbl">Tu color</label>
+          <div class="seg" id="colorSegOnline">
+            <button data-v="w">Blancas</button><button data-v="r">Aleatorio</button><button data-v="b">Negras</button>
+          </div>
+          <button class="btn primary big" id="createOnline">Crear y compartir link</button>
+        </div>
+        <div class="card">
+          <h3>Unirme con código</h3>
+          <div class="row"><input id="joinCode" maxlength="6" placeholder="Código (6 letras)" autocapitalize="characters" autocomplete="off"><button class="btn" id="joinBtn">Unirme</button></div>
+        </div>
+      </div>
+      <div id="onlineWait" class="card hidden">
+        <h3>Esperando a tu amigo…</h3>
+        <div class="code" id="hostCode">------</div>
+        <div class="muted small center" id="hostLink"></div>
+        <div class="row">
+          <button class="btn primary" id="shareLink">Compartir link</button>
+          <button class="btn" id="copyLink">Copiar</button>
+        </div>
+        <div class="status" id="hostStatus">Conectando…</div>
+        <button class="btn ghost" id="cancelHost">Cancelar</button>
+      </div>
+      <div id="onlineJoin" class="card hidden">
+        <h3>Uniéndome a <span id="joinCodeLbl"></span></h3>
+        <div class="status" id="joinStatus">Conectando…</div>
+        <button class="btn ghost" id="cancelJoin">Cancelar</button>
+      </div>
+    </div>
+
+    <!-- Historial -->
+    <div class="tab" id="tab-history">
+      <div class="row between"><h2>Historial</h2><button class="btn small" id="exportAll">Exportar PGN</button></div>
+      <div id="historyList"></div>
+    </div>
+
+    <!-- Perfil -->
+    <div class="tab" id="tab-profile">
+      <h2>Perfil</h2>
+      <label class="lbl">Tu nombre</label>
+      <input id="nameInput" maxlength="20">
+      <div class="stats" id="stats"></div>
+      <label class="toggle"><input type="checkbox" id="soundToggle"> Sonido</label>
+      <button class="btn ghost danger" id="resetData">Borrar historial y rating</button>
+      <p class="muted small credits">Motor: Stockfish 19 (GPLv3, vía stockfish.js). Tablero: chessground de lichess (GPLv3) y piezas cburnett (CC BY-SA 3.0). Reglas: chess.js. Conexión online: PeerJS.</p>
+    </div>
+  </div>
+
+  <nav class="bottomnav">
+    <button data-tab="play" class="active"><span>♟</span>Jugar</button>
+    <button data-tab="online"><span>⇄</span>Online</button>
+    <button data-tab="history"><span>☰</span>Historial</button>
+    <button data-tab="profile"><span>☺</span>Perfil</button>
+  </nav>
+</section>
+
+<!-- ============ PARTIDA ============ -->
+<section id="game" class="screen">
+  <div class="netbanner hidden" id="netBanner"></div>
+  <div class="player top" id="pTop">
+    <div class="pinfo"><div class="pname"></div><div class="pmat"></div></div>
+    <div class="clock"></div>
+  </div>
+  <div class="boardbox"><div id="board" class="board"></div>
+    <div class="promo hidden" id="promo"></div>
+  </div>
+  <div class="player bottom" id="pBottom">
+    <div class="pinfo"><div class="pname"></div><div class="pmat"></div></div>
+    <div class="clock"></div>
+  </div>
+  <div class="movestrip" id="moveStrip"></div>
+  <div class="drawoffer hidden" id="drawOffer">
+    <span>Tu rival ofrece tablas</span>
+    <button class="btn small primary" id="drawAccept">Aceptar</button>
+    <button class="btn small" id="drawDecline">Rechazar</button>
+  </div>
+  <div class="actions">
+    <button class="btn" id="flipBtn" title="Girar">⟲ Girar</button>
+    <button class="btn" id="drawBtn">½ Tablas</button>
+    <button class="btn" id="resignBtn">⚑ Rendirse</button>
+    <button class="btn" id="exitBtn">✕ Salir</button>
+  </div>
+</section>
+
+<!-- ============ ANÁLISIS ============ -->
+<section id="analysis" class="screen">
+  <header class="topbar">
+    <button class="btn ghost" id="anaBack">‹ Volver</button>
+    <div class="brand small" id="anaTitle">Análisis</div>
+    <div></div>
+  </header>
+  <div class="ana-scroll">
+    <div class="ana-progress hidden" id="anaProgress"><div class="bar"><div id="anaBar"></div></div><span id="anaPct">Analizando…</span></div>
+    <div class="ana-boardrow">
+      <div class="evalbar" id="evalBar"><div class="fill" id="evalFill"></div><span id="evalTxt">0.0</span></div>
+      <div class="boardbox"><div id="anaBoard" class="board"></div></div>
+    </div>
+    <div class="ana-info" id="anaInfo"></div>
+    <div class="ana-nav">
+      <button class="btn" data-nav="first">⏮</button><button class="btn" data-nav="prev">◀</button>
+      <button class="btn" data-nav="next">▶</button><button class="btn" data-nav="last">⏭</button>
+    </div>
+    <svg id="evalGraph" class="graph" viewBox="0 0 300 70" preserveAspectRatio="none"></svg>
+    <div class="ana-summary" id="anaSummary"></div>
+    <div class="ana-moves" id="anaMoves"></div>
+    <div class="row">
+      <button class="btn" id="copyPgn">Copiar PGN</button>
+      <button class="btn" id="sharePgn">Descargar / compartir</button>
+    </div>
+  </div>
+</section>
+
+<!-- Modal fin de partida -->
+<div class="modal hidden" id="endModal">
+  <div class="sheet">
+    <div class="endtitle" id="endTitle"></div>
+    <div class="muted" id="endReason"></div>
+    <div class="enddelta" id="endDelta"></div>
+    <button class="btn primary big" id="endAnalyze">Analizar partida</button>
+    <div class="row">
+      <button class="btn" id="endRematch">Revancha</button>
+      <button class="btn" id="endHome">Inicio</button>
+    </div>
+    <button class="btn ghost" id="endClose">Ver tablero</button>
+  </div>
+</div>
+
+<div class="toast hidden" id="toast"></div>
+
+<script src="vendor/peerjs.min.js"></script>
+<script type="module" src="js/app.js"></script>
+</body>
+</html>

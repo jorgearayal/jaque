@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+  <rect width="512" height="512" rx="96" fill="#1b1714"/>
+  <g transform="translate(96 96)">
+    <rect width="320" height="320" rx="18" fill="#a97a52"/>
+    <path d="M0 0h80v80H0zM160 0h80v80h-80zM80 80h80v80H80zM240 80h80v80h-80zM0 160h80v80H0zM160 160h80v80h-80zM80 240h80v80H80zM240 240h80v80h-80z" fill="#ead7b6"/>
+  </g>
+  <text x="256" y="350" font-size="300" text-anchor="middle" fill="#d4a24c" stroke="#1b1714" stroke-width="14" paint-order="stroke" font-family="DejaVu Sans, sans-serif">♞</text>
+</svg>
