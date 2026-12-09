@@ -4,8 +4,10 @@ Ajedrez para el celular (PWA instalable, sin servidor propio).
 
 - **Contra el computador**: Stockfish 19 (lite, WASM) con 10 niveles (≈450 a ≈3000 Elo).
 - **Cuenta con Google** (Supabase): rating y partidas en la nube, misma cuenta que Chess Learning.
-- **Online**: desafíos a amigos o por link, partidas en vivo con reloj controlado por el servidor y **correspondencia** (1, 3 o 7 días por jugada). Revancha, tablas, abandono.
+- **Online**: búsqueda de rival al azar (por ritmo y rating), desafíos a amigos o por link, partidas en vivo con reloj controlado por el servidor y **correspondencia** (1, 3 o 7 días por jugada). Revancha, tablas, abandono.
 - **Amigos y ranking** entre amigos.
+- **Notificaciones push**: desafíos, solicitudes de amistad, partida lista y «te toca» en correspondencia.
+- **Jugadas validadas en el servidor** (Edge Function `jugar`), límites anti-spam y borrado de cuenta desde la app.
 - **Chess Learning**: tus partidas de Jaque alimentan los cursos, botón «Entrenar esta apertura» desde el análisis y práctica de líneas contra el bot.
 - **Reloj**: sin reloj, 3+2, 5+0, 10+0, 15+10, 30+0.
 - **Análisis post-partida**: evaluación por jugada, gráfico, barra de evaluación, imprecisiones/errores/errores graves, mejor jugada sugerida y precisión de cada jugador.

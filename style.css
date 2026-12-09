@@ -236,3 +236,5 @@ select { width: 100%; background: var(--surface2); border: 1px solid var(--line)
 #guess .boardbox { width: min(calc(100vw - 20px), calc(100dvh - 300px), 560px); }
 .guess-ok { color: var(--good); font-weight: 800; } .guess-no { color: #f0a24c; font-weight: 800; }
 .account { flex-wrap: wrap; }
+.pushrow { display: flex; align-items: center; justify-content: space-between; gap: 8px; border-top: 1px solid var(--line); padding-top: 10px; }
+#seekCard.turn { border-color: var(--accent); }

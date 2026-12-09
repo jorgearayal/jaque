@@ -5,7 +5,7 @@ import { analyzeGame, uciToSan, fmtEval, winPct } from './analysis.js';
 import { classify } from './openings.js';
 import { loadBook, esName as bookEs, linesFor, bookMove, mainLine } from './book.js';
 import { CHESS_LEARNING_URL } from './config.js';
-import { cloud, initCloud, loggedIn, signInGoogle, signOut, rpc, callFn, deleteAccount, refreshProfile, syncTime, serverToLocal, watchGame, watchInbox, onAuthChange } from './cloud.js';
+import { cloud, initCloud, loggedIn, signInGoogle, signOut, rpc, callFn, deleteAccount, pushSupported, pushState, enablePush, disablePush, notify, refreshProfile, syncTime, serverToLocal, watchGame, watchInbox, onAuthChange } from './cloud.js';
 import { state, save, applyElo, addGame, setSession, getSession } from './store.js';
 
 const $ = (s) => document.querySelector(s);
@@ -180,7 +180,9 @@ function renderAccount() {
     const av = p.avatar_url ? `<img src="${esc(p.avatar_url)}" alt="" referrerpolicy="no-referrer">` : `<div class="avatar">${esc((p.username || '?')[0].toUpperCase())}</div>`;
     el.innerHTML = `${av}<div class="grow"><div class="uname">@${esc(p.username || '…')}</div><div class="muted small">${esc(p.display_name || cloud.user.email || '')}</div></div>
       <div><button class="btn small" id="editUser">Cambiar usuario</button><button class="btn small ghost" id="logoutBtn">Salir</button></div>
+      <div class="pushrow" style="flex-basis:100%"><span id="pushTxt" class="small muted">Avisos en este teléfono…</span><button class="btn small" id="pushBtn">…</button></div>
       <button class="btn small ghost danger" id="deleteAcc" style="flex-basis:100%">Borrar mi cuenta</button>`;
+    renderPush();
     $('#editUser').onclick = async () => {
       const v = prompt('Nuevo nombre de usuario (3 a 20 letras, números o _):', p.username);
       if (!v || v === p.username) return;
@@ -198,6 +200,22 @@ function renderAccount() {
     };
   }
 }
+async function renderPush() {
+  const t = $('#pushTxt'), b = $('#pushBtn'); if (!t) return;
+  const st = await pushState().catch(() => 'unsupported');
+  const ios = /iPhone|iPad/.test(navigator.userAgent) && !window.navigator.standalone;
+  const msg = { on: 'Avisos activados en este teléfono', off: 'Avisos de desafíos y de «te toca» (correspondencia)', denied: 'Bloqueaste los avisos: actívalos en los ajustes del navegador', unsupported: ios ? 'En iPhone: primero agrega Jaque a la pantalla de inicio (Compartir → Agregar a inicio)' : 'Este navegador no admite avisos' }[st];
+  t.textContent = msg;
+  b.textContent = st === 'on' ? 'Desactivar' : 'Activar';
+  b.classList.toggle('hidden', st === 'denied' || st === 'unsupported');
+  b.onclick = async () => {
+    b.disabled = true;
+    try { if (st === 'on') { await disablePush(); toast('Avisos desactivados'); } else { await enablePush(); toast('Avisos activados'); } }
+    catch (e) { toast(errMsg(e)); }
+    b.disabled = false; renderPush();
+  };
+}
+
 document.addEventListener('click', (e) => {
   if (e.target.closest('.loginBtn')) signInGoogle().catch((err) => toast('No se pudo iniciar sesión: ' + errMsg(err)));
 });
@@ -209,6 +227,7 @@ $$('.bottomnav button').forEach((b) => b.onclick = () => {
   if (b.dataset.tab === 'masters') renderMasters();
   if (b.dataset.tab === 'profile') { renderStats(); renderAccount(); }
   if (b.dataset.tab === 'online' || b.dataset.tab === 'friends') refreshInbox();
+  if (b.dataset.tab === 'online' && loggedIn() && !SEEK) seekCountsText().then((t) => { $('#seekInfo').textContent = t; });
 });
 function goTab(name) { $(`.bottomnav button[data-tab="${name}"]`).click(); }
 
@@ -848,7 +867,7 @@ function renderChallenges(chs) {
 document.addEventListener('click', async (e) => {
   const acc = e.target.closest('[data-acc]'), dec = e.target.closest('[data-dec]'), sh = e.target.closest('[data-share]');
   try {
-    if (acc) { const gid = await rpc('accept_challenge', { p_id: acc.dataset.acc }); openOnlineGame(gid); }
+    if (acc) { const gid = await rpc('accept_challenge', { p_id: acc.dataset.acc }); notify('start', { id: gid }); openOnlineGame(gid); }
     if (dec) { await rpc('decline_challenge', { p_id: dec.dataset.dec }); refreshInbox(); }
     if (sh) shareCode(sh.dataset.share);
   } catch (err) { toast(errMsg(err)); refreshInbox(); }
@@ -871,7 +890,7 @@ $('#createCh').onclick = async () => {
   const to = $('#chTo').value || null;
   try {
     const c = await rpc('create_challenge', { p_to_username: to, p_tc: state.lastSetup.onlineTc, p_color: state.lastSetup.onlineColor });
-    if (c.code) shareCode(c.code); else toast('Desafío enviado a @' + to);
+    if (c.code) shareCode(c.code); else { toast('Desafío enviado a @' + to); notify('challenge', { id: c.id }); }
     refreshInbox();
   } catch (e) { toast(errMsg(e)); }
 };
@@ -879,7 +898,7 @@ async function joinCode(code) {
   code = (code || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
   if (code.length !== 6) { toast('El código tiene 6 caracteres'); return; }
   if (!loggedIn()) { sessionStorage.setItem('jaque.pendingJoin', code); goTab('online'); toast('Entra con Google para unirte'); return; }
-  try { const gid = await rpc('accept_challenge', { p_code: code }); openOnlineGame(gid); }
+  try { const gid = await rpc('accept_challenge', { p_code: code }); notify('start', { id: gid }); openOnlineGame(gid); }
   catch (e) { toast(errMsg(e)); }
 }
 $('#joinBtn').onclick = () => joinCode($('#joinCode').value);
@@ -910,6 +929,7 @@ $('#addFriendBtn').onclick = async () => {
   if (!u) return;
   try {
     const r = await rpc('send_friend_request', { p_username: u });
+    if (r === 'enviada') notify('friend', { username: u });
     toast({ enviada: 'Solicitud enviada', aceptada: '¡Ahora son amigos!', pendiente: 'Ya habías enviado la solicitud', 'ya son amigos': 'Ya son amigos' }[r] || r);
     $('#addFriend').value = ''; refreshInbox();
   } catch (e) { toast(errMsg(e)); }
@@ -927,6 +947,43 @@ async function renderRanking() {
       <p class="muted small">Rating online. Vs bot: ${rows.map((r) => `@${esc(r.username)} ${r.rating_bot}`).join(' · ')}</p>`;
   } catch (e) { $('#friendsRank').innerHTML = `<div class="empty">${esc(errMsg(e))}</div>`; }
 }
+
+// ---------------------------------------------------------------- búsqueda de rival
+let SEEK = null;
+state.lastSetup.seekTc ||= '5+0';
+bindSeg($('#seekTc'), state.lastSetup.seekTc, (v) => { if (SEEK) return; state.lastSetup.seekTc = v; save(); });
+async function seekCountsText() {
+  try { const rows = await rpc('seek_counts'); const n = (rows.find((r) => r.tc === state.lastSetup.seekTc) || {}).n || 0; return n ? `${n} jugador${n > 1 ? 'es' : ''} buscando ${state.lastSetup.seekTc} ahora` : ''; } catch { return ''; }
+}
+async function seekTick() {
+  if (!SEEK) return;
+  try {
+    const gid = await rpc('find_match', { p_tc: SEEK.tc });
+    if (!SEEK) return;
+    if (gid) { stopSeek(false); beep(660, 0.15, 'sine'); vibrate([40, 40, 40]); toast('¡Rival encontrado!'); openOnlineGame(gid); return; }
+    const secs = Math.round((Date.now() - SEEK.t0) / 1000);
+    $('#seekInfo').textContent = `Buscando rival en ${SEEK.tc}… ${Math.floor(secs / 60)}:${String(secs % 60).padStart(2, '0')} · rating ±${150 + 10 * secs}`;
+  } catch (e) { toast(errMsg(e)); stopSeek(true); return; }
+  SEEK.timer = setTimeout(seekTick, 2500);
+}
+function stopSeek(cancel) {
+  if (!SEEK) return;
+  clearTimeout(SEEK.timer);
+  SEEK = null;
+  $('#seekBtn').textContent = 'Buscar partida';
+  $('#seekCard').classList.remove('turn');
+  const after = () => seekCountsText().then((t) => { if (!SEEK) $('#seekInfo').textContent = t; });
+  if (cancel) rpc('cancel_seek').then((gid) => { if (gid) openOnlineGame(gid); else after(); }).catch(after);
+  else after();
+}
+$('#seekBtn').onclick = () => {
+  if (SEEK) { stopSeek(true); return; }
+  SEEK = { tc: state.lastSetup.seekTc, t0: Date.now(), timer: null };
+  $('#seekBtn').textContent = 'Cancelar búsqueda';
+  $('#seekInfo').textContent = `Buscando rival en ${SEEK.tc}…`;
+  seekTick();
+};
+document.addEventListener('visibilitychange', () => { if (document.hidden && SEEK) stopSeek(true); });
 
 // ================================================================ historial
 function rowToRec(row) {
@@ -1449,6 +1506,13 @@ async function boot() {
   const pend = sessionStorage.getItem('jaque.pendingJoin');
   if (pend && loggedIn()) { sessionStorage.removeItem('jaque.pendingJoin'); joinCode(pend); return; }
   if (location.search.includes('code=')) clean(); // vuelta del login de Google
+  // desde una notificación
+  const gq = qs.get('game'), tq = qs.get('tab');
+  if (gq || tq) {
+    const keep = new URLSearchParams(location.search); keep.delete('game'); keep.delete('tab');
+    history.replaceState(null, '', location.pathname + (keep.toString() ? '?' + keep : ''));
+    if (gq && loggedIn()) openOnlineGame(gq); else if (tq) goTab(tq);
+  }
 }
 function startInbox() { stopInbox(); inbox = watchInbox(refreshInbox); refreshInbox(); }
 function stopInbox() { if (inbox) { inbox.stop(); inbox = null; } setBadge('#onlineBadge', 0); setBadge('#friendsBadge', 0); }

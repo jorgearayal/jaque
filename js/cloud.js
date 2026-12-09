@@ -85,6 +85,38 @@ export async function callFn(name, body) {
   return data;
 }
 
+// ---- notificaciones push
+function b64ToBytes(b64) {
+  const s = atob((b64 + '='.repeat((4 - b64.length % 4) % 4)).replace(/-/g, '+').replace(/_/g, '/'));
+  return Uint8Array.from(s, (c) => c.charCodeAt(0));
+}
+export function pushSupported() { return 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window; }
+export async function pushState() {
+  if (!pushSupported()) return 'unsupported';
+  if (Notification.permission === 'denied') return 'denied';
+  const reg = await navigator.serviceWorker.getRegistration();
+  const sub = reg && (await reg.pushManager.getSubscription());
+  return sub ? 'on' : 'off';
+}
+export async function enablePush() {
+  const perm = await Notification.requestPermission();
+  if (perm !== 'granted') throw new Error('No diste permiso para notificaciones');
+  const reg = await navigator.serviceWorker.ready;
+  const r = await fetch(`${url}/functions/v1/notificar`, { headers: { apikey: key } });
+  const { publicKey } = await r.json();
+  let sub = await reg.pushManager.getSubscription();
+  if (!sub) sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: b64ToBytes(publicKey) });
+  const j = sub.toJSON();
+  await rpc('save_push_sub', { p_endpoint: j.endpoint, p_p256dh: j.keys.p256dh, p_auth: j.keys.auth });
+}
+export async function disablePush() {
+  const reg = await navigator.serviceWorker.getRegistration();
+  const sub = reg && (await reg.pushManager.getSubscription());
+  if (sub) { try { await rpc('delete_push_sub', { p_endpoint: sub.endpoint }); } catch {} await sub.unsubscribe(); }
+}
+// aviso al otro jugador (no bloquea ni muestra errores)
+export function notify(type, extra) { callFn('notificar', { type, ...extra }).catch(() => {}); }
+
 export async function deleteAccount() {
   const uid = cloud.user.id;
   // respaldo de Chess Learning (si existe)
