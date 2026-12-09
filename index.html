@@ -34,6 +34,9 @@
       <h2>Contra el computador</h2>
       <label class="lbl">Nivel</label>
       <div class="levels" id="levels"></div>
+      <label class="lbl">Apertura del bot</label>
+      <button class="pickbtn" id="openingBtn"><span id="openingName">Libre</span><span class="chev">›</span></button>
+      <div class="muted small" id="openingInfo"></div>
       <label class="lbl">Tu color</label>
       <div class="seg" id="colorSeg">
         <button data-v="w">Blancas</button><button data-v="r">Aleatorio</button><button data-v="b">Negras</button>
@@ -189,6 +192,14 @@
       <button class="btn" id="endHome">Inicio</button>
     </div>
     <button class="btn ghost" id="endClose">Ver tablero</button>
+  </div>
+</div>
+
+<div class="modal hidden" id="openingSheet">
+  <div class="sheet tall">
+    <div class="sheethead"><button class="btn ghost small" id="opBack">‹</button><b id="opTitle">Apertura del bot</b><button class="btn ghost small" id="opClose">✕</button></div>
+    <input id="opSearch" placeholder="Buscar: siciliana, najdorf, londres, C50…" autocomplete="off">
+    <div class="oplist" id="opList"></div>
   </div>
 </div>
 

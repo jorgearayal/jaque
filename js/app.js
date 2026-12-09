@@ -3,6 +3,7 @@ import { Chessground } from '../vendor/chessground.min.js';
 import { Engine, LEVELS, configureLevel, botMove } from './engine.js';
 import { analyzeGame, uciToSan, fmtEval, winPct } from './analysis.js';
 import { classify } from './openings.js';
+import { loadBook, esName as bookEs, linesFor, bookMove, mainLine } from './book.js';
 import { CHESS_LEARNING_URL } from './config.js';
 import { cloud, initCloud, loggedIn, signInGoogle, signOut, rpc, refreshProfile, syncTime, serverToLocal, watchGame, watchInbox, onAuthChange } from './cloud.js';
 import { state, save, applyElo, addGame, setSession, getSession } from './store.js';
@@ -134,6 +135,7 @@ function renderHome() {
     state.lastSetup.level = +b.dataset.id; save();
     [...lv.children].forEach((x) => x.classList.toggle('on', x === b)); setName();
   };
+  renderOpeningPick();
   bindSeg($('#colorSeg'), s.color, (v) => { state.lastSetup.color = v; save(); });
   segment($('#tcSeg'), TCS, s.tc, (v) => { state.lastSetup.tc = v; save(); });
   state.lastSetup.onlineTc ||= '10+0';
@@ -281,7 +283,7 @@ function renderMoves() {
     h += `<span class="${i === sans.length - 1 ? 'cur' : ''}">${fig(s)}</span>`;
   });
   const el = $('#moveStrip');
-  el.innerHTML = h || `<span class="n">${G.practice ? 'Práctica de apertura' : 'Partida nueva'}</span>`;
+  el.innerHTML = h || `<span class="n">${G.practice ? 'Práctica de apertura' : G.openingLabel ? 'El bot juega: ' + esc(G.openingLabel) : 'Partida nueva'}</span>`;
   el.scrollLeft = el.scrollWidth;
 }
 
@@ -362,6 +364,7 @@ function setupGame(o) {
     clock: null, running: false, turnStart: Date.now(), corrDays: null,
     opp: o.opp, myRating: o.myRating, levelId: o.levelId, gameId: o.gameId || uid(), startedAt: o.startedAt || Date.now(),
     over: false, flipped: false, practice: !!o.practice, startSans: o.startSans || [],
+    opening: o.opening || null, bookLines: o.bookLines || null, inBook: !!(o.bookLines && o.bookLines.length), bookPlayed: 0,
   };
   for (const s of o.sans || []) G.chess.move(s);
   const tc = parseTc(G.tcId);
@@ -408,11 +411,17 @@ function gameOverReason(c) {
 }
 
 // ================================================================ vs bot
-function startBotGame(color, levelId, tcId, extra = {}) {
+async function startBotGame(color, levelId, tcId, extra = {}) {
   if (color === 'r') color = Math.random() < 0.5 ? 'w' : 'b';
   const lv = LEVELS.find((l) => l.id === levelId);
+  if (extra.opening && !extra.bookLines) {
+    const d = await loadBook().catch(() => null);
+    if (d) { extra.bookLines = linesFor(d, extra.opening); extra.openingLabel = bookEs(d, extra.opening.name || extra.opening.fam); }
+  }
   getEngine().newGame();
   setupGame({ mode: 'bot', myColor: color, tc: tcId, opp: { name: 'Bot ' + lv.name, rating: lv.elo }, levelId, myRating: ratings().bot.r, ...extra });
+  G.openingLabel = extra.openingLabel || null;
+  renderMoves();
   persist();
   beginBotTurn();
 }
@@ -428,6 +437,7 @@ function persist() {
   setSession('current', {
     mode: 'bot', myColor: G.myColor, tc: G.tcId, opp: G.opp, levelId: G.levelId, gameId: G.gameId, startedAt: G.startedAt,
     sans: G.chess.history(), clock: G.clock ? { w: liveClock('w'), b: liveClock('b') } : null, practice: G.practice, startSans: G.startSans, over: false,
+    opening: G.opening, inBook: G.inBook, bookPlayed: G.bookPlayed,
   });
 }
 window.addEventListener('pagehide', persist);
@@ -456,6 +466,19 @@ async function runBot() {
   try {
     const eng = getEngine();
     const lv = LEVELS.find((l) => l.id === G.levelId);
+    if (G.inBook && G.bookLines) {
+      const san = bookMove(G.bookLines, G.chess.history());
+      if (san) {
+        await new Promise((r) => setTimeout(r, 450 + Math.random() * 500));
+        if (!G || G.gameId !== gid || G.over) return;
+        const m = new Chess(G.chess.fen()).move(san);
+        G.bookPlayed++;
+        botGameMove(m.from + m.to + (m.promotion || ''), false);
+        return;
+      }
+      G.inBook = false;
+      toast(G.bookPlayed ? 'Terminó la línea de apertura: desde aquí el bot piensa por su cuenta' : 'Te saliste de la apertura elegida: el bot sigue por su cuenta', 3200);
+    }
     if (G._cfgLevel !== lv.id) { await configureLevel(eng, lv); G._cfgLevel = lv.id; }
     const uci = await botMove(eng, G.chess, lv, G.clock ? liveClock(G.chess.turn()) : null);
     if (!G || G.gameId !== gid || G.over) return;
@@ -479,7 +502,7 @@ async function endLocal(result, reason) {
   const rec = {
     id: G.gameId, date: G.startedAt, mode: 'bot', myColor: G.myColor, opp: G.opp, levelId: G.levelId, tc: G.tcId,
     result, reason, myScore, delta: 0, ratingBefore: G.myRating, rated, sans, practice: G.practice,
-    opening: opening ? opening.name : null, eco: opening ? opening.eco : null,
+    opening: opening ? opening.name : null, eco: opening ? opening.eco : null, botOpening: G.openingLabel || null,
   };
   rec.pgn = buildPgn(rec);
   let deltaTxt;
@@ -716,7 +739,7 @@ $('#endRematch').onclick = async () => {
   $('#endModal').classList.add('hidden');
   if (G.mode === 'bot') {
     if (G.practice) startBotGame(G.myColor, G.levelId, 'none', { practice: true, sans: G.startSans, startSans: G.startSans });
-    else startBotGame(G.myColor === 'w' ? 'b' : 'w', G.levelId, G.tcId);
+    else startBotGame(G.myColor === 'w' ? 'b' : 'w', G.levelId, G.tcId, G.opening ? { opening: G.opening, bookLines: G.bookLines, openingLabel: G.openingLabel } : {});
     return;
   }
   try {
@@ -725,13 +748,20 @@ $('#endRematch').onclick = async () => {
     if (gid) openOnlineGame(gid); else toast('Revancha propuesta. Esperando a tu rival…');
   } catch (e) { toast(errMsg(e)); }
 };
-$('#startBot').onclick = () => { const s = state.lastSetup; startBotGame(s.color, s.level, s.tc); };
-$('#resumeBtn').onclick = () => {
+$('#startBot').onclick = () => { const s = state.lastSetup; startBotGame(s.color, s.level, s.tc, s.opening ? { opening: s.opening } : {}); };
+$('#resumeBtn').onclick = async () => {
   const cur = getSession('current');
   if (!cur) return;
   const lv = LEVELS.find((l) => l.id === cur.levelId);
   getEngine().newGame();
-  setupGame({ ...cur, myRating: ratings().bot.r, opp: cur.opp || { name: 'Bot ' + lv.name, rating: lv.elo } });
+  let extra = {};
+  if (cur.opening) {
+    const d = await loadBook().catch(() => null);
+    if (d) extra = { bookLines: linesFor(d, cur.opening), openingLabel: bookEs(d, cur.opening.name || cur.opening.fam) };
+  }
+  setupGame({ ...cur, ...extra, myRating: ratings().bot.r, opp: cur.opp || { name: 'Bot ' + lv.name, rating: lv.elo } });
+  G.openingLabel = extra.openingLabel || null; G.inBook = cur.inBook !== false && !!extra.bookLines; G.bookPlayed = cur.bookPlayed || 0;
+  renderMoves();
   beginBotTurn();
 };
 
@@ -912,7 +942,7 @@ async function renderHistory() {
     const when = d.toLocaleDateString('es-CL', { day: '2-digit', month: 'short' }) + ' ' + d.toLocaleTimeString('es-CL', { hour: '2-digit', minute: '2-digit' });
     const col = g.myColor === 'w' ? '♔' : '♚';
     const delta = g.rated ? `<span class="hdelta ${g.delta >= 0 ? 'up' : 'down'}">${g.delta >= 0 ? '+' : ''}${g.delta}</span>` : '';
-    const tags = [g.practice ? 'Práctica' : g.mode === 'corr' ? 'Correspondencia' : g.mode === 'online' ? 'Online' : '', g.opening || ''].filter(Boolean).join(' · ');
+    const tags = [g.practice ? 'Práctica' : g.mode === 'corr' ? 'Correspondencia' : g.mode === 'online' ? 'Online' : '', g.botOpening ? 'Bot con ' + g.botOpening : '', g.opening || ''].filter(Boolean).join(' · ');
     return `<div class="hitem" data-i="${i}"><div class="hres ${rc}">${{ W: 'G', L: 'P', D: '½' }[rc]}</div>
       <div class="hmain"><b>${col} vs ${esc(g.opp.name)} ${g.opp.rating ? '(' + g.opp.rating + ')' : ''}</b>
       ${tags ? `<div class="tagline">${esc(tags)}</div>` : ''}
@@ -1111,6 +1141,71 @@ $('#copyPgn').onclick = async () => { await navigator.clipboard.writeText(A.rec.
 $('#sharePgn').onclick = () => {
   const d = new Date(A.rec.date);
   downloadText(A.rec.pgn, `jaque-${d.toISOString().slice(0, 10)}-vs-${A.rec.opp.name.replace(/[^\w]+/g, '_')}.pgn`);
+};
+
+// ================================================================ apertura del bot
+const fmtLine = (sans) => sans.map((m, i) => (i % 2 === 0 ? `${i / 2 + 1}.` : '') + m).join(' ');
+async function renderOpeningPick() {
+  const sel = state.lastSetup.opening;
+  const btn = $('#openingBtn');
+  btn.classList.toggle('set', !!sel);
+  if (!sel) { $('#openingName').textContent = 'Libre (el bot elige)'; $('#openingInfo').textContent = ''; return; }
+  const d = await loadBook().catch(() => null);
+  if (!d) return;
+  const lines = linesFor(d, sel);
+  $('#openingName').textContent = bookEs(d, sel.name || sel.fam);
+  const ml = mainLine(lines, sel.name || sel.fam);
+  $('#openingInfo').textContent = (ml.length ? `Entra por ${fmtLine(ml)}. ` : '') + `${lines.length} línea${lines.length === 1 ? '' : 's'}. Si te sales de la línea, el bot sigue con Stockfish.`;
+}
+let opView = null; // null = familias, string = familia abierta
+async function openOpeningSheet() {
+  opView = null; $('#opSearch').value = '';
+  $('#openingSheet').classList.remove('hidden');
+  await renderOpList();
+}
+async function renderOpList() {
+  const d = await loadBook();
+  const q = $('#opSearch').value.trim().toLowerCase();
+  const sel = state.lastSetup.opening;
+  const isOn = (fam, name) => sel && sel.fam === fam && (sel.name || null) === (name || null);
+  const item = (fam, name, sub, attrs) => `<div class="opitem ${isOn(fam, name) ? 'on' : ''}" ${attrs}><b>${esc(bookEs(d, name || fam))}</b>${sub ? `<div class="small">${esc(sub)}</div>` : ''}</div>`;
+  $('#opBack').style.visibility = opView ? 'visible' : 'hidden';
+  $('#opTitle').textContent = opView ? bookEs(d, opView) : 'Apertura del bot';
+  let h = '';
+  if (opView) {
+    const f = d.fams.find((x) => x.fam === opView);
+    const all = linesFor(d, { fam: opView });
+    h += item(opView, null, `Todas las variantes al azar · ${all.length} líneas`, `data-pick="${esc(opView)}"`);
+    const vars = [...new Set(f.vars.map((v) => v.split(',')[0]))].filter((v) => !q || v.toLowerCase().includes(q));
+    h += '<div class="opsec">Variantes</div>' + vars.map((v) => {
+      const ls = linesFor(d, { fam: opView, name: v });
+      return item(opView, v, `${ls[0] ? ls[0].eco + ' · ' : ''}${fmtLine(mainLine(ls, v)).slice(0, 70)}`, `data-pick="${esc(opView)}" data-name="${esc(v)}"`);
+    }).join('');
+  } else {
+    h += `<div class="opitem ${!sel ? 'on' : ''}" data-free="1"><b>Libre</b><div class="small">El bot juega lo que quiera</div></div>`;
+    const match = (t) => t && t.toLowerCase().includes(q);
+    const fams = d.fams.filter((f) => !q || match(f.fam) || match(d.es[f.fam]));
+    h += '<div class="opsec">Aperturas</div>' + fams.map((f) => `<div class="opitem ${sel && sel.fam === f.fam ? 'on' : ''}" data-fam="${esc(f.fam)}"><b>${esc(bookEs(d, f.fam))}</b><div class="small">${d.es[f.fam] ? esc(f.fam) + ' · ' : ''}${f.n} líneas</div></div>`).join('');
+    if (q.length >= 2) {
+      const vs = d.lines.filter((l) => l.name !== l.fam && (match(l.name) || l.eco.toLowerCase() === q)).slice(0, 60);
+      if (vs.length) h += '<div class="opsec">Variantes</div>' + vs.map((l) => item(l.fam, l.name, `${l.eco} · ${fmtLine(l.sans)}`, `data-pick="${esc(l.fam)}" data-name="${esc(l.name)}"`)).join('');
+    }
+  }
+  $('#opList').innerHTML = h || '<div class="empty">Sin resultados</div>';
+  $('#opList').scrollTop = 0;
+}
+$('#openingBtn').onclick = openOpeningSheet;
+$('#opClose').onclick = () => $('#openingSheet').classList.add('hidden');
+$('#opBack').onclick = () => { opView = null; $('#opSearch').value = ''; renderOpList(); };
+$('#opSearch').oninput = () => renderOpList();
+$('#opList').onclick = (e) => {
+  const it = e.target.closest('.opitem'); if (!it) return;
+  if (it.dataset.free) { state.lastSetup.opening = null; }
+  else if (it.dataset.fam) { opView = it.dataset.fam; $('#opSearch').value = ''; renderOpList(); return; }
+  else if (it.dataset.pick) { state.lastSetup.opening = { fam: it.dataset.pick, name: it.dataset.name || null }; }
+  save();
+  $('#openingSheet').classList.add('hidden');
+  renderOpeningPick();
 };
 
 // ================================================================ práctica desde Chess Learning

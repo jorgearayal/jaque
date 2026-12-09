@@ -208,3 +208,17 @@ select { width: 100%; background: var(--surface2); border: 1px solid var(--line)
 #friendsSeg { margin-bottom: 12px; }
 .ana-opening { text-align: center; margin-top: 8px; }
 .hitem .tagline { font-size: 11px; color: var(--accent); }
+
+/* ---- apertura del bot ---- */
+.pickbtn { width: 100%; display: flex; justify-content: space-between; align-items: center; background: var(--surface); border: 1px solid var(--line); color: var(--text); border-radius: 10px; padding: 12px; font: inherit; font-weight: 600; text-align: left; }
+.pickbtn.set { border-color: var(--accent); }
+.pickbtn .chev { color: var(--muted); font-size: 20px; }
+#openingInfo { margin-top: 6px; }
+.sheet.tall { height: 85dvh; display: flex; flex-direction: column; text-align: left; padding-top: 12px; }
+.sheethead { display: flex; justify-content: space-between; align-items: center; margin-bottom: 10px; }
+.oplist { flex: 1; overflow-y: auto; margin-top: 10px; }
+.opitem { padding: 11px 6px; border-bottom: 1px solid var(--line); cursor: pointer; }
+.opitem b { display: block; }
+.opitem .small { color: var(--muted); }
+.opitem.on b { color: var(--accent); }
+.opsec { font-size: 12px; text-transform: uppercase; letter-spacing: .6px; color: var(--muted); margin: 14px 6px 4px; }
