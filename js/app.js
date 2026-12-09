@@ -1269,8 +1269,14 @@ async function openFamCol(id) {
   $('#famColTitle').textContent = col.name; $('#famColDesc').textContent = col.desc + ' Fuente: ' + col.src + '.';
   const players = [...new Set(col.games.flatMap((g) => [g.w, g.b]))].sort();
   $('#famPlayer').innerHTML = '<option value="">Todos los jugadores</option>' + players.map((p) => `<option>${esc(p)}</option>`).join('');
-  const render = () => { const p = $('#famPlayer').value; $('#famGames').innerHTML = col.games.filter((g) => !p || g.w === p || g.b === p).map(famItem).join(''); };
-  $('#famPlayer').onchange = render; render();
+  const evs = [...new Set(col.games.map((g) => g.ev))];
+  $('#famEvent').classList.toggle('hidden', evs.length < 2);
+  $('#famEvent').innerHTML = '<option value="">Todos los torneos</option>' + evs.map((e) => `<option>${esc(e)}</option>`).join('');
+  const render = () => {
+    const p = $('#famPlayer').value, ev = $('#famEvent').value;
+    $('#famGames').innerHTML = col.games.filter((g) => (!p || g.w === p || g.b === p) && (!ev || g.ev === ev)).map(famItem).join('');
+  };
+  $('#famPlayer').onchange = render; $('#famEvent').onchange = render; render();
   document.querySelector('.tabs-body').scrollTop = 0;
 }
 $('#famBack').onclick = () => { $('#famCol').classList.add('hidden'); $('#famHome').classList.remove('hidden'); };

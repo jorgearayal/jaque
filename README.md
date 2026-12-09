@@ -10,7 +10,7 @@ Ajedrez para el celular (PWA instalable, sin servidor propio).
 - **Reloj**: sin reloj, 3+2, 5+0, 10+0, 15+10, 30+0.
 - **Análisis post-partida**: evaluación por jugada, gráfico, barra de evaluación, imprecisiones/errores/errores graves, mejor jugada sugerida y precisión de cada jugador.
 - **Historial** con export PGN (una partida o todas).
-- **Partidas de maestros**: Ajedrez chileno 2026 (Cerro Guido, Chess Boss Magistral A), Candidatos 2024 y 2026, Mundial 2024, Tata Steel 2026, Norway Chess 2025, Sinquefield 2025, Nueva York 1924, Capablanca comentado y clásicos del siglo XIX; análisis con Stockfish, modo «Adivina la jugada» y práctica de la apertura contra el bot.
+- **Partidas de maestros**: Ajedrez chileno 2026 (Cerro Guido, Chess Boss Magistral A, Chess Master Centenario Club Chile, Copa Ignacio Cortés), Candidatos 2024 y 2026, Mundial 2024, Tata Steel 2026, Norway Chess 2025, Sinquefield 2025, Nueva York 1924, Capablanca comentado y clásicos del siglo XIX; análisis con Stockfish, modo «Adivina la jugada» y práctica de la apertura contra el bot.
 - **Rating propio (Elo)**, separado vs bot y online.
 
 Sin cuenta, todo queda en el teléfono. Configuración de la nube: ver `supabase/README.md`.
