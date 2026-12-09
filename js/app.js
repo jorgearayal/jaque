@@ -6,6 +6,7 @@ import { classify } from './openings.js';
 import { loadBook, esName as bookEs, linesFor, bookMove, mainLine } from './book.js';
 import { CHESS_LEARNING_URL } from './config.js';
 import { cloud, initCloud, loggedIn, signInGoogle, signOut, rpc, callFn, deleteAccount, pushSupported, pushState, enablePush, disablePush, notify, refreshProfile, syncTime, serverToLocal, watchGame, watchInbox, onAuthChange } from './cloud.js';
+import { DRILL_GROUPS, DRILLS, goalText } from './drills.js';
 import { state, save, applyElo, botCat, addGame, setSession, getSession } from './store.js';
 
 const $ = (s) => document.querySelector(s);
@@ -315,16 +316,35 @@ document.addEventListener('click', (e) => {
   if (e.target.closest('.loginBtn')) signInGoogle().catch((err) => toast('No se pudo iniciar sesión: ' + errMsg(err)));
 });
 
+// Navegación: 5 secciones abajo; Entrenar y Yo tienen sub-pantallas (tab-*, con data-parent)
+const NAV_DEFAULT = { train: 'train', me: 'profile' };
+const LAST_SUB = {};
+const TAB_HOOKS = {
+  history: () => renderHistory(),
+  masters: () => renderMasters(),
+  profile: () => { renderStats(); renderAccount(); },
+  online: () => { refreshInbox(); if (loggedIn() && !SEEK) seekCountsText().then((t) => { $('#seekInfo').textContent = t; }); },
+  friends: () => refreshInbox(),
+};
+function goTab(name) {
+  name = NAV_DEFAULT[name] && !document.getElementById('tab-' + name)?.dataset.parent ? NAV_DEFAULT[name] : name;
+  const tab = document.getElementById('tab-' + name);
+  if (!tab) return;
+  const parent = tab.dataset.parent || name;
+  LAST_SUB[parent] = name;
+  $$('.bottomnav button').forEach((x) => x.classList.toggle('active', x.dataset.tab === parent));
+  $$('.tab').forEach((t) => t.classList.toggle('active', t === tab));
+  $$('.mesub button').forEach((x) => x.classList.toggle('on', x.dataset.open === name));
+  document.querySelector('.tabs-body')?.scrollTo?.(0, 0);
+  TAB_HOOKS[name]?.();
+}
 $$('.bottomnav button').forEach((b) => b.onclick = () => {
-  $$('.bottomnav button').forEach((x) => x.classList.toggle('active', x === b));
-  $$('.tab').forEach((t) => t.classList.toggle('active', t.id === 'tab-' + b.dataset.tab));
-  if (b.dataset.tab === 'history') renderHistory();
-  if (b.dataset.tab === 'masters') renderMasters();
-  if (b.dataset.tab === 'profile') { renderStats(); renderAccount(); }
-  if (b.dataset.tab === 'online' || b.dataset.tab === 'friends') refreshInbox();
-  if (b.dataset.tab === 'online' && loggedIn() && !SEEK) seekCountsText().then((t) => { $('#seekInfo').textContent = t; });
+  const p = b.dataset.tab;
+  // tocar la sección activa vuelve a su pantalla principal; si no, retoma la última sub-pantalla
+  const cur = $('.bottomnav button.active')?.dataset.tab;
+  goTab(cur === p ? (NAV_DEFAULT[p] || p) : (LAST_SUB[p] || NAV_DEFAULT[p] || p));
 });
-function goTab(name) { $(`.bottomnav button[data-tab="${name}"]`).click(); }
+document.addEventListener('click', (e) => { const o = e.target.closest('[data-open]'); if (o) goTab(o.dataset.open); });
 
 $('#nameInput').onchange = (e) => { state.name = e.target.value.trim().slice(0, 20) || 'Jugador'; save(); };
 $('#soundToggle').onchange = (e) => { state.sound = e.target.checked; save(); };
@@ -356,7 +376,9 @@ const colorName = (c) => (c === 'w' ? 'white' : 'black');
 
 function syncBoard() {
   const c = G.chess;
-  const myTurn = c.turn() === G.myColor && !G.over && !G.pending;
+  const mover = G.mode === 'local' ? c.turn() : G.myColor;
+  if (G.mode === 'local' && G.rotate && !G.over) G.flipped = c.turn() === 'b';
+  const myTurn = c.turn() === mover && !G.over && !G.pending;
   const hist = c.history({ verbose: true });
   const last = hist.length ? [hist.at(-1).from, hist.at(-1).to] : undefined;
   cg.set({
@@ -365,8 +387,8 @@ function syncBoard() {
     turnColor: colorName(c.turn()),
     lastMove: last,
     check: c.isCheck() ? colorName(c.turn()) : false,
-    movable: { color: G.over ? undefined : colorName(G.myColor), dests: myTurn ? dests(c) : new Map() },
-    premovable: { enabled: !G.over },
+    movable: { color: G.over ? undefined : colorName(mover), dests: myTurn ? dests(c) : new Map() },
+    premovable: { enabled: !G.over && G.mode !== 'local' },
   });
   if (myTurn) cg.playPremove();
 }
@@ -374,7 +396,7 @@ function syncBoard() {
 function renderPlayers() {
   const myC = G.myColor, opC = myC === 'w' ? 'b' : 'w';
   const top = G.flipped ? myC : opC, bot = G.flipped ? opC : myC;
-  const info = (col) => (col === myC ? { name: myName(), rating: G.myRating } : G.opp);
+  const info = (col) => (G.names ? { name: G.names[col] } : col === myC ? { name: myName(), rating: G.myRating } : G.opp);
   const mat = material(G.chess);
   for (const [el, col] of [[$('#pTop'), top], [$('#pBottom'), bot]]) {
     const p = info(col);
@@ -467,7 +489,7 @@ function onFlag(col) {
   const other = col === 'w' ? 'b' : 'w';
   const insufficient = !canMate(G.chess, other);
   const result = insufficient ? '1/2-1/2' : (col === 'w' ? '0-1' : '1-0');
-  if (G.mode === 'bot') {
+  if (G.mode === 'bot' || G.mode === 'local') {
     G.clock[col] = 0;
     endLocal(result, insufficient ? 'Tiempo agotado y material insuficiente' : 'Tiempo agotado');
     return;
@@ -484,7 +506,8 @@ function onFlag(col) {
 // ================================================================ partida (común)
 function setupGame(o) {
   G = {
-    mode: o.mode, chess: new Chess(), myColor: o.myColor, tcId: o.tc || 'none',
+    mode: o.mode, chess: new Chess(o.fen || undefined), myColor: o.myColor, tcId: o.tc || 'none', startFen: o.fen || null,
+    names: o.names || null, rotate: !!o.rotate, faceToFace: !!o.faceToFace, drill: o.drill || null, blind: !!o.blind, peeks: 0,
     clock: null, running: false, turnStart: Date.now(), corrDays: null,
     opp: o.opp, myRating: o.myRating, levelId: o.levelId, gameId: o.gameId || uid(), startedAt: o.startedAt || Date.now(),
     over: false, flipped: false, practice: !!o.practice, startSans: o.startSans || [],
@@ -496,7 +519,13 @@ function setupGame(o) {
   else if (tc) { G.tc = tc; G.clock = o.clock ? { ...o.clock } : { w: tc.base, b: tc.base }; }
   show('game');
   initBoard();
+  $('#game').classList.toggle('facetoface', G.mode === 'local' && G.faceToFace);
+  $('#board').classList.toggle('blind', G.blind);
+  $('#peekBtn').classList.toggle('hidden', !G.blind);
+  $('#peekBtn').textContent = '👁 Mirar';
+  $('#drillBar').classList.add('hidden');
   $('#drawBtn').classList.toggle('hidden', G.mode === 'bot');
+  $('#drawBtn').textContent = G.mode === 'local' ? '½ Tablas' : '½ Tablas';
   $('#drawOffer').classList.add('hidden');
   $('#claimBar').classList.add('hidden');
   $('#endModal').classList.add('hidden');
@@ -523,7 +552,7 @@ function askPromotion(color) {
     el.onclick = (e) => { const b = e.target.closest('button'); el.classList.add('hidden'); resolve(b ? b.dataset.p : null); };
   });
 }
-function userMove(uci) { if (G.mode === 'bot') botGameMove(uci, true); else onlineUserMove(uci); }
+function userMove(uci) { if (G.mode === 'bot' || G.mode === 'local') botGameMove(uci, true); else onlineUserMove(uci); }
 
 function gameOverReason(c) {
   if (!c.isGameOver()) return null;
@@ -578,7 +607,7 @@ function beginBotTurn() {
   G.running = !!G.clock && G.chess.history().length > G.startSans.length;
   G.turnStart = Date.now();
   renderClocks();
-  if (!G.over && G.chess.turn() !== G.myColor) runBot();
+  if (!G.over && G.mode === 'bot' && G.chess.turn() !== G.myColor) runBot();
 }
 function persist() {
   if (!G || G.mode !== 'bot') return;
@@ -586,7 +615,7 @@ function persist() {
   setSession('current', {
     mode: 'bot', myColor: G.myColor, tc: G.tcId, opp: G.opp, levelId: G.levelId, gameId: G.gameId, startedAt: G.startedAt,
     sans: G.chess.history(), clock: G.clock ? { w: liveClock('w'), b: liveClock('b') } : null, practice: G.practice, startSans: G.startSans, over: false,
-    opening: G.opening, inBook: G.inBook, bookPlayed: G.bookPlayed,
+    opening: G.opening, inBook: G.inBook, bookPlayed: G.bookPlayed, fen: G.startFen, drill: G.drill, blind: G.blind,
   });
 }
 window.addEventListener('pagehide', persist);
@@ -603,6 +632,12 @@ function botGameMove(uci, byMe) {
   if (!byMe) vibrate(15);
   const end = gameOverReason(c);
   if (end) { endLocal(end.result, REASONS[end.reason]); return; }
+  if (G.drill && byMe) {
+    G.myMoves = (G.myMoves || 0) + 1;
+    if (G.drill.goal === 'promote' && m.promotion) { endLocal(G.myColor === 'w' ? '1-0' : '0-1', 'Coronaste'); return; }
+    if (G.drill.goal === 'draw' && G.myMoves >= G.drill.hold) { endLocal('1/2-1/2', `Aguantaste ${G.drill.hold} jugadas`); return; }
+    renderDrillBar();
+  }
   persist();
   beginBotTurn();
 }
@@ -646,6 +681,8 @@ async function endLocal(result, reason) {
   setSession('current', null);
   const myScore = result === '1/2-1/2' ? 0.5 : ((result === '1-0') === (G.myColor === 'w') ? 1 : 0);
   const sans = G.chess.history();
+  if (G.drill) { endDrill(myScore, reason); return; }
+  if (G.mode === 'local') { endTwoPlayers(result, reason, sans); return; }
   const rated = !G.practice && (sans.length >= 4 || reason === REASONS.mate);
   const opening = await classify(sans).catch(() => null);
   const rec = {
@@ -695,6 +732,7 @@ function showEnd(myScore, reason, deltaTxt, rec) {
   $('#endRematchInfo').classList.add('hidden');
   $('#endRematch').classList.remove('hidden');
   $('#endRematch').textContent = G.practice ? 'Repetir línea' : 'Revancha';
+  $('#endAnalyze').classList.remove('hidden');
   G.record = rec;
   setTimeout(() => { if (G && G.over) $('#endModal').classList.remove('hidden'); }, 350);
 }
@@ -705,11 +743,11 @@ function buildPgn(rec) {
   const me = myName(), opp = rec.opp.name;
   const d = new Date(rec.date);
   const tc = parseTc(rec.tc);
-  c.setHeader('Event', rec.mode === 'bot' ? (rec.practice ? 'Jaque práctica' : 'Jaque vs computador') : rec.mode === 'corr' ? 'Jaque correspondencia' : 'Jaque online');
+  if (rec.names) { c.setHeader('White', rec.names.w); c.setHeader('Black', rec.names.b); }
+  c.setHeader('Event', rec.mode === 'local' ? 'Jaque dos jugadores' : rec.mode === 'bot' ? (rec.practice ? 'Jaque práctica' : 'Jaque vs computador') : rec.mode === 'corr' ? 'Jaque correspondencia' : 'Jaque online');
   c.setHeader('Site', 'Jaque');
   c.setHeader('Date', `${d.getFullYear()}.${String(d.getMonth() + 1).padStart(2, '0')}.${String(d.getDate()).padStart(2, '0')}`);
-  c.setHeader('White', rec.myColor === 'w' ? me : opp);
-  c.setHeader('Black', rec.myColor === 'w' ? opp : me);
+  if (!rec.names) { c.setHeader('White', rec.myColor === 'w' ? me : opp); c.setHeader('Black', rec.myColor === 'w' ? opp : me); }
   c.setHeader('Result', rec.result || '*');
   c.setHeader('WhiteElo', String(rec.myColor === 'w' ? (rec.ratingBefore || '?') : (rec.opp.rating || '?')));
   c.setHeader('BlackElo', String(rec.myColor === 'b' ? (rec.ratingBefore || '?') : (rec.opp.rating || '?')));
@@ -850,8 +888,14 @@ async function endFromRow(row) {
 
 $('#resignBtn').onclick = () => {
   if (!G || G.over) return;
+  if (G.mode === 'local') {
+    const t = G.chess.turn();
+    if (!confirm(`¿Se rinden las ${t === 'w' ? 'blancas' : 'negras'} (${G.names[t]})?`)) return;
+    endLocal(t === 'w' ? '0-1' : '1-0', 'Abandono');
+    return;
+  }
   if (G.mode === 'bot') {
-    if (!confirm('¿Rendirte?')) return;
+    if (!confirm(G.drill ? '¿Dejar este ejercicio?' : '¿Rendirte?')) return;
     endLocal(G.myColor === 'w' ? '0-1' : '1-0', 'Abandono');
     return;
   }
@@ -861,13 +905,18 @@ $('#resignBtn').onclick = () => {
 };
 $('#flipBtn').onclick = () => { G.flipped = !G.flipped; syncBoard(); renderPlayers(); };
 $('#exitBtn').onclick = () => {
-  if (G && G.mode === 'bot' && !G.over) { persist(); G = null; clearInterval(tickTimer); }
+  if (G && G.mode === 'bot' && !G.over && !G.drill) { persist(); G = null; clearInterval(tickTimer); }
+  else if (G && (G.mode === 'local' || G.drill) && !G.over) { G = null; clearInterval(tickTimer); }
   else if (G && G.watch) { G.watch.stop(); G = null; clearInterval(tickTimer); }
+  const back = G && G.drill ? 'endgames' : null;
+  $('#toast').classList.add('hidden');
   $('#endModal').classList.add('hidden');
   renderHome(); show('home');
+  if (back) goTab(back);
   refreshInbox();
 };
 $('#drawBtn').onclick = async () => {
+  if (G && !G.over && G.mode === 'local') { if (confirm('¿Tablas de mutuo acuerdo?')) endLocal('1/2-1/2', 'Tablas de mutuo acuerdo'); return; }
   if (!G || G.over || G.mode === 'bot') return;
   try { await rpc('offer_draw', { p_game: G.gameId }); toast('Ofreciste tablas'); G.watch.refresh(); } catch (e) { toast(errMsg(e)); }
 };
@@ -880,6 +929,8 @@ $('#endHome').onclick = () => $('#exitBtn').onclick();
 $('#endAnalyze').onclick = () => { $('#endModal').classList.add('hidden'); openAnalysis(G.record, 'game'); };
 $('#endRematch').onclick = async () => {
   $('#endModal').classList.add('hidden');
+  if (G.mode === 'local') { startTwoPlayers({ ...G.local, names: { w: G.names.b, b: G.names.w } }); return; }
+  if (G.drill) { startDrill(G.drill); return; }
   if (G.mode === 'bot') {
     if (G.practice) startBotGame(G.myColor, G.levelId, 'none', { practice: true, sans: G.startSans, startSans: G.startSans });
     else startBotGame(G.myColor === 'w' ? 'b' : 'w', G.levelId, G.tcId, G.opening ? { opening: G.opening, bookLines: G.bookLines, openingLabel: G.openingLabel } : {});
@@ -906,6 +957,233 @@ $('#resumeBtn').onclick = async () => {
   G.openingLabel = extra.openingLabel || null; G.inBook = cur.inBook !== false && !!extra.bookLines; G.bookPlayed = cur.bookPlayed || 0;
   renderMoves();
   beginBotTurn();
+};
+
+// ---------------------------------------------------------------- finales
+state.drills ||= {};
+function renderEndgames() {
+  const done = DRILLS.filter((d) => state.drills[d.id]?.done).length;
+  $('#endgamesBody').innerHTML = `<h2>Finales</h2>
+    <div class="muted small">Juegas contra Stockfish a máxima fuerza. ${done}/${DRILLS.length} logrados.</div>
+    ${DRILL_GROUPS.map((g) => `<h3 class="grouph">${g.label}</h3>
+      ${g.items.map((d) => { const st = state.drills[d.id] || {};
+        return `<button class="drill ${st.done ? 'done' : ''}" data-drill="${d.id}">
+          <span class="dmark">${st.done ? '✓' : '♙♖♕♔'[Math.min(3, d.level - 1)]}</span>
+          <span class="dmain"><b>${d.name}</b><small>${goalText(d)} · con ${(d.me || d.fen.split(' ')[1]) === 'w' ? 'blancas' : 'negras'}${st.tries ? ` · ${st.tries} intento${st.tries === 1 ? '' : 's'}` : ''}</small></span>
+          <span class="dlvl">${'●'.repeat(d.level)}${'○'.repeat(4 - d.level)}</span></button>`; }).join('')}`).join('')}`;
+}
+TAB_HOOKS.endgames = renderEndgames;
+$('#endgamesBody').onclick = (e) => { const b = e.target.closest('[data-drill]'); if (b) startDrill(DRILLS.find((d) => d.id === b.dataset.drill)); };
+function startDrill(d) {
+  const lv = LEVELS.at(-1);
+  getEngine().newGame();
+  setupGame({ mode: 'bot', myColor: d.me, fen: d.fen, tc: 'none', practice: true, drill: d, levelId: lv.id, opp: { name: 'Stockfish', rating: lv.elo } });
+  G.myMoves = 0;
+  renderDrillBar();
+  toast(d.tip, 5200);
+  beginBotTurn();
+}
+function renderDrillBar() {
+  const bar = $('#drillBar');
+  if (!G || !G.drill) { bar.classList.add('hidden'); return; }
+  const d = G.drill;
+  bar.classList.remove('hidden');
+  bar.innerHTML = `<b>${esc(d.name)}</b> · ${goalText(d)}${d.goal === 'draw' ? ` · ${G.myMoves || 0}/${d.hold}` : ''} <button class="linkbtn" id="drillTip">pista</button>`;
+  $('#drillTip').onclick = () => toast(d.tip, 5200);
+}
+function endDrill(myScore, reason) {
+  const d = G.drill;
+  const ok = d.goal === 'draw' ? myScore >= 0.5 : myScore === 1;
+  const st = (state.drills[d.id] ||= { tries: 0 });
+  st.tries++; if (ok) { st.done = true; st.at = Date.now(); }
+  save();
+  G.record = null;
+  showEnd(ok ? 1 : 0, reason, ok ? `Final logrado en ${st.tries} intento${st.tries === 1 ? '' : 's'}.` : `<span class="muted">${esc(d.tip)}</span>`, null);
+  $('#endTitle').textContent = ok ? '¡Logrado!' : 'No lo lograste';
+  $('#endRematch').textContent = 'Reintentar';
+  $('#endAnalyze').classList.add('hidden');
+  window.dispatchEvent(new CustomEvent('jaque:drill', { detail: { id: d.id, ok } }));
+}
+
+// ---------------------------------------------------------------- visión del tablero
+state.vision ||= {};
+let VIS = null, visCg = null;
+const FILES = 'abcdefgh';
+const randSq = () => FILES[Math.floor(Math.random() * 8)] + (1 + Math.floor(Math.random() * 8));
+function renderVision() {
+  if (VIS && VIS.running) return;
+  const best = (k) => state.vision[k] ? `Récord: ${state.vision[k]}` : 'Sin récord';
+  $('#visionBody').innerHTML = `<h2>Visión del tablero</h2>
+    <div class="hub">
+      <button class="hubcard" data-vis="find"><span class="hi">📍</span><b>Encuentra la casilla</b><small>30 segundos · ${best('find')}</small></button>
+      <button class="hubcard" data-vis="name"><span class="hi">🔤</span><b>Nombra la casilla</b><small>30 segundos · ${best('name')}</small></button>
+      <button class="hubcard wide" data-vis="blind"><span class="hi">🙈</span><b>Partida a ciegas</b><small>Contra el bot con tu nivel y reloj de siempre; puedes mirar 2 segundos cuando quieras</small></button>
+    </div>
+    <label class="lbl">Ver el tablero desde</label>
+    <div class="seg" id="visSide"><button data-v="w">Blancas</button><button data-v="r">Aleatorio</button><button data-v="b">Negras</button></div>
+    <div id="visPlay" class="hidden">
+      <div class="row between" style="margin:10px 0 6px"><b id="visPrompt" class="visprompt"></b><span class="visclock" id="visClock">30</span></div>
+      <div class="boardbox small"><div id="visBoard" class="board"></div></div>
+      <div class="visopts hidden" id="visOpts"></div>
+      <div class="muted small center" id="visScore"></div>
+    </div>`;
+  state.lastSetup.visSide ||= 'w';
+  bindSeg($('#visSide'), state.lastSetup.visSide, (v) => { state.lastSetup.visSide = v; save(); });
+  visCg = null;
+}
+TAB_HOOKS.vision = renderVision;
+$('#visionBody').onclick = (e) => {
+  const b = e.target.closest('[data-vis]'); if (b) { if (b.dataset.vis === 'blind') $('#blindBtn').click(); else startVision(b.dataset.vis); return; }
+  const o = e.target.closest('[data-sq]'); if (o && VIS && VIS.running) visAnswer(o.dataset.sq, o);
+};
+function startVision(kind) {
+  const side = state.lastSetup.visSide === 'r' ? (Math.random() < 0.5 ? 'w' : 'b') : state.lastSetup.visSide;
+  $('#visPlay').classList.remove('hidden');
+  $$('#visionBody .hub, #visSide').forEach((x) => x.classList.add('hidden'));
+  $$('#visionBody .lbl').forEach((x) => x.classList.add('hidden'));
+  visCg = Chessground($('#visBoard'), {
+    fen: '8/8/8/8/8/8/8/8', orientation: colorName(side), coordinates: false, viewOnly: false,
+    movable: { free: false }, draggable: { enabled: false }, drawable: { enabled: false, visible: true },
+    events: { select: (sq) => { if (VIS && VIS.running && VIS.kind === 'find') visAnswer(sq); } },
+  });
+  VIS = { kind, side, score: 0, miss: 0, end: Date.now() + 30000, running: true };
+  $('#visOpts').classList.toggle('hidden', kind !== 'name');
+  visNext();
+  clearInterval(VIS.t);
+  VIS.t = setInterval(() => {
+    const left = Math.max(0, VIS.end - Date.now());
+    $('#visClock').textContent = Math.ceil(left / 1000);
+    if (!left) visFinish();
+  }, 200);
+}
+function visNext() {
+  let sq; do sq = randSq(); while (sq === VIS.target);
+  VIS.target = sq;
+  if (VIS.kind === 'find') {
+    $('#visPrompt').textContent = sq;
+    visCg.set({ drawable: { autoShapes: [] } });
+  } else {
+    $('#visPrompt').textContent = '¿Qué casilla es?';
+    visCg.set({ drawable: { autoShapes: [{ orig: sq, brush: 'yellow' }] } });
+    const opts = new Set([sq]);
+    // distractores cercanos: misma columna o fila, o vecinas (las confusiones típicas)
+    while (opts.size < 4) {
+      const f = FILES.indexOf(sq[0]) + Math.floor(Math.random() * 5) - 2, r = +sq[1] + Math.floor(Math.random() * 5) - 2;
+      if (f >= 0 && f < 8 && r >= 1 && r <= 8) opts.add(FILES[f] + r);
+    }
+    $('#visOpts').innerHTML = [...opts].sort(() => Math.random() - 0.5).map((s) => `<button class="btn" data-sq="${s}">${s}</button>`).join('');
+  }
+  $('#visScore').textContent = `Aciertos: ${VIS.score} · errores: ${VIS.miss}`;
+}
+function visAnswer(sq, btn) {
+  const ok = sq === VIS.target;
+  if (ok) { VIS.score++; beep(880, 0.05); }
+  else { VIS.miss++; VIS.end -= 2000; beep(180, 0.12, 'square', 0.12); vibrate(40); }
+  visCg.set({ drawable: { autoShapes: [{ orig: VIS.target, brush: 'green' }, ...(ok ? [] : [{ orig: sq, brush: 'red' }])] } });
+  if (btn) btn.classList.add(ok ? 'ok' : 'bad');
+  setTimeout(() => { if (VIS && VIS.running) visNext(); }, ok ? 180 : 650);
+}
+function visFinish() {
+  clearInterval(VIS.t);
+  VIS.running = false;
+  const k = VIS.kind, prev = state.vision[k] || 0;
+  const rec = VIS.score > prev;
+  if (rec) { state.vision[k] = VIS.score; save(); }
+  window.dispatchEvent(new CustomEvent('jaque:vision', { detail: { kind: k, score: VIS.score } }));
+  $('#visPrompt').textContent = rec ? `¡Récord! ${VIS.score}` : `${VIS.score} aciertos`;
+  $('#visOpts').classList.add('hidden');
+  $('#visScore').innerHTML = `Errores: ${VIS.miss} (cada error resta 2 s) · récord ${Math.max(prev, VIS.score)}<br><button class="btn primary" id="visAgain" style="margin-top:10px">Otra vez</button> <button class="btn" id="visMenu" style="margin-top:10px">Menú</button>`;
+  $('#visAgain').onclick = () => startVision(k);
+  $('#visMenu').onclick = () => { VIS = null; renderVision(); };
+}
+
+// ---------------------------------------------------------------- hoja genérica
+function openSheet(html, bind) {
+  const m = $('#sheetModal');
+  $('#sheetBox').innerHTML = html;
+  m.classList.remove('hidden');
+  m.onclick = (e) => { if (e.target === m || e.target.closest('[data-close]')) m.classList.add('hidden'); };
+  bind?.($('#sheetBox'));
+}
+const closeSheet = () => $('#sheetModal').classList.add('hidden');
+
+// ---------------------------------------------------------------- dos jugadores en un teléfono
+state.lastSetup.two ||= { w: 'Blancas', b: 'Negras', tc: '10+0', layout: 'face' };
+$('#twoPlayersBtn').onclick = () => {
+  const s = state.lastSetup.two;
+  openSheet(`<div class="sheethead"><b>Dos jugadores</b><button class="btn ghost small" data-close>✕</button></div>
+    <div class="row"><input id="twoW" maxlength="16" value="${esc(s.w)}" placeholder="Blancas"><input id="twoB" maxlength="16" value="${esc(s.b)}" placeholder="Negras"></div>
+    <label class="lbl">Tablero</label>
+    <div class="seg" id="twoLayout"><button data-v="face">Cara a cara</button><button data-v="rotate">Girar en cada jugada</button></div>
+    <div class="muted small" id="twoHint" style="margin-top:6px"></div>
+    <label class="lbl">Reloj</label><div id="twoTc"></div>
+    <button class="btn primary big" id="twoStart" style="margin-top:14px">Empezar</button>`, (box) => {
+    const hint = () => { box.querySelector('#twoHint').textContent = s.layout === 'face' ? 'El teléfono queda plano entre los dos: el nombre y el reloj de arriba se ven al derecho para el rival.' : 'El tablero se da vuelta después de cada jugada para que juegue el otro.'; };
+    bindSeg(box.querySelector('#twoLayout'), s.layout, (v) => { s.layout = v; hint(); });
+    hint();
+    s.tc = tcPicker(box.querySelector('#twoTc'), TCG_BOT, s.tc, (v) => { s.tc = v; });
+    box.querySelector('#twoStart').onclick = () => {
+      s.w = box.querySelector('#twoW').value.trim().slice(0, 16) || 'Blancas';
+      s.b = box.querySelector('#twoB').value.trim().slice(0, 16) || 'Negras';
+      save(); closeSheet();
+      startTwoPlayers({ names: { w: s.w, b: s.b }, tc: s.tc, rotate: s.layout === 'rotate', faceToFace: s.layout === 'face' });
+    };
+  });
+};
+function startTwoPlayers(o) {
+  setupGame({ mode: 'local', myColor: 'w', tc: o.tc, names: o.names, rotate: o.rotate, faceToFace: o.faceToFace, opp: { name: o.names.b } });
+  G.local = o;
+  beginBotTurn();
+}
+function endTwoPlayers(result, reason, sans) {
+  const rec = {
+    id: G.gameId, date: G.startedAt, mode: 'local', myColor: 'w', names: { ...G.names }, opp: { name: G.names.b }, tc: G.tcId,
+    result, reason, myScore: result === '1/2-1/2' ? 0.5 : result === '1-0' ? 1 : 0, delta: 0, rated: false, sans,
+  };
+  classify(sans).catch(() => null).then((op) => { if (op) { rec.opening = op.name; rec.eco = op.eco; } rec.pgn = buildPgn(rec); save(); });
+  rec.pgn = buildPgn(rec);
+  addGame(rec);
+  showEnd(0.5, reason, '<span class="muted">Partida entre dos jugadores: no afecta ratings</span>', rec);
+  $('#endTitle').textContent = result === '1/2-1/2' ? 'Tablas' : `Ganan ${result === '1-0' ? 'blancas' : 'negras'}: ${result === '1-0' ? G.names.w : G.names.b}`;
+  $('#endRematch').textContent = 'Revancha (cambian colores)';
+}
+
+// ---------------------------------------------------------------- a ciegas
+$('#blindBtn').onclick = () => {
+  const s = state.lastSetup;
+  startBotGame(s.color, s.level, s.tc, { blind: true });
+  toast('A ciegas: juega con la lista de jugadas. «Mirar» muestra las piezas 2 segundos.', 4200);
+};
+$('#peekBtn').onclick = () => {
+  if (!G) return;
+  G.peeks++;
+  $('#board').classList.remove('blind');
+  $('#peekBtn').textContent = `👁 ${G.peeks}`;
+  clearTimeout(G.peekT);
+  G.peekT = setTimeout(() => { if (G && G.blind && !G.over) $('#board').classList.add('blind'); }, 2000);
+};
+
+// ---------------------------------------------------------------- seguir una partida desde cualquier jugada
+$('#fromHere').onclick = () => {
+  const rec = A.rec, ply = A.ply;
+  const sans = rec.sans.slice(0, ply);
+  const turn = ply % 2 === 0 ? 'w' : 'b';
+  let color = turn, level = state.lastSetup.level;
+  openSheet(`<div class="sheethead"><b>Seguir desde la jugada ${Math.ceil(ply / 2) || 0}</b><button class="btn ghost small" data-close>✕</button></div>
+    <div class="muted small">Juegas tú desde esta posición contra el bot. Es práctica: no afecta tu rating.</div>
+    <label class="lbl">Juegas con</label>
+    <div class="seg" id="fhColor"><button data-v="w">Blancas${rec.names ? ' · ' + esc(shortName(rec.names.w)) : ''}</button><button data-v="b">Negras${rec.names ? ' · ' + esc(shortName(rec.names.b)) : ''}</button></div>
+    <label class="lbl">Nivel del bot</label>
+    <select id="fhLevel">${LEVELS.map((l) => `<option value="${l.id}" ${l.id === level ? 'selected' : ''}>${l.name} (${l.elo})</option>`).join('')}</select>
+    <button class="btn primary big" id="fhGo" style="margin-top:14px">Jugar desde aquí</button>`, (box) => {
+    bindSeg(box.querySelector('#fhColor'), color, (v) => { color = v; });
+    box.querySelector('#fhGo').onclick = () => {
+      level = +box.querySelector('#fhLevel').value;
+      closeSheet();
+      startBotGame(color, level, 'none', { practice: true, sans, startSans: sans });
+      toast(rec.names ? `Desde ${shortName(rec.names.w)} – ${shortName(rec.names.b)}, jugada ${Math.ceil(ply / 2)}` : 'Desde la posición elegida', 3000);
+    };
+  });
 };
 
 // ---------------------------------------------------------------- bandeja online / amigos
@@ -1124,7 +1402,7 @@ async function renderHistory() {
       const rows = await rpc('my_games', { p_limit: 150 });
       await loadProfiles(rows.flatMap((r) => [r.white, r.black]));
       games = rows.map(rowToRec);
-      const practice = state.games.filter((g) => g.practice);
+      const practice = state.games.filter((g) => g.practice || g.mode === 'local');
       games = [...games, ...practice].sort((a, b) => b.date - a.date);
     } catch (e) { games = state.games; toast('Sin conexión: mostrando partidas de este teléfono'); }
   } else games = state.games;
@@ -1151,9 +1429,10 @@ function drawHistory(pendingUpload = []) {
     const when = d.toLocaleDateString('es-CL', { day: '2-digit', month: 'short' }) + ' ' + d.toLocaleTimeString('es-CL', { hour: '2-digit', minute: '2-digit' });
     const col = g.myColor === 'w' ? '♔' : '♚';
     const delta = g.rated ? `<span class="hdelta ${g.delta >= 0 ? 'up' : 'down'}">${g.delta >= 0 ? '+' : ''}${g.delta}</span>` : '';
-    const tags = [g.practice ? 'Práctica' : g.mode === 'corr' ? 'Correspondencia' : g.mode === 'online' ? 'Online' : '', g.botOpening ? 'Bot con ' + g.botOpening : '', g.opening || ''].filter(Boolean).join(' · ');
-    return `<div class="hitem" data-i="${i}"><div class="hres ${rc}">${{ W: 'G', L: 'P', D: '½' }[rc]}</div>
-      <div class="hmain"><b>${col} vs ${esc(g.opp.name)} ${g.opp.rating ? '(' + g.opp.rating + ')' : ''}</b>
+    const tags = [g.mode === 'local' ? 'Dos jugadores' : g.practice ? 'Práctica' : g.mode === 'corr' ? 'Correspondencia' : g.mode === 'online' ? 'Online' : '', g.botOpening ? 'Bot con ' + g.botOpening : '', g.opening || ''].filter(Boolean).join(' · ');
+    const badge = g.mode === 'local' ? `<div class="hres D" style="font-size:11px">${g.result === '1/2-1/2' ? '½–½' : g.result.replace('-', '–')}</div>` : `<div class="hres ${rc}">${{ W: 'G', L: 'P', D: '½' }[rc]}</div>`;
+    return `<div class="hitem" data-i="${i}">${badge}
+      <div class="hmain"><b>${g.mode === 'local' ? `${esc(g.names.w)} – ${esc(g.names.b)}` : `${col} vs ${esc(g.opp.name)} ${g.opp.rating ? '(' + g.opp.rating + ')' : ''}`}</b>
       ${tags ? `<div class="tagline">${esc(tags)}</div>` : ''}
       <div class="small muted">${when} · ${tcLabel(g.tc)}${tcCat(g.tc) !== 'corr' ? ' ' + catShort(tcCat(g.tc)).toLowerCase() : ''} · ${Math.ceil(g.sans.length / 2)} jug. · ${esc(g.reason)}${g.acc != null ? ` · precisión ${g.acc}%` : ''}</div></div>${delta}</div>`;
   }).join('');

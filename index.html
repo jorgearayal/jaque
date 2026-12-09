@@ -26,7 +26,7 @@
 
   <div class="tabs-body">
     <!-- Jugar vs bot -->
-    <div class="tab active" id="tab-play">
+    <div class="tab active" id="tab-play" data-parent="play">
       <div class="resume card hidden" id="resumeCard">
         <div><b>Partida en curso</b><div class="muted" id="resumeInfo"></div></div>
         <button class="btn primary" id="resumeBtn">Continuar</button>
@@ -44,10 +44,14 @@
       <label class="lbl">Reloj</label>
       <div id="tcSeg"></div>
       <button class="btn primary big" id="startBot">Jugar</button>
+      <div class="hub" style="margin-top:18px">
+        <button class="hubcard" id="twoPlayersBtn"><span class="hi">👥</span><b>Dos jugadores</b><small>Cara a cara en este teléfono</small></button>
+        <button class="hubcard" id="blindBtn"><span class="hi">🙈</span><b>A ciegas</b><small>Contra el bot sin ver las piezas</small></button>
+      </div>
     </div>
 
     <!-- Online -->
-    <div class="tab" id="tab-online">
+    <div class="tab" id="tab-online" data-parent="online">
       <div class="needlogin card hidden"><h3>Juega online con tu cuenta</h3>
         <p class="muted small">Entra con Google para desafiar amigos, jugar por correspondencia y tener tu rating en la nube.</p>
         <button class="btn primary big loginBtn">Entrar con Google</button></div>
@@ -81,7 +85,7 @@
     </div>
 
     <!-- Amigos -->
-    <div class="tab" id="tab-friends">
+    <div class="tab" id="tab-friends" data-parent="friends">
       <div class="needlogin card hidden"><h3>Amigos</h3>
         <p class="muted small">Entra con Google para agregar amigos y ver el ranking.</p>
         <button class="btn primary big loginBtn">Entrar con Google</button></div>
@@ -95,9 +99,26 @@
       </div>
     </div>
 
+    <!-- Entrenar -->
+    <div class="tab" id="tab-train" data-parent="train">
+      <h2>Entrenar</h2>
+      <div class="hub" id="trainHub">
+        <button class="hubcard" data-open="puzzles"><span class="hi">🧩</span><b>Problemas</b><small id="hubPuzzle">Problema del día y racha</small></button>
+        <button class="hubcard" data-open="mistakes"><span class="hi">🎯</span><b>Mis errores</b><small id="hubMistakes">Tus jugadas malas, como ejercicios</small></button>
+        <button class="hubcard" data-open="endgames"><span class="hi">♔</span><b>Finales</b><small>Gana o defiende posiciones clave</small></button>
+        <button class="hubcard" data-open="vision"><span class="hi">👁</span><b>Visión</b><small>Coordenadas y a ciegas</small></button>
+        <button class="hubcard wide" data-open="masters"><span class="hi">♛</span><b>Partidas de maestros</b><small>Analiza, adivina la jugada o sigue tú desde cualquier momento</small></button>
+      </div>
+    </div>
+    <div class="tab" id="tab-puzzles" data-parent="train"><button class="btn ghost small back" data-open="train">‹ Entrenar</button><div id="puzzlesBody"></div></div>
+    <div class="tab" id="tab-mistakes" data-parent="train"><button class="btn ghost small back" data-open="train">‹ Entrenar</button><div id="mistakesBody"></div></div>
+    <div class="tab" id="tab-endgames" data-parent="train"><button class="btn ghost small back" data-open="train">‹ Entrenar</button><div id="endgamesBody"></div></div>
+    <div class="tab" id="tab-vision" data-parent="train"><button class="btn ghost small back" data-open="train">‹ Entrenar</button><div id="visionBody"></div></div>
+
     <!-- Maestros -->
-    <div class="tab" id="tab-masters">
+    <div class="tab" id="tab-masters" data-parent="train">
       <div id="famHome">
+        <button class="btn ghost small back" data-open="train">‹ Entrenar</button>
         <h2>Partidas de maestros</h2>
         <input id="famSearch" placeholder="Buscar jugador, apertura o torneo" autocomplete="off">
         <div id="famResults"></div>
@@ -113,14 +134,20 @@
       </div>
     </div>
 
-    <!-- Historial -->
-    <div class="tab" id="tab-history">
+    <!-- Yo: historial -->
+    <div class="tab" id="tab-history" data-parent="me">
+      <div class="seg mesub"><button data-open="profile">Perfil</button><button data-open="history">Historial</button><button data-open="report">Informe</button><button data-open="achievements">Logros</button></div>
       <div class="row between"><h2>Historial</h2><button class="btn small" id="exportAll">Exportar PGN</button></div>
       <div id="historyList"></div>
     </div>
 
-    <!-- Perfil -->
-    <div class="tab" id="tab-profile">
+    <!-- Yo: informe y logros -->
+    <div class="tab" id="tab-report" data-parent="me"><div class="seg mesub"><button data-open="profile">Perfil</button><button data-open="history">Historial</button><button data-open="report">Informe</button><button data-open="achievements">Logros</button></div><div id="reportBody"></div></div>
+    <div class="tab" id="tab-achievements" data-parent="me"><div class="seg mesub"><button data-open="profile">Perfil</button><button data-open="history">Historial</button><button data-open="report">Informe</button><button data-open="achievements">Logros</button></div><div id="achBody"></div></div>
+
+    <!-- Yo: perfil -->
+    <div class="tab" id="tab-profile" data-parent="me">
+      <div class="seg mesub"><button data-open="profile">Perfil</button><button data-open="history">Historial</button><button data-open="report">Informe</button><button data-open="achievements">Logros</button></div>
       <h2>Perfil</h2>
       <div class="card account" id="accountCard"></div>
       <label class="lbl">Tu nombre en este teléfono (sin cuenta)</label>
@@ -135,10 +162,9 @@
   <nav class="bottomnav">
     <button data-tab="play" class="active"><span>♟</span>Jugar</button>
     <button data-tab="online"><span>⇄</span>Online<i class="badge hidden" id="onlineBadge"></i></button>
+    <button data-tab="train"><span>♞</span>Entrenar<i class="badge hidden" id="trainBadge"></i></button>
     <button data-tab="friends"><span>☻</span>Amigos<i class="badge hidden" id="friendsBadge"></i></button>
-    <button data-tab="masters"><span>♔</span>Maestros</button>
-    <button data-tab="history"><span>☰</span>Historial</button>
-    <button data-tab="profile"><span>☺</span>Perfil</button>
+    <button data-tab="me"><span>☺</span>Yo</button>
   </nav>
 </section>
 
@@ -166,7 +192,9 @@
     <span id="claimTxt">Se acabó el plazo de tu rival</span>
     <button class="btn small primary" id="claimBtn">Reclamar victoria</button>
   </div>
+  <div class="drillbar hidden" id="drillBar"></div>
   <div class="actions">
+    <button class="btn hidden" id="peekBtn" title="Mirar las piezas">👁 Mirar</button>
     <button class="btn" id="flipBtn" title="Girar">⟲ Girar</button>
     <button class="btn" id="drawBtn">½ Tablas</button>
     <button class="btn" id="resignBtn">⚑ Rendirse</button>
@@ -200,6 +228,7 @@
       <button class="btn primary" id="guessBtn">Adivina la jugada</button>
       <button class="btn" id="famPractice">Practicar apertura vs bot</button>
     </div>
+    <button class="btn" id="fromHere" style="width:100%;margin-top:8px">▶ Seguir desde esta posición contra el bot</button>
     <button class="btn primary big hidden" id="trainCL">Entrenar esta apertura en Chess Learning</button>
     <div class="row">
       <button class="btn" id="copyPgn">Copiar PGN</button>
@@ -255,6 +284,8 @@
     <div class="oplist" id="opList"></div>
   </div>
 </div>
+
+<div class="modal hidden" id="sheetModal"><div class="sheet" id="sheetBox" style="text-align:left"></div></div>
 
 <div class="toast hidden" id="toast"></div>
 

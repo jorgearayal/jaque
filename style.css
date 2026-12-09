@@ -265,3 +265,40 @@ select { width: 100%; background: var(--surface2); border: 1px solid var(--line)
 #histCat { margin-bottom: 10px; }
 #histCat button { font-size: 13px; padding: 7px 2px; min-width: 0; }
 #rankPool { margin-bottom: 8px; }
+
+/* ---- navegación por secciones ---- */
+.hub { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.hubcard { display: flex; flex-direction: column; align-items: flex-start; gap: 4px; text-align: left; padding: 14px; border-radius: 14px;
+  background: var(--surface); border: 1px solid var(--line); color: var(--text); font: inherit; cursor: pointer; min-height: 104px; }
+.hubcard:active { transform: scale(.98); }
+.hubcard.wide { grid-column: 1 / -1; min-height: 0; }
+.hubcard .hi { font-size: 26px; line-height: 1; }
+.hubcard b { font-size: 16px; }
+.hubcard small { color: var(--muted); font-size: 12px; line-height: 1.3; }
+.hubcard .pill { margin-top: 4px; font-size: 11px; padding: 2px 8px; border-radius: 99px; background: var(--accent); color: #1b1714; font-weight: 700; }
+.back { margin: -4px 0 6px -8px; }
+.mesub { margin-bottom: 14px; }
+.mesub button { font-size: 13px; padding: 8px 2px; min-width: 0; }
+
+/* cara a cara: el jugador de arriba lee su nombre y reloj al derecho */
+#game.facetoface #pTop { transform: rotate(180deg); }
+/* a ciegas: tablero sin piezas */
+.board.blind piece { opacity: 0 !important; }
+.board.blind piece.dragging { opacity: .9 !important; }
+.drillbar { margin: 6px 12px 0; padding: 8px 12px; border-radius: 10px; background: var(--surface2); font-size: 13px; text-align: center; }
+.grouph { margin: 18px 0 8px; font-size: 13px; text-transform: uppercase; letter-spacing: .05em; color: var(--muted); }
+.drill { display: flex; align-items: center; gap: 12px; width: 100%; padding: 12px; margin-bottom: 8px; border-radius: 12px;
+  background: var(--surface); border: 1px solid var(--line); color: var(--text); font: inherit; text-align: left; cursor: pointer; }
+.drill .dmark { font-size: 22px; width: 28px; text-align: center; color: var(--accent); }
+.drill.done .dmark { color: var(--good); font-weight: 800; }
+.drill .dmain { flex: 1; display: flex; flex-direction: column; }
+.drill .dmain small { color: var(--muted); font-size: 12px; }
+.drill .dlvl { font-size: 9px; letter-spacing: 1px; color: var(--accent); }
+.linkbtn { background: none; border: none; color: var(--accent); font: inherit; text-decoration: underline; cursor: pointer; padding: 0 2px; }
+.visprompt { font-size: 30px; font-weight: 800; color: var(--accent); }
+.visclock { font-size: 22px; font-variant-numeric: tabular-nums; color: var(--muted); }
+.boardbox.small { width: min(calc(100vw - 32px), 420px); margin: 0 auto; }
+.visopts { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; margin: 10px 0; }
+.visopts .btn { font-size: 20px; font-weight: 700; }
+.visopts .btn.ok { background: var(--good); color: #111; } .visopts .btn.bad { background: var(--bad); }
+.center { text-align: center; }
