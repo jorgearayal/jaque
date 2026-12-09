@@ -422,9 +422,34 @@ async function startBotGame(color, levelId, tcId, extra = {}) {
   setupGame({ mode: 'bot', myColor: color, tc: tcId, opp: { name: 'Bot ' + lv.name, rating: lv.elo }, levelId, myRating: ratings().bot.r, ...extra });
   G.openingLabel = extra.openingLabel || null;
   renderMoves();
+  // con apertura elegida, la línea principal se juega sola al empezar
+  if (extra.opening && extra.bookLines && extra.bookLines.length && !(extra.sans && extra.sans.length)) {
+    const line = mainLine(extra.bookLines, extra.opening.name || extra.opening.fam);
+    const gid = G.gameId;
+    if (line.length) await autoplay(line);
+    if (!G || G.gameId !== gid) return;
+  }
   persist();
   beginBotTurn();
 }
+async function autoplay(line) {
+  const gid = G.gameId;
+  G.pending = true; syncBoard();
+  await new Promise((r) => setTimeout(r, 400));
+  for (const san of line) {
+    if (!G || G.gameId !== gid) return;
+    let m;
+    try { m = G.chess.move(san); } catch { break; }
+    moveSound(m, G.chess);
+    syncBoard(); renderMoves();
+    await new Promise((r) => setTimeout(r, 330));
+  }
+  if (!G || G.gameId !== gid) return;
+  G.startSans = G.chess.history();
+  G.pending = false;
+  syncBoard(); renderPlayers();
+}
+
 function beginBotTurn() {
   G.running = !!G.clock && G.chess.history().length > G.startSans.length;
   G.turnStart = Date.now();
@@ -1155,7 +1180,7 @@ async function renderOpeningPick() {
   const lines = linesFor(d, sel);
   $('#openingName').textContent = bookEs(d, sel.name || sel.fam);
   const ml = mainLine(lines, sel.name || sel.fam);
-  $('#openingInfo').textContent = (ml.length ? `Entra por ${fmtLine(ml)}. ` : '') + `${lines.length} línea${lines.length === 1 ? '' : 's'}. Si te sales de la línea, el bot sigue con Stockfish.`;
+  $('#openingInfo').textContent = (ml.length ? `Al empezar se juega sola: ${fmtLine(ml)}. ` : '') + (lines.length > 1 ? `Después el bot sigue la teoría (${lines.length} líneas) hasta que tú o el libro se salgan; luego juega Stockfish.` : 'Después juega Stockfish.');
 }
 let opView = null; // null = familias, string = familia abierta
 async function openOpeningSheet() {
