@@ -238,3 +238,10 @@ select { width: 100%; background: var(--surface2); border: 1px solid var(--line)
 .account { flex-wrap: wrap; }
 .pushrow { display: flex; align-items: center; justify-content: space-between; gap: 8px; border-top: 1px solid var(--line); padding-top: 10px; }
 #seekCard.turn { border-color: var(--accent); }
+
+/* selector de ritmo agrupado */
+.tcpick { display: grid; gap: 8px; }
+.tcg { display: grid; grid-template-columns: 74px 1fr; align-items: center; gap: 8px; }
+.tcg-l { font-size: 12px; font-weight: 700; letter-spacing: .04em; text-transform: uppercase; color: var(--muted); }
+.tcg .seg button { min-width: 0; padding: 8px 2px; }
+@media (max-width: 360px) { .tcg { grid-template-columns: 1fr; gap: 4px; } }

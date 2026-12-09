@@ -9,7 +9,7 @@ Ajedrez para el celular (PWA instalable, sin servidor propio).
 - **Notificaciones push**: desafíos, solicitudes de amistad, partida lista y «te toca» en correspondencia.
 - **Jugadas validadas en el servidor** (Edge Function `jugar`), límites anti-spam y borrado de cuenta desde la app.
 - **Chess Learning**: tus partidas de Jaque alimentan los cursos, botón «Entrenar esta apertura» desde el análisis y práctica de líneas contra el bot.
-- **Reloj**: sin reloj, 3+2, 5+0, 10+0, 15+10, 30+0.
+- **Reloj**: bala (1+0, 1+1, 2+1), blitz (3+0, 3+2, 5+0, 5+3), rápidas (10+0, 10+5, 15+10, 30+0), sin reloj y correspondencia (1, 3 o 7 días por jugada).
 - **Análisis post-partida**: evaluación por jugada, gráfico, barra de evaluación, imprecisiones/errores/errores graves, mejor jugada sugerida y precisión de cada jugador.
 - **Historial** con export PGN (una partida o todas).
 - **Partidas de maestros**: Ajedrez chileno 2026 (Cerro Guido, Chess Boss Magistral A, Chess Master Centenario Club Chile, Copa Ignacio Cortés), Candidatos 2024 y 2026, Mundial 2024, Tata Steel 2026, Norway Chess 2025, Sinquefield 2025, Nueva York 1924, Capablanca comentado y clásicos del siglo XIX; análisis con Stockfish, modo «Adivina la jugada» y práctica de la apertura contra el bot.

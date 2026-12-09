@@ -63,8 +63,8 @@ export async function rpc(name, args = {}) {
   if (error) {
     const e = new Error(error.message || 'Error de servidor');
     e.code = error.code;
-    // P0001 = mensajes de validación propios (esperados); el resto se registra
-    if (error.code !== 'P0001' && window.jqReport) window.jqReport(new Error(`rpc ${name}: ${error.message}`), { code: error.code });
+    // P000x = mensajes propios del servidor (esperados); el resto se registra
+    if (!/^P000/.test(error.code || '') && window.jqReport) window.jqReport(new Error(`rpc ${name}: ${error.message}`), { code: error.code });
     throw e;
   }
   return data;

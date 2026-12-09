@@ -10,15 +10,18 @@ import { state, save, applyElo, addGame, setSession, getSession } from './store.
 
 const $ = (s) => document.querySelector(s);
 const $$ = (s) => [...document.querySelectorAll(s)];
-const TCS = [
-  { id: 'none', label: 'Sin reloj' }, { id: '3+2', label: '3+2' }, { id: '5+0', label: '5+0' },
-  { id: '10+0', label: '10+0' }, { id: '15+10', label: '15+10' }, { id: '30+0', label: '30+0' },
+const TC_GROUPS = [
+  { id: 'bala', label: 'Bala', tcs: ['1+0', '1+1', '2+1'] },
+  { id: 'blitz', label: 'Blitz', tcs: ['3+0', '3+2', '5+0', '5+3'] },
+  { id: 'rapidas', label: 'Rápidas', tcs: ['10+0', '10+5', '15+10', '30+0'] },
 ];
-const TCS_ONLINE = [
-  { id: '3+2', label: '3+2' }, { id: '5+0', label: '5+0' }, { id: '10+0', label: '10+0' },
-  { id: '15+10', label: '15+10' }, { id: 'none', label: 'Sin reloj' }, { id: 'corr-1', label: '1 día/jug.' },
-  { id: 'corr-3', label: '3 días/jug.' }, { id: 'corr-7', label: '7 días/jug.' },
-];
+const grp = (extra) => [...TC_GROUPS.map((g) => ({ ...g, tcs: g.tcs.map((id) => ({ id, label: id })) })), ...(extra ? [extra] : [])];
+const TCG_BOT = grp({ id: 'otros', label: 'Otros', tcs: [{ id: 'none', label: 'Sin reloj' }] });
+const TCG_ONLINE = grp({ id: 'otros', label: 'Otros', tcs: [
+  { id: 'none', label: 'Sin reloj' }, { id: 'corr-1', label: '1 día' }, { id: 'corr-3', label: '3 días' }, { id: 'corr-7', label: '7 días' }] });
+const TCG_SEEK = grp();
+const ALL_TCS = TCG_ONLINE.flatMap((g) => g.tcs);
+function tcGroupOf(id) { const g = TC_GROUPS.find((x) => x.tcs.includes(id)); return g ? g.label : ''; }
 const REASONS = {
   mate: 'Jaque mate', stalemate: 'Rey ahogado', repetition: 'Triple repetición', insufficient: 'Material insuficiente',
   fifty: 'Regla de 50 jugadas', resign: 'Abandono', time: 'Tiempo agotado', agreement: 'Tablas de mutuo acuerdo', abort: 'Partida anulada',
@@ -60,7 +63,7 @@ function parseTc(id) {
   if (id.startsWith('corr-')) return { corr: +id.slice(5), id };
   const [m, i] = id.split('+').map(Number); return { base: m * 60000, inc: i * 1000, id };
 }
-function tcLabel(id) { const t = [...TCS_ONLINE, ...TCS].find((x) => x.id === id); return t ? t.label : id; }
+function tcLabel(id) { const t = ALL_TCS.find((x) => x.id === id); return t ? t.label : id; }
 function fmtClock(ms) {
   ms = Math.max(0, ms);
   if (ms < 10000) return (ms / 1000).toFixed(1);
@@ -115,8 +118,16 @@ function segment(el, options, current, onPick) {
   el.innerHTML = options.map((o) => `<button data-v="${o.id}">${o.label}</button>`).join('');
   bindSeg(el, current, onPick);
 }
+// Selector de ritmo agrupado: Bala / Blitz / Rápidas (+ otros)
+function tcPicker(el, groups, current, onPick) {
+  if (!groups.some((g) => g.tcs.some((t) => t.id === current))) current = groups[0].tcs[0].id;
+  el.classList.add('tcpick');
+  el.innerHTML = groups.map((g) => `<div class="tcg"><span class="tcg-l">${g.label}</span><div class="seg">${g.tcs.map((t) => `<button data-v="${t.id}">${t.label}</button>`).join('')}</div></div>`).join('');
+  bindSeg(el, current, onPick);
+  return current;
+}
 function bindSeg(el, current, onPick) {
-  const set = (v) => [...el.children].forEach((b) => b.classList.toggle('on', b.dataset.v === v));
+  const set = (v) => el.querySelectorAll('button[data-v]').forEach((b) => b.classList.toggle('on', b.dataset.v === v));
   el.onclick = (e) => { const b = e.target.closest('button'); if (!b) return; set(b.dataset.v); onPick(b.dataset.v); };
   set(current);
 }
@@ -137,10 +148,10 @@ function renderHome() {
   };
   renderOpeningPick();
   bindSeg($('#colorSeg'), s.color, (v) => { state.lastSetup.color = v; save(); });
-  segment($('#tcSeg'), TCS, s.tc, (v) => { state.lastSetup.tc = v; save(); });
+  s.tc = tcPicker($('#tcSeg'), TCG_BOT, s.tc, (v) => { state.lastSetup.tc = v; save(); });
   state.lastSetup.onlineTc ||= '10+0';
   state.lastSetup.onlineColor ||= 'r';
-  segment($('#tcSegOnline'), TCS_ONLINE, state.lastSetup.onlineTc, (v) => { state.lastSetup.onlineTc = v; save(); });
+  state.lastSetup.onlineTc = tcPicker($('#tcSegOnline'), TCG_ONLINE, state.lastSetup.onlineTc, (v) => { state.lastSetup.onlineTc = v; save(); });
   bindSeg($('#colorSegOnline'), state.lastSetup.onlineColor, (v) => { state.lastSetup.onlineColor = v; save(); });
 
   const cur = getSession('current');
@@ -382,7 +393,7 @@ function onFlag(col) {
   G.claiming = true;
   rpc('finish_game', { p_game: G.gameId, p_result: insufficient ? '1/2-1/2' : result, p_reason: 'time' })
     .then(applyRow)
-    .catch(() => { G.nextClaim = Date.now() + 1000; })
+    .catch(() => { G.nextClaim = Date.now() + 400; })
     .finally(() => { if (G) G.claiming = false; });
 }
 
@@ -951,7 +962,7 @@ async function renderRanking() {
 // ---------------------------------------------------------------- búsqueda de rival
 let SEEK = null;
 state.lastSetup.seekTc ||= '5+0';
-bindSeg($('#seekTc'), state.lastSetup.seekTc, (v) => { if (SEEK) return; state.lastSetup.seekTc = v; save(); });
+state.lastSetup.seekTc = tcPicker($('#seekTc'), TCG_SEEK, state.lastSetup.seekTc, (v) => { if (SEEK) { $$('#seekTc button[data-v]').forEach((b) => b.classList.toggle('on', b.dataset.v === SEEK.tc)); return; } state.lastSetup.seekTc = v; save(); seekCountsText().then((t) => { if (!SEEK) $('#seekInfo').textContent = t; }); });
 async function seekCountsText() {
   try { const rows = await rpc('seek_counts'); const n = (rows.find((r) => r.tc === state.lastSetup.seekTc) || {}).n || 0; return n ? `${n} jugador${n > 1 ? 'es' : ''} buscando ${state.lastSetup.seekTc} ahora` : ''; } catch { return ''; }
 }
@@ -962,7 +973,7 @@ async function seekTick() {
     if (!SEEK) return;
     if (gid) { stopSeek(false); beep(660, 0.15, 'sine'); vibrate([40, 40, 40]); toast('¡Rival encontrado!'); openOnlineGame(gid); return; }
     const secs = Math.round((Date.now() - SEEK.t0) / 1000);
-    $('#seekInfo').textContent = `Buscando rival en ${SEEK.tc}… ${Math.floor(secs / 60)}:${String(secs % 60).padStart(2, '0')} · rating ±${150 + 10 * secs}`;
+    $('#seekInfo').textContent = `Buscando rival en ${tcGroupOf(SEEK.tc)} ${SEEK.tc}… ${Math.floor(secs / 60)}:${String(secs % 60).padStart(2, '0')} · rating ±${150 + 10 * secs}`;
   } catch (e) { toast(errMsg(e)); stopSeek(true); return; }
   SEEK.timer = setTimeout(seekTick, 2500);
 }
@@ -980,7 +991,7 @@ $('#seekBtn').onclick = () => {
   if (SEEK) { stopSeek(true); return; }
   SEEK = { tc: state.lastSetup.seekTc, t0: Date.now(), timer: null };
   $('#seekBtn').textContent = 'Cancelar búsqueda';
-  $('#seekInfo').textContent = `Buscando rival en ${SEEK.tc}…`;
+  $('#seekInfo').textContent = `Buscando rival en ${tcGroupOf(SEEK.tc)} ${SEEK.tc}…`;
   seekTick();
 };
 document.addEventListener('visibilitychange', () => { if (document.hidden && SEEK) stopSeek(true); });

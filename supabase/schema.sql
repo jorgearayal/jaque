@@ -342,6 +342,7 @@ begin
     left_ms := case when mover = 'w' then g.white_ms else g.black_ms end;
     if n >= 1 then  -- el reloj de las blancas parte con su primera jugada
       el := (extract(epoch from (now() - g.last_move_at)) * 1000)::int;
+      el := greatest(el - 250, 0);  -- compensa la demora de red de cada jugada (clave en bala)
       left_ms := left_ms - el;
       if left_ms <= 0 then
         perform _finish(g.id, case when mover = 'w' then '0-1' else '1-0' end, 'time', true);
@@ -426,7 +427,7 @@ begin
     else
       if g.base_ms is null or n < 1 then raise exception 'Sin reloj'; end if;
       left_ms := case when turn = 'w' then g.white_ms else g.black_ms end
-                 - (extract(epoch from (now() - g.last_move_at)) * 1000)::int;
+                 - greatest((extract(epoch from (now() - g.last_move_at)) * 1000)::int - 250, 0);  -- misma compensación que server_move
       if left_ms > 0 then raise exception 'Al rival aún le queda tiempo' using errcode = 'P0003'; end if;
     end if;
     res := case when turn = 'w' then '0-1' else '1-0' end;
@@ -621,7 +622,7 @@ create or replace function public.find_match(p_tc text) returns uuid
 language plpgsql security definer set search_path = public as $$
 declare me uuid := _require_me(); mine public.seeks; opp public.seeks; r int; waited int; gid uuid; w uuid; b uuid;
 begin
-  if p_tc not in ('3+2', '5+0', '10+0', '15+10') then raise exception 'Ritmo no disponible para búsqueda'; end if;
+  if p_tc not in ('1+0', '1+1', '2+1', '3+0', '3+2', '5+0', '5+3', '10+0', '10+5', '15+10', '30+0') then raise exception 'Ritmo no disponible para búsqueda'; end if;
   select * into mine from seeks where user_id = me for update;
   if found and mine.game_id is not null then          -- otro jugador ya me encontró
     delete from seeks where user_id = me;
