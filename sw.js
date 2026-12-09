@@ -1,9 +1,9 @@
 // Cache para jugar contra el bot sin conexión.
-const CACHE = 'jaque-v9';
+const CACHE = 'jaque-v10';
 const ASSETS = [
   './', 'index.html', 'style.css', 'manifest.webmanifest',
   'js/app.js', 'js/engine.js', 'js/analysis.js', 'js/cloud.js', 'js/config.js', 'js/openings.js', 'js/book.js', 'js/store.js',
-  'vendor/chess.js', 'vendor/chessground.min.js', 'vendor/chessground.base.css', 'vendor/chessground.cburnett.css', 'vendor/supabase.js', 'vendor/openings.json', 'vendor/opening-lines.json',
+  'vendor/chess.js', 'vendor/chessground.min.js', 'vendor/chessground.base.css', 'vendor/chessground.cburnett.css', 'vendor/supabase.js', 'vendor/sentry.min.js', 'js/monitor.js', 'vendor/openings.json', 'vendor/opening-lines.json',
   'engine/stockfish-19-lite-single.js', 'engine/stockfish-19-lite-single.wasm',
   'icons/icon.svg', 'icons/icon-192.png', 'icons/icon-512.png',
 ];

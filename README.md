@@ -21,6 +21,7 @@ Sin cuenta, todo queda en el teléfono. Configuración de la nube: ver `supabase
 - Stockfish 19 vía [stockfish.js](https://github.com/nmrugg/stockfish.js) — GPLv3
 - [chessground](https://github.com/lichess-org/chessground) (lichess) — GPLv3; piezas cburnett — CC BY-SA 3.0
 - [chess.js](https://github.com/jhlywa/chess.js) — BSD-2
+- [Sentry JavaScript SDK](https://github.com/getsentry/sentry-javascript) — MIT (registro de errores, solo en la app publicada)
 - [supabase-js](https://github.com/supabase/supabase-js) — MIT
 - Partidas de torneos modernos: transmisiones de [lichess.org](https://lichess.org/broadcast) — CC BY-SA 4.0 (`data/broadcasts.txt`, `vendor/famous.json`)
 - Partidas clásicas (Nueva York 1924, Capablanca «Chess Fundamentals», Manual de Lasker) — dominio público

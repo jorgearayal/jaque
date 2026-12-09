@@ -779,3 +779,16 @@ create policy cl_own_update on storage.objects for update to authenticated
 drop policy if exists cl_own_delete on storage.objects;
 create policy cl_own_delete on storage.objects for delete to authenticated
   using (bucket_id = 'chess-learning' and (storage.foldername(name))[1] = auth.uid()::text);
+
+-- ── Ajustes sugeridos por los asesores de Supabase (dic-2026) ──
+do $$ declare r record; begin
+  for r in select p.oid::regprocedure as f from pg_proc p join pg_namespace n on n.oid=p.pronamespace
+    where n.nspname='public' and p.proname in ('server_time','_require_me','_elo_delta','_parse_tc','ping')
+  loop execute format('alter function %s set search_path = public, pg_temp', r.f); end loop;
+end $$;
+alter policy challenges_read on public.challenges using ((select auth.uid()) = from_id or (select auth.uid()) = to_id);
+alter policy friendships_read on public.friendships using ((select auth.uid()) = a or (select auth.uid()) = b);
+alter policy games_read on public.games using ((select auth.uid()) = white or (select auth.uid()) = black or (select auth.uid()) = owner);
+create index if not exists challenges_game_id_idx on public.challenges(game_id);
+create index if not exists friendships_b_idx on public.friendships(b);
+create index if not exists friendships_requested_by_idx on public.friendships(requested_by);

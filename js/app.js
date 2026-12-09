@@ -49,7 +49,7 @@ function toast(msg, ms = 2400) {
   t.textContent = msg; t.classList.remove('hidden');
   clearTimeout(toast._t); toast._t = setTimeout(() => t.classList.add('hidden'), ms);
 }
-function show(id) { $$('.screen').forEach((s) => s.classList.toggle('active', s.id === id)); resizeBoards(); }
+function show(id) { $$('.screen').forEach((s) => s.classList.toggle('active', s.id === id)); resizeBoards(); try { window.Sentry?.setTag('pantalla', id); } catch {} }
 // chessground guarda la posición del tablero; si algo lo desplaza sin cambiar su tamaño hay que recalcularla
 function resizeBoards() {
   requestAnimationFrame(() => { for (const b of [cg, anaCg, guessCg]) if (b && b.state.dom.elements.wrap.offsetParent) { try { b.state.dom.bounds.clear(); } catch {} b.redrawAll(); } });

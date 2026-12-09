@@ -63,6 +63,8 @@ export async function rpc(name, args = {}) {
   if (error) {
     const e = new Error(error.message || 'Error de servidor');
     e.code = error.code;
+    // P0001 = mensajes de validación propios (esperados); el resto se registra
+    if (error.code !== 'P0001' && window.jqReport) window.jqReport(new Error(`rpc ${name}: ${error.message}`), { code: error.code });
     throw e;
   }
   return data;
@@ -79,7 +81,9 @@ export async function callFn(name, body) {
   const { data, error } = await cloud.client.functions.invoke(name, { body });
   if (error) {
     let msg = error.message, code;
-    try { const j = await error.context.json(); msg = j.message || msg; code = j.code; } catch {}
+    let status;
+    try { status = error.context.status; const j = await error.context.json(); msg = j.message || msg; code = j.code; } catch {}
+    if ((!status || status >= 500) && window.jqReport) window.jqReport(new Error(`fn ${name}: ${msg}`), { status, code });
     const e = new Error(msg); e.code = code; throw e;
   }
   return data;
