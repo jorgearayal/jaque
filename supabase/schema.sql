@@ -948,3 +948,279 @@ alter policy games_read on public.games using ((select auth.uid()) = white or (s
 create index if not exists challenges_game_id_idx on public.challenges(game_id);
 create index if not exists friendships_b_idx on public.friendships(b);
 create index if not exists friendships_requested_by_idx on public.friendships(requested_by);
+
+-- ================================================================ torneos, chat y espectadores
+-- ---------------------------------------------------------------- amistad (ayuda)
+create or replace function public._is_friend(p_a uuid, p_b uuid) returns boolean
+language sql stable security definer set search_path = public as $$
+  select exists (select 1 from friendships where status = 'accepted' and a = least(p_a, p_b) and b = greatest(p_a, p_b))
+$$;
+
+-- ---------------------------------------------------------------- espectadores: amigos pueden ver partidas en curso
+drop policy if exists games_watch on public.games;
+create policy games_watch on public.games for select to authenticated
+  using (status = 'active' and mode in ('online', 'corr')
+         and (_is_friend((select auth.uid()), white) or _is_friend((select auth.uid()), black)));
+
+create or replace function public.get_game(p_id uuid) returns public.games
+language sql stable security definer set search_path = public as $$
+  select * from games where id = p_id and (auth.uid() in (white, black, owner)
+    or (mode in ('online', 'corr') and (_is_friend(auth.uid(), white) or _is_friend(auth.uid(), black))))
+$$;
+
+create or replace function public.friends_live_games()
+returns table (id uuid, white uuid, black uuid, white_name text, black_name text, tc text, mode text, plies int,
+               white_rating int, black_rating int, updated_at timestamptz)
+language sql stable security definer set search_path = public as $$
+  select g.id, g.white, g.black, pw.username, pb.username, g.tc, g.mode, coalesce(array_length(g.sans, 1), 0),
+         g.white_rating, g.black_rating, g.updated_at
+    from games g join profiles pw on pw.id = g.white join profiles pb on pb.id = g.black
+   where g.status = 'active' and g.mode in ('online', 'corr') and auth.uid() not in (g.white, g.black)
+     and (_is_friend(auth.uid(), g.white) or _is_friend(auth.uid(), g.black))
+   order by (g.mode = 'online') desc, g.updated_at desc
+   limit 30
+$$;
+
+-- ---------------------------------------------------------------- chat de partida
+create table if not exists public.game_chat (
+  id bigint generated always as identity primary key,
+  game_id uuid not null references public.games(id) on delete cascade,
+  user_id uuid not null references public.profiles(id) on delete cascade,
+  text text not null check (length(text) between 1 and 80),
+  created_at timestamptz not null default now()
+);
+create index if not exists game_chat_game on public.game_chat (game_id, id);
+create index if not exists game_chat_user on public.game_chat (user_id, created_at);
+alter table public.game_chat enable row level security;
+drop policy if exists game_chat_read on public.game_chat;
+create policy game_chat_read on public.game_chat for select to authenticated
+  using (exists (select 1 from games g where g.id = game_id and (select auth.uid()) in (g.white, g.black)));
+grant select on public.game_chat to authenticated;
+grant select, insert, update, delete on public.game_chat to service_role;
+
+-- reacciones rápidas con cualquiera; texto libre solo entre amigos
+create or replace function public.send_chat(p_game uuid, p_text text) returns void
+language plpgsql security definer set search_path = public as $$
+declare me uuid := _require_me(); g public.games; other uuid; n int; t text := btrim(p_text);
+begin
+  select * into g from games where id = p_game;
+  if not found or me not in (g.white, g.black) then raise exception 'Partida no encontrada'; end if;
+  if t is null or length(t) = 0 or length(t) > 80 then raise exception 'Mensaje inválido'; end if;
+  other := case when me = g.white then g.black else g.white end;
+  if t not in ('👍', '😮', '😅', '🔥', '🤝', '¡Buena!', 'Gracias', 'Buena partida', 'Uf…', 'Revancha?') and not _is_friend(me, other) then
+    raise exception 'Con rivales que no son tus amigos solo puedes usar reacciones' using errcode = 'P0001';
+  end if;
+  select count(*) into n from game_chat where user_id = me and created_at > now() - interval '1 minute';
+  if n >= 12 then raise exception 'Vas muy rápido: espera un poco' using errcode = 'P0001'; end if;
+  insert into game_chat (game_id, user_id, text) values (p_game, me, t);
+end $$;
+
+create or replace function public.get_chat(p_game uuid, p_after bigint default 0)
+returns table (id bigint, user_id uuid, text text, created_at timestamptz)
+language sql stable security definer set search_path = public as $$
+  select c.id, c.user_id, c.text, c.created_at from game_chat c join games g on g.id = c.game_id
+   where c.game_id = p_game and c.id > coalesce(p_after, 0) and auth.uid() in (g.white, g.black)
+   order by c.id limit 100
+$$;
+
+-- ---------------------------------------------------------------- torneos entre amigos
+create table if not exists public.tournaments (
+  id uuid primary key default gen_random_uuid(),
+  name text not null check (length(name) between 3 and 40),
+  kind text not null check (kind in ('arena', 'liga')),
+  tc text not null,
+  created_by uuid not null references public.profiles(id) on delete cascade,
+  starts_at timestamptz not null,
+  ends_at timestamptz,
+  status text not null default 'scheduled' check (status in ('scheduled', 'running', 'finished')),
+  created_at timestamptz not null default now()
+);
+create table if not exists public.tournament_players (
+  tid uuid not null references public.tournaments(id) on delete cascade,
+  user_id uuid not null references public.profiles(id) on delete cascade,
+  joined boolean not null default false,
+  paused boolean not null default false,
+  score int not null default 0, games int not null default 0, wins int not null default 0, draws int not null default 0,
+  streak int not null default 0,
+  last_seen timestamptz, waiting_since timestamptz, last_opp uuid,
+  primary key (tid, user_id)
+);
+create index if not exists tournament_players_user on public.tournament_players (user_id);
+alter table public.games add column if not exists tournament_id uuid references public.tournaments(id) on delete set null;
+create index if not exists games_tournament on public.games (tournament_id) where tournament_id is not null;
+alter table public.tournaments enable row level security;
+alter table public.tournament_players enable row level security;
+grant select, insert, update, delete on public.tournaments, public.tournament_players to service_role;
+
+create or replace function public.create_tournament(p_name text, p_kind text, p_tc text, p_start_min int, p_duration_min int, p_invite uuid[])
+returns uuid language plpgsql security definer set search_path = public as $$
+declare me uuid := _require_me(); tid uuid; u uuid; n int;
+begin
+  if length(btrim(p_name)) not between 3 and 40 then raise exception 'El nombre debe tener entre 3 y 40 letras' using errcode = 'P0001'; end if;
+  if p_kind = 'arena' and p_tc not in ('1+0', '1+1', '2+1', '3+0', '3+2', '5+0', '5+3', '10+0', '10+5', '15+10') then raise exception 'Ritmo inválido para arena' using errcode = 'P0001'; end if;
+  if p_kind = 'liga' and p_tc not in ('corr-1', 'corr-3', 'corr-7') then raise exception 'Ritmo inválido para liga' using errcode = 'P0001'; end if;
+  if p_kind not in ('arena', 'liga') then raise exception 'Tipo inválido'; end if;
+  if p_start_min not between 0 and 2880 then raise exception 'Inicio inválido'; end if;
+  if p_kind = 'arena' and p_duration_min not between 15 and 180 then raise exception 'Duración inválida'; end if;
+  if coalesce(array_length(p_invite, 1), 0) not between 1 and 30 then raise exception 'Invita entre 1 y 30 amigos' using errcode = 'P0001'; end if;
+  select count(*) into n from tournaments where created_by = me and created_at > now() - interval '1 day';
+  if n >= 5 then raise exception 'Máximo 5 torneos por día' using errcode = 'P0001'; end if;
+  insert into tournaments (name, kind, tc, created_by, starts_at, ends_at)
+  values (btrim(p_name), p_kind, p_tc, me, now() + make_interval(mins => p_start_min),
+          case when p_kind = 'arena' then now() + make_interval(mins => p_start_min + p_duration_min) end)
+  returning id into tid;
+  insert into tournament_players (tid, user_id, joined) values (tid, me, true);
+  foreach u in array p_invite loop
+    if u <> me and _is_friend(me, u) then insert into tournament_players (tid, user_id) values (tid, u) on conflict do nothing; end if;
+  end loop;
+  return tid;
+end $$;
+
+create or replace function public.join_tournament(p_tid uuid, p_join boolean) returns void
+language plpgsql security definer set search_path = public as $$
+declare me uuid := _require_me(); t public.tournaments;
+begin
+  select * into t from tournaments where id = p_tid;
+  if not found or not exists (select 1 from tournament_players where tid = p_tid and user_id = me) then raise exception 'Torneo no encontrado'; end if;
+  if t.status = 'finished' then raise exception 'El torneo terminó' using errcode = 'P0001'; end if;
+  if t.kind = 'liga' and t.status <> 'scheduled' then raise exception 'La liga ya empezó' using errcode = 'P0001'; end if;
+  update tournament_players set joined = joined or p_join, paused = not p_join, waiting_since = null
+   where tid = p_tid and user_id = me;
+end $$;
+
+-- arranca/cierra según la hora; en ligas crea todas las partidas al empezar
+create or replace function public._tour_advance(p_tid uuid) returns public.tournaments
+language plpgsql security definer set search_path = public as $$
+declare t public.tournaments; ps uuid[]; i int; j int; gid uuid;
+begin
+  select * into t from tournaments where id = p_tid for update;
+  if t.status = 'scheduled' and now() >= t.starts_at then
+    if t.kind = 'liga' then
+      select array_agg(user_id order by user_id) into ps from tournament_players where tid = p_tid and joined and not paused;
+      if coalesce(array_length(ps, 1), 0) < 2 then
+        update tournaments set status = 'finished' where id = p_tid returning * into t;
+        return t;
+      end if;
+      for i in 1 .. array_length(ps, 1) loop
+        for j in i + 1 .. array_length(ps, 1) loop
+          gid := _new_game(case when (i + j) % 2 = 0 then ps[i] else ps[j] end, case when (i + j) % 2 = 0 then ps[j] else ps[i] end, t.tc, 'corr');
+          update games set tournament_id = p_tid where id = gid;
+        end loop;
+      end loop;
+    end if;
+    update tournaments set status = 'running' where id = p_tid returning * into t;
+  end if;
+  if t.status = 'running' and t.kind = 'arena' and now() >= t.ends_at then
+    update tournaments set status = 'finished' where id = p_tid returning * into t;
+  end if;
+  return t;
+end $$;
+
+-- llamado cada pocos segundos por quien está en la pantalla del torneo: emparejamiento tipo arena
+create or replace function public.tournament_tick(p_tid uuid) returns json
+language plpgsql security definer set search_path = public as $$
+declare me uuid := _require_me(); t public.tournaments; mine public.tournament_players; opp public.tournament_players; gid uuid; w uuid; b uuid;
+begin
+  select * into mine from tournament_players where tid = p_tid and user_id = me;
+  if not found then raise exception 'Torneo no encontrado'; end if;
+  t := _tour_advance(p_tid);
+  update tournament_players set last_seen = now() where tid = p_tid and user_id = me;
+  select id into gid from games where tournament_id = p_tid and status = 'active' and me in (white, black) and mode = 'online' limit 1;
+  if gid is not null or t.kind <> 'arena' or t.status <> 'running' or not mine.joined or mine.paused then
+    return json_build_object('status', t.status, 'game', gid);
+  end if;
+  select * into mine from tournament_players where tid = p_tid and user_id = me for update;
+  if mine.waiting_since is null then update tournament_players set waiting_since = now() where tid = p_tid and user_id = me; mine.waiting_since := now(); end if;
+  select tp.* into opp from tournament_players tp
+   where tp.tid = p_tid and tp.user_id <> me and tp.joined and not tp.paused and tp.waiting_since is not null
+     and tp.last_seen > now() - interval '12 seconds'
+     and not exists (select 1 from games g where g.tournament_id = p_tid and g.status = 'active' and tp.user_id in (g.white, g.black))
+     and (tp.user_id is distinct from mine.last_opp or now() - mine.waiting_since > interval '12 seconds')
+   order by abs(tp.score - mine.score), tp.waiting_since
+   limit 1 for update skip locked;
+  if not found then return json_build_object('status', t.status, 'game', null); end if;
+  if random() < 0.5 then w := me; b := opp.user_id; else w := opp.user_id; b := me; end if;
+  gid := _new_game(w, b, t.tc, 'online');
+  update games set tournament_id = p_tid where id = gid;
+  update tournament_players set waiting_since = null, last_opp = case when user_id = me then opp.user_id else me end
+   where tid = p_tid and user_id in (me, opp.user_id);
+  return json_build_object('status', t.status, 'game', gid);
+end $$;
+
+-- puntos al terminar una partida de torneo (arena: 2/1/0 y doble con racha de 2 victorias; liga: 2/1/0 = 1/½/0)
+create or replace function public._tour_on_finish() returns trigger
+language plpgsql security definer set search_path = public as $$
+declare t public.tournaments; sw numeric; u uuid; s numeric; st int;
+begin
+  if new.tournament_id is null or new.status <> 'finished' or old.status = 'finished' or new.reason = 'abort' then return new; end if;
+  select * into t from tournaments where id = new.tournament_id;
+  sw := case new.result when '1-0' then 1 when '0-1' then 0 else 0.5 end;
+  foreach u in array array[new.white, new.black] loop
+    s := case when u = new.white then sw else 1 - sw end;
+    select streak into st from tournament_players where tid = t.id and user_id = u;
+    update tournament_players set
+      score = score + (case s when 1 then 2 when 0.5 then 1 else 0 end) * (case when t.kind = 'arena' and st >= 2 then 2 else 1 end),
+      games = games + 1, wins = wins + (s = 1)::int, draws = draws + (s = 0.5)::int,
+      streak = case when s = 1 then streak + 1 else 0 end
+     where tid = t.id and user_id = u;
+  end loop;
+  if t.kind = 'liga' and not exists (select 1 from games where tournament_id = t.id and status = 'active' and id <> new.id) then
+    update tournaments set status = 'finished' where id = t.id;
+  end if;
+  return new;
+end $$;
+drop trigger if exists games_tour_finish on public.games;
+create trigger games_tour_finish after update of status on public.games for each row execute function public._tour_on_finish();
+
+create or replace function public.my_tournaments()
+returns table (id uuid, name text, kind text, tc text, status text, starts_at timestamptz, ends_at timestamptz,
+               created_by_name text, players int, joined boolean, paused boolean, my_score int, server_now timestamptz)
+language sql stable security definer set search_path = public as $$
+  select t.id, t.name, t.kind, t.tc,
+         case when t.status = 'scheduled' and now() >= t.starts_at then 'running'
+              when t.status = 'running' and t.kind = 'arena' and now() >= t.ends_at then 'finished' else t.status end,
+         t.starts_at, t.ends_at, p.username,
+         (select count(*)::int from tournament_players x where x.tid = t.id and x.joined), me.joined, me.paused, me.score, now()
+    from tournament_players me join tournaments t on t.id = me.tid join profiles p on p.id = t.created_by
+   where me.user_id = auth.uid() and (t.status <> 'finished' or t.created_at > now() - interval '14 days')
+   order by (t.status = 'finished'), t.starts_at desc
+   limit 30
+$$;
+
+create or replace function public.get_tournament(p_tid uuid) returns json
+language plpgsql security definer set search_path = public as $$
+declare me uuid := _require_me(); t public.tournaments;
+begin
+  if not exists (select 1 from tournament_players where tid = p_tid and user_id = me) then raise exception 'Torneo no encontrado'; end if;
+  t := _tour_advance(p_tid);
+  return json_build_object(
+    't', json_build_object('id', t.id, 'name', t.name, 'kind', t.kind, 'tc', t.tc, 'status', t.status, 'starts_at', t.starts_at,
+                           'ends_at', t.ends_at, 'created_by', t.created_by, 'now', now()),
+    'players', (select coalesce(json_agg(json_build_object('id', tp.user_id, 'username', p.username, 'joined', tp.joined, 'paused', tp.paused,
+                  'score', tp.score, 'games', tp.games, 'wins', tp.wins, 'draws', tp.draws, 'streak', tp.streak,
+                  'online', tp.last_seen > now() - interval '15 seconds',
+                  'playing', exists (select 1 from games g where g.tournament_id = t.id and g.status = 'active' and g.mode = 'online' and tp.user_id in (g.white, g.black)))
+                  order by tp.joined desc, tp.score desc, tp.wins desc, p.username), '[]')
+                from tournament_players tp join profiles p on p.id = tp.user_id where tp.tid = t.id),
+    'games', (select coalesce(json_agg(json_build_object('id', g.id, 'white', g.white, 'black', g.black, 'status', g.status, 'result', g.result, 'reason', g.reason,
+                'plies', coalesce(array_length(g.sans, 1), 0)) order by g.created_at desc), '[]')
+              from (select * from games where tournament_id = t.id order by created_at desc limit 200) g));
+end $$;
+
+do $$ declare f record; begin
+  for f in select p.oid::regprocedure as sig from pg_proc p where p.pronamespace = 'public'::regnamespace and p.proname in
+      ('get_game', 'friends_live_games', 'send_chat', 'get_chat', 'create_tournament', 'join_tournament', 'tournament_tick', 'my_tournaments', 'get_tournament') loop
+    execute format('revoke all on function %s from public, anon', f.sig);
+    execute format('grant execute on function %s to authenticated', f.sig);
+  end loop;
+  for f in select p.oid::regprocedure as sig from pg_proc p where p.pronamespace = 'public'::regnamespace and p.proname in ('_tour_advance', '_tour_on_finish') loop
+    execute format('revoke all on function %s from public, anon, authenticated', f.sig);
+  end loop;
+end $$;
+do $$ begin
+  if exists (select 1 from pg_publication where pubname = 'supabase_realtime') then
+    begin alter publication supabase_realtime add table public.game_chat; exception when duplicate_object then null; end;
+  end if;
+end $$;
+revoke all on function public._is_friend(uuid, uuid) from public, anon;
+grant execute on function public._is_friend(uuid, uuid) to authenticated;

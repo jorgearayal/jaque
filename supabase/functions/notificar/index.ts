@@ -1,7 +1,7 @@
 // Edge Function «notificar»: notificaciones push (Web Push) de Jaque.
 // GET  → devuelve la clave pública VAPID (las claves se generan aquí la primera vez y se guardan
 //        en la tabla app_secrets, que solo puede leer el servidor).
-// POST → { type, id } envía un aviso al otro jugador: 'challenge' | 'start' | 'friend'.
+// POST → { type, id } envía un aviso: 'challenge' | 'start' | 'friend' | 'tournament' (a los invitados).
 //        Las llamadas internas (desde «jugar») usan el encabezado x-internal y type 'move'.
 // Desplegar con «Verify JWT» desactivado: la sesión se verifica abajo.
 import { createClient } from 'npm:@supabase/supabase-js@2';
@@ -99,6 +99,18 @@ Deno.serve(async (req) => {
       const { data: f } = await admin.from('friendships').select('status, requested_by').eq('a', a).eq('b', b).single();
       if (!f || f.requested_by !== me || f.status !== 'pending') return json({ sent: 0 });
       return json({ sent: await sendTo(other, { title: 'Solicitud de amistad', body: `${who} quiere ser tu amigo en Jaque`, url: APP + '?tab=friends', tag: 'friend-' + me }) });
+    }
+    if (body.type === 'tournament') {
+      const { data: t } = await admin.from('tournaments').select('id, name, kind, tc, created_by, starts_at, created_at').eq('id', body.id).single();
+      if (!t || t.created_by !== me || Date.now() - Date.parse(t.created_at) > 10 * 60 * 1000) return json({ sent: 0 });
+      const { data: ps } = await admin.from('tournament_players').select('user_id').eq('tid', t.id).neq('user_id', me);
+      const mins = Math.round((Date.parse(t.starts_at) - Date.now()) / 60000);
+      const when = mins <= 1 ? 'empieza ya' : mins < 120 ? `empieza en ${mins} min` : `empieza el ${new Date(t.starts_at).toLocaleString('es-CL', { timeZone: 'America/Santiago', weekday: 'short', hour: '2-digit', minute: '2-digit' })}`;
+      let sent = 0;
+      for (const p of ps || []) {
+        sent += await sendTo(p.user_id, { title: `Torneo: ${t.name}`, body: `${who} te invita (${t.kind === 'arena' ? 'arena ' + t.tc : 'liga, ' + tcLabel(t.tc)}), ${when}`, url: APP + '?tour=' + t.id, tag: 'tour-' + t.id });
+      }
+      return json({ sent });
     }
     return json({ message: 'Tipo desconocido' }, 400);
   } catch (e) {

@@ -56,6 +56,10 @@
         <p class="muted small">Entra con Google para desafiar amigos, jugar por correspondencia y tener tu rating en la nube.</p>
         <button class="btn primary big loginBtn">Entrar con Google</button></div>
       <div class="whenlogin">
+        <div class="card" id="tourCard">
+          <div class="row between"><h3 style="margin:0">Torneos entre amigos</h3><button class="btn small primary" id="newTour">+ Crear</button></div>
+          <div id="tourList" class="muted small" style="margin-top:8px">Cargando…</div>
+        </div>
         <div class="card" id="seekCard">
           <h3>Buscar rival</h3>
           <div id="seekTc"></div>
@@ -90,6 +94,7 @@
         <p class="muted small">Entra con Google para agregar amigos y ver el ranking.</p>
         <button class="btn primary big loginBtn">Entrar con Google</button></div>
       <div class="whenlogin">
+        <div class="card hidden" id="liveCard"><h3 style="margin:0 0 6px">🔴 En vivo ahora</h3><div id="liveList"></div></div>
         <div class="seg" id="friendsSeg"><button data-v="list">Amigos</button><button data-v="rank">Ranking</button></div>
         <div id="friendsList">
           <div class="row"><input id="addFriend" placeholder="Nombre de usuario" autocomplete="off" autocapitalize="off"><button class="btn" id="addFriendBtn">Agregar</button></div>
@@ -98,6 +103,9 @@
         <div id="friendsRank" class="hidden"></div>
       </div>
     </div>
+
+    <!-- Torneo -->
+    <div class="tab" id="tab-tournament" data-parent="online"><button class="btn ghost small back" data-open="online">‹ Online</button><div id="tourBody"></div></div>
 
     <!-- Entrenar -->
     <div class="tab" id="tab-train" data-parent="train">
@@ -193,6 +201,8 @@
     <button class="btn small primary" id="claimBtn">Reclamar victoria</button>
   </div>
   <div class="drillbar hidden" id="drillBar"></div>
+  <div class="spectbadge hidden" id="spectBadge">👁 Estás mirando esta partida en vivo</div>
+  <div class="chatbar hidden" id="chatBar"></div>
   <div class="actions">
     <button class="btn hidden" id="peekBtn" title="Mirar las piezas">👁 Mirar</button>
     <button class="btn" id="flipBtn" title="Girar">⟲ Girar</button>

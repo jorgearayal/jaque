@@ -148,7 +148,7 @@ export async function syncTime() {
 export const serverToLocal = (ts) => Date.parse(ts) - cloud.offset;
 
 // Suscripción a una partida: tiempo real + consulta periódica de respaldo.
-export function watchGame(id, onRow) {
+export function watchGame(id, onRow, pollMs) {
   let last = null, stopped = false, ch = null;
   const deliver = (row) => {
     if (!row || stopped) return;
@@ -162,7 +162,7 @@ export function watchGame(id, onRow) {
       .subscribe();
   }
   const poll = async () => { try { deliver(await rpc('get_game', { p_id: id })); } catch {} };
-  const iv = setInterval(poll, TEST && TEST.poll ? 700 : 8000);
+  const iv = setInterval(poll, TEST && TEST.poll ? 700 : pollMs || 8000);
   const vis = () => { if (!document.hidden) poll(); };
   document.addEventListener('visibilitychange', vis);
   return {
@@ -170,6 +170,25 @@ export function watchGame(id, onRow) {
     refresh: poll,
     stop() { stopped = true; clearInterval(iv); document.removeEventListener('visibilitychange', vis); if (ch) cloud.client.removeChannel(ch); },
   };
+}
+
+// Chat de una partida: mensajes nuevos en vivo (y sondeo de respaldo)
+export function watchChat(gameId, onMsgs) {
+  let lastId = 0, stopped = false, ch = null;
+  const take = (rows) => {
+    const fresh = (rows || []).filter((r) => r.id > lastId).sort((a, b) => a.id - b.id);
+    if (!fresh.length || stopped) return;
+    lastId = fresh.at(-1).id; onMsgs(fresh);
+  };
+  const poll = async () => { try { take(await rpc('get_chat', { p_game: gameId, p_after: lastId })); } catch {} };
+  if (!TEST) {
+    ch = cloud.client.channel('chat-' + gameId)
+      .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'game_chat', filter: 'game_id=eq.' + gameId }, (p) => take([p.new]))
+      .subscribe();
+  }
+  poll();
+  const iv = setInterval(poll, TEST && TEST.poll ? 1000 : 10000);
+  return { refresh: poll, stop() { stopped = true; clearInterval(iv); if (ch) cloud.client.removeChannel(ch); } };
 }
 
 // Bandeja: desafíos, amistades y partidas propias. Avisa cuando algo cambia.

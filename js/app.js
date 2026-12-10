@@ -5,7 +5,7 @@ import { analyzeGame, uciToSan, fmtEval, winPct } from './analysis.js';
 import { classify } from './openings.js';
 import { loadBook, esName as bookEs, linesFor, bookMove, mainLine } from './book.js';
 import { CHESS_LEARNING_URL } from './config.js';
-import { cloud, initCloud, loggedIn, signInGoogle, signOut, rpc, callFn, deleteAccount, pushSupported, pushState, enablePush, disablePush, notify, refreshProfile, syncTime, serverToLocal, watchGame, watchInbox, onAuthChange } from './cloud.js';
+import { cloud, initCloud, loggedIn, signInGoogle, signOut, rpc, callFn, deleteAccount, pushSupported, pushState, enablePush, disablePush, notify, refreshProfile, syncTime, serverToLocal, watchGame, watchChat, watchInbox, onAuthChange } from './cloud.js';
 import { DRILL_GROUPS, DRILLS, goalText } from './drills.js';
 import { state, save, applyElo, botCat, addGame, setSession, getSession } from './store.js';
 
@@ -378,7 +378,7 @@ function syncBoard() {
   const c = G.chess;
   const mover = G.mode === 'local' ? c.turn() : G.myColor;
   if (G.mode === 'local' && G.rotate && !G.over) G.flipped = c.turn() === 'b';
-  const myTurn = c.turn() === mover && !G.over && !G.pending;
+  const myTurn = c.turn() === mover && !G.over && !G.pending && !G.spectator;
   const hist = c.history({ verbose: true });
   const last = hist.length ? [hist.at(-1).from, hist.at(-1).to] : undefined;
   cg.set({
@@ -388,7 +388,7 @@ function syncBoard() {
     lastMove: last,
     check: c.isCheck() ? colorName(c.turn()) : false,
     movable: { color: G.over ? undefined : colorName(mover), dests: myTurn ? dests(c) : new Map() },
-    premovable: { enabled: !G.over && G.mode !== 'local' },
+    premovable: { enabled: !G.over && G.mode !== 'local' && !G.spectator },
   });
   if (myTurn) cg.playPremove();
 }
@@ -734,6 +734,7 @@ function showEnd(myScore, reason, deltaTxt, rec) {
   $('#endRematch').classList.remove('hidden');
   $('#endRematch').textContent = G.practice ? 'Repetir línea' : 'Revancha';
   $('#endAnalyze').classList.remove('hidden');
+  if (G.tournament) $('#endRematch').textContent = 'Volver al torneo';
   G.record = rec;
   setTimeout(() => { if (G && G.over) $('#endModal').classList.remove('hidden'); }, 350);
 }
@@ -772,19 +773,67 @@ async function openOnlineGame(id) {
   if (!row) { toast('Partida no encontrada'); return; }
   await loadProfiles([row.white, row.black]);
   if (G && G.watch) G.watch.stop();
+  if (G && G.chat) G.chat.stop();
   const me = cloud.user.id;
-  const myColor = row.white === me ? 'w' : 'b';
+  const spectator = me !== row.white && me !== row.black;
+  const myColor = row.black === me ? 'b' : 'w';
   const oppId = myColor === 'w' ? row.black : row.white;
   const op = PROFILES[oppId] || { username: '?' };
+  const nm = (id, r) => `${PROFILES[id]?.username || '?'}${r ? ` (${r})` : ''}`;
   setupGame({
     mode: row.mode, myColor, tc: row.tc, opp: { name: op.username, rating: myColor === 'w' ? row.black_rating : row.white_rating, id: oppId },
     myRating: myColor === 'w' ? row.white_rating : row.black_rating, gameId: row.id, startedAt: Date.parse(row.created_at),
+    names: spectator ? { w: nm(row.white, row.white_rating), b: nm(row.black, row.black_rating) } : null,
   });
-  seenGames.add(row.id);
+  G.spectator = spectator;
+  G.tournament = row.tournament_id || null;
+  $('#resignBtn').classList.toggle('hidden', spectator);
+  $('#drawBtn').classList.toggle('hidden', spectator);
+  $('#spectBadge').classList.toggle('hidden', !spectator);
   G.row = null;
-  G.watch = watchGame(row.id, applyRow);
+  G.watch = watchGame(row.id, applyRow, spectator ? 3000 : undefined);
   G.watch.seed(row);
-  setSession('lastOnline', row.id);
+  if (!spectator) {
+    seenGames.add(row.id);
+    setSession('lastOnline', row.id);
+    startChat(row, oppId);
+  } else $('#chatBar').classList.add('hidden');
+}
+
+// ---------------------------------------------------------------- chat en la partida
+const REACTIONS = ['👍', '😮', '😅', '🔥', '🤝', '¡Buena!', 'Gracias', 'Buena partida', 'Uf…', 'Revancha?'];
+function startChat(row, oppId) {
+  const bar = $('#chatBar');
+  const isFriend = FRIENDS.some((f) => f.id === oppId && f.status === 'accepted');
+  bar.classList.remove('hidden');
+  bar.innerHTML = `<button class="chatbtn" id="chatToggle" title="Reacciones">💬</button><div class="chatopts hidden" id="chatOpts">
+      ${REACTIONS.map((r) => `<button class="chatbtn" data-say="${esc(r)}">${esc(r)}</button>`).join('')}
+      ${isFriend ? '<button class="chatbtn" data-say="__free">✎ Escribir</button>' : ''}</div>`;
+  $('#chatToggle').onclick = () => $('#chatOpts').classList.toggle('hidden');
+  bar.onclick = async (e) => {
+    const b = e.target.closest('[data-say]'); if (!b || !G) return;
+    let t = b.dataset.say;
+    if (t === '__free') { t = (prompt('Mensaje (máx. 80 letras)') || '').trim().slice(0, 80); if (!t) return; }
+    $('#chatOpts').classList.add('hidden');
+    try { await rpc('send_chat', { p_game: G.gameId, p_text: t }); G.chat?.refresh(); } catch (err) { toast(errMsg(err)); }
+  };
+  const me = cloud.user.id;
+  let first = true;
+  G.chat = watchChat(row.id, (msgs) => {
+    // al abrir, no repetir mensajes antiguos; solo los últimos 2 como contexto
+    for (const m of (first ? msgs.slice(-2) : msgs)) chatBubble(m.user_id === me ? 'me' : 'opp', m.text, first);
+    first = false;
+  });
+}
+function chatBubble(who, text, quiet) {
+  const host = $(who === 'me' ? '#pBottom' : '#pTop');
+  if (!host) return;
+  host.querySelector('.bubble')?.remove();
+  const el = document.createElement('div');
+  el.className = 'bubble ' + who; el.textContent = text;
+  host.appendChild(el);
+  if (!quiet && who === 'opp') beep(740, 0.05, 'sine', 0.08);
+  setTimeout(() => el.remove(), 4500);
 }
 
 function applyRow(row) {
@@ -865,6 +914,11 @@ async function finishOnline(reason, result) {
 
 async function endFromRow(row) {
   G.over = true; G.running = false; G.result = row.result;
+  if (G.spectator) {
+    renderClocks(); syncBoard();
+    toast(`Partida terminada: ${row.result.replace('1/2-1/2', '½–½')} · ${REASONS[row.reason] || row.reason}`, 5000);
+    return;
+  }
   cg.set({ movable: { color: undefined, dests: new Map() } }); cg.cancelPremove();
   $('#resignBtn').disabled = true;
   $('#drawOffer').classList.add('hidden');
@@ -906,14 +960,15 @@ $('#resignBtn').onclick = () => {
 };
 $('#flipBtn').onclick = () => { G.flipped = !G.flipped; syncBoard(); renderPlayers(); };
 $('#exitBtn').onclick = () => {
+  const back0 = G && G.drill ? 'endgames' : null;
   if (G && G.mode === 'bot' && !G.over && !G.drill) { persist(); G = null; clearInterval(tickTimer); }
   else if (G && (G.mode === 'local' || G.drill) && !G.over) { G = null; clearInterval(tickTimer); }
-  else if (G && G.watch) { G.watch.stop(); G = null; clearInterval(tickTimer); }
-  const back = G && G.drill ? 'endgames' : null;
+  const back = G && G.drill ? 'endgames' : G && G.tournament ? 'tournament' : null;
+  if (G && G.watch) { G.watch.stop(); G.chat?.stop(); G = null; clearInterval(tickTimer); }
   $('#toast').classList.add('hidden');
   $('#endModal').classList.add('hidden');
   renderHome(); show('home');
-  if (back) goTab(back);
+  if (back || back0) goTab(back || back0);
   refreshInbox();
 };
 $('#drawBtn').onclick = async () => {
@@ -930,6 +985,7 @@ $('#endHome').onclick = () => $('#exitBtn').onclick();
 $('#endAnalyze').onclick = () => { $('#endModal').classList.add('hidden'); openAnalysis(G.record, 'game'); };
 $('#endRematch').onclick = async () => {
   $('#endModal').classList.add('hidden');
+  if (G.tournament) { const t = G.tournament; $('#endModal').classList.add('hidden'); G.watch?.stop(); G.chat?.stop(); G = null; clearInterval(tickTimer); show('home'); openTournament(t); return; }
   if (G.mode === 'local') { startTwoPlayers({ ...G.local, names: { w: G.names.b, b: G.names.w } }); return; }
   if (G.drill) { startDrill(G.drill); return; }
   if (G.mode === 'bot') {
@@ -1618,6 +1674,172 @@ function checkAchievements() {
 }
 for (const ev of ['jaque:puzzle', 'jaque:drill', 'jaque:vision', 'jaque:run', 'jaque:mistake', 'jaque:game']) window.addEventListener(ev, () => setTimeout(checkAchievements, 1200));
 
+// ---------------------------------------------------------------- partidas de amigos en vivo
+async function renderLive() {
+  if (!loggedIn()) return;
+  let rows = [];
+  try { rows = await rpc('friends_live_games'); } catch { return; }
+  $('#liveCard').classList.toggle('hidden', !rows.length);
+  $('#liveList').innerHTML = rows.map((g) => `<div class="livegame"><span class="lm"><b>${esc(g.white_name)} – ${esc(g.black_name)}</b>
+      <small>${tcLabel(g.tc)}${g.mode === 'corr' ? '' : ` ${catShort(tcCat(g.tc)).toLowerCase()}`} · jugada ${Math.ceil(g.plies / 2) || 0}</small></span>
+      <button class="btn small" data-watch="${g.id}">👁 Ver</button></div>`).join('');
+}
+$('#liveList').onclick = (e) => { const b = e.target.closest('[data-watch]'); if (b) openOnlineGame(b.dataset.watch); };
+const _friendsHook = TAB_HOOKS.friends;
+TAB_HOOKS.friends = () => { _friendsHook?.(); renderLive(); };
+
+// ---------------------------------------------------------------- torneos
+let TOUR = null;      // { tid, timer, data, offset }
+async function renderTourList() {
+  if (!loggedIn()) return;
+  let rows = [];
+  try { rows = await rpc('my_tournaments'); } catch (e) { $('#tourList').textContent = errMsg(e); return; }
+  const off = rows[0] ? Date.parse(rows[0].server_now) - Date.now() : 0;
+  if (!rows.length) { $('#tourList').innerHTML = 'Crea una arena en vivo o una liga por correspondencia e invita a tus amigos.'; return; }
+  $('#tourList').innerHTML = rows.map((t) => {
+    const mins = Math.round((Date.parse(t.starts_at) - Date.now() - off) / 60000);
+    const badge = t.status === 'running' ? '<span class="tbadge run">en curso</span>' : t.status === 'scheduled'
+      ? `<span class="tbadge soon">${mins <= 0 ? 'por empezar' : mins < 120 ? `en ${mins} min` : new Date(t.starts_at).toLocaleString('es-CL', { weekday: 'short', hour: '2-digit', minute: '2-digit' })}</span>` : '<span class="tbadge">terminado</span>';
+    return `<div class="tourrow" data-tour="${t.id}"><span class="lm"><b>${esc(t.name)}</b>
+      <small>${t.kind === 'arena' ? `Arena ${t.tc}` : `Liga · ${tcLabel(t.tc)}`} · ${t.players} jugador${t.players === 1 ? '' : 'es'} · de @${esc(t.created_by_name)}${t.joined ? '' : ' · <b style="color:var(--accent)">te invitaron</b>'}</small></span>${badge}</div>`;
+  }).join('');
+}
+$('#tourList').onclick = (e) => { const r = e.target.closest('[data-tour]'); if (r) openTournament(r.dataset.tour); };
+const _onlineHook = TAB_HOOKS.online;
+TAB_HOOKS.online = () => { _onlineHook?.(); renderTourList(); };
+
+$('#newTour').onclick = async () => {
+  if (!loggedIn()) return;
+  if (!FRIENDS.length) await refreshInbox();
+  const friends = FRIENDS.filter((f) => f.status === 'accepted');
+  if (!friends.length) { toast('Primero agrega amigos para invitarlos'); return; }
+  const s = (state.lastSetup.tour ||= { kind: 'arena', tc: '3+2', ctc: 'corr-3', dur: 45, start: 10 });
+  openSheet(`<div class="sheethead"><b>Nuevo torneo</b><button class="btn ghost small" data-close>✕</button></div>
+    <input id="tName" maxlength="40" value="Torneo de ${esc(cloud.profile?.username || '')}">
+    <label class="lbl">Tipo</label>
+    <div class="seg" id="tKind"><button data-v="arena">Arena en vivo</button><button data-v="liga">Liga (todos contra todos)</button></div>
+    <div class="muted small" id="tKindHint" style="margin-top:6px"></div>
+    <label class="lbl">Ritmo</label><div id="tTc"></div>
+    <div id="tArena"><label class="lbl">Duración</label><div class="seg" id="tDur"><button data-v="30">30 min</button><button data-v="45">45 min</button><button data-v="60">1 hora</button><button data-v="90">1 h 30</button></div></div>
+    <label class="lbl">Empieza</label><div class="seg" id="tStart"><button data-v="0">Ahora</button><button data-v="10">En 10 min</button><button data-v="30">En 30 min</button><button data-v="60">En 1 hora</button></div>
+    <label class="lbl">Invitar</label>
+    <div class="checklist">${friends.map((f) => `<label><input type="checkbox" value="${f.id}" checked> @${esc(f.username)}</label>`).join('')}</div>
+    <button class="btn primary big" id="tGo" style="margin-top:14px">Crear e invitar</button>`, (box) => {
+    const paint = () => {
+      box.querySelector('#tKindHint').textContent = s.kind === 'arena'
+        ? 'Durante el tiempo del torneo, apenas terminas una partida se te asigna otro rival. Victoria 2 puntos, tablas 1; con 2 victorias seguidas, los puntos valen doble.'
+        : 'Cada jugador juega una partida contra cada uno, por correspondencia. Victoria 1 punto, tablas ½. Los invitados se suman antes de que empiece.';
+      box.querySelector('#tArena').classList.toggle('hidden', s.kind !== 'arena');
+      const tcEl = box.querySelector('#tTc');
+      tcEl.innerHTML = '';
+      if (s.kind === 'arena') s.tc = tcPicker(tcEl, TCG_SEEK.map((g) => ({ ...g, tcs: g.tcs.filter((t) => t.id !== '30+0') })), s.tc, (v) => { s.tc = v; });
+      else { tcEl.className = 'seg'; tcEl.innerHTML = ['corr-1', 'corr-3', 'corr-7'].map((v) => `<button data-v="${v}">${tcLabel(v)} por jugada</button>`).join(''); bindSeg(tcEl, s.ctc, (v) => { s.ctc = v; }); }
+    };
+    bindSeg(box.querySelector('#tKind'), s.kind, (v) => { s.kind = v; box.querySelector('#tTc').className = ''; paint(); });
+    bindSeg(box.querySelector('#tDur'), String(s.dur), (v) => { s.dur = +v; });
+    bindSeg(box.querySelector('#tStart'), String(s.start), (v) => { s.start = +v; });
+    paint();
+    box.querySelector('#tGo').onclick = async () => {
+      const inv = [...box.querySelectorAll('.checklist input:checked')].map((x) => x.value);
+      if (!inv.length) { toast('Elige al menos un amigo'); return; }
+      save();
+      try {
+        const tid = await rpc('create_tournament', { p_name: box.querySelector('#tName').value, p_kind: s.kind, p_tc: s.kind === 'arena' ? s.tc : s.ctc,
+          p_start_min: s.start, p_duration_min: s.dur, p_invite: inv });
+        notify('tournament', { id: tid });
+        closeSheet();
+        openTournament(tid);
+      } catch (e) { toast(errMsg(e)); }
+    };
+  });
+};
+
+function openTournament(tid) {
+  stopTournament();
+  LAST_TOUR = tid;
+  TOUR = { tid, busy: false };
+  goTab('tournament');
+  $('#tourBody').innerHTML = '<div class="muted">Cargando torneo…</div>';
+  tourLoop();
+  TOUR.timer = setInterval(tourLoop, 3000);
+  TOUR.clock = setInterval(paintTourClock, 500);
+}
+function stopTournament() { if (TOUR) { clearInterval(TOUR.timer); clearInterval(TOUR.clock); TOUR = null; } }
+async function tourLoop() {
+  const T = TOUR;
+  if (!T || T.busy || document.hidden) return;
+  // sale de la pantalla del torneo o entra a una partida: se detiene
+  if (!$('#tab-tournament').classList.contains('active') || $('#game').classList.contains('active')) { stopTournament(); return; }
+  T.busy = true;
+  try {
+    const me = T.data?.players?.find((p) => p.id === cloud.user.id);
+    if (T.data && T.data.t.kind === 'arena' && T.data.t.status !== 'finished' && me?.joined && !me.paused) {
+      const r = await rpc('tournament_tick', { p_tid: T.tid });
+      if (r.game && T === TOUR) { stopTournament(); beep(880, 0.15, 'sine', 0.2); vibrate([40, 40, 40]); await openOnlineGame(r.game); return; }
+    }
+    const d = await rpc('get_tournament', { p_tid: T.tid });
+    if (T !== TOUR) return;
+    T.data = d; T.offset = Date.parse(d.t.now) - Date.now();
+    drawTournament();
+  } catch (e) { if (T === TOUR) $('#tourBody').innerHTML = `<div class="empty">${esc(errMsg(e))}</div>`; stopTournament(); }
+  finally { T.busy = false; }
+}
+function paintTourClock() {
+  const el = $('#tourClock'); if (!el || !TOUR?.data) return;
+  const t = TOUR.data.t, now = Date.now() + TOUR.offset;
+  const fmt = (ms) => { ms = Math.max(0, ms); const s = Math.floor(ms / 1000); const h = Math.floor(s / 3600); return `${h ? h + ':' : ''}${String(Math.floor((s % 3600) / 60)).padStart(h ? 2 : 1, '0')}:${String(s % 60).padStart(2, '0')}`; };
+  if (t.status === 'scheduled') el.textContent = fmt(Date.parse(t.starts_at) - now);
+  else if (t.status === 'running' && t.kind === 'arena') el.textContent = fmt(Date.parse(t.ends_at) - now);
+  else el.textContent = '';
+}
+function drawTournament() {
+  const { t, players, games } = TOUR.data;
+  const me = cloud.user.id;
+  const mine = players.find((p) => p.id === me);
+  const joinedP = players.filter((p) => p.joined);
+  const pts = (n) => (t.kind === 'liga' ? (n % 2 ? `${(n - 1) / 2 || ''}½` : String(n / 2)) : String(n));
+  const stLabel = t.status === 'scheduled' ? 'Empieza en' : t.status === 'running' ? (t.kind === 'arena' ? 'Quedan' : 'En curso') : 'Terminado';
+  let action = '';
+  if (t.status !== 'finished') {
+    if (!mine.joined) action = t.kind === 'liga' && t.status !== 'scheduled' ? '<div class="muted small center">La liga ya empezó.</div>' : '<button class="btn primary big" id="tJoin">Unirme</button>';
+    else if (t.kind === 'arena') action = mine.paused ? '<button class="btn primary big" id="tJoin">Volver a jugar</button>'
+      : t.status === 'running' ? '<div class="center" style="margin:6px 0"><b>Buscando rival…</b> <span class="muted small">Quédate en esta pantalla: la partida se abre sola.</span></div><button class="btn" id="tPause">Pausar</button>'
+      : '<div class="muted small center">Estás inscrito. Al empezar, quédate en esta pantalla y se te asignará rival.</div>';
+    else action = '<div class="muted small center">Estás inscrito. Al empezar se crearán tus partidas contra cada jugador.</div>';
+  }
+  const myGames = games.filter((g) => me === g.white || me === g.black);
+  const name = (id) => players.find((p) => p.id === id)?.username || '?';
+  $('#tourBody').innerHTML = `<div class="tourhead"><h2>${esc(t.name)}</h2>
+      <div class="muted small">${t.kind === 'arena' ? `Arena ${t.tc} · ${catLabel(tcCat(t.tc))}` : `Liga todos contra todos · ${tcLabel(t.tc)} por jugada`} · ${joinedP.length} jugador${joinedP.length === 1 ? '' : 'es'}</div>
+      <div class="muted small" style="margin-top:8px">${stLabel}</div><div class="tourclock" id="tourClock"></div></div>
+    ${action}
+    ${t.status === 'finished' && joinedP.length ? `<div class="center" style="font-size:20px;margin:8px 0">🏆 ${esc(joinedP[0].username)}${joinedP[1] ? ` · 🥈 ${esc(joinedP[1].username)}` : ''}${joinedP[2] ? ` · 🥉 ${esc(joinedP[2].username)}` : ''}</div>` : ''}
+    <div class="card" style="margin-top:12px"><table class="standings">${players.map((p, i) => `<tr class="${p.id === me ? 'me' : ''}">
+      <td>${p.joined ? i + 1 : ''}</td>
+      <td>${esc(p.username)} ${t.kind === 'arena' && p.streak >= 2 ? '🔥' : ''}${p.playing ? ' ⚔' : ''}${p.paused ? ' <span class="st">pausa</span>' : ''}
+        <div class="st">${p.joined ? `${p.games} partidas · ${p.wins} G · ${p.draws} T` : 'invitado'}${p.online && !p.playing && t.kind === 'arena' ? ' · en línea' : ''}</div></td>
+      <td class="sc">${p.joined ? pts(p.score) : ''}</td></tr>`).join('')}</table></div>
+    ${myGames.length ? `<div class="card"><h3>Mis partidas</h3>${myGames.map((g) => {
+      const opp = g.white === me ? g.black : g.white;
+      const res = g.status === 'active' ? 'en curso' : g.reason === 'abort' ? 'anulada' : g.result === '1/2-1/2' ? '½' : (g.result === '1-0') === (g.white === me) ? 'ganaste' : 'perdiste';
+      return `<div class="livegame"><span class="lm"><b>${g.white === me ? '♔' : '♚'} vs ${esc(name(opp))}</b><small>${res} · jugada ${Math.ceil(g.plies / 2) || 0}</small></span>
+        <button class="btn small" data-tgame="${g.id}">${g.status === 'active' ? 'Jugar' : 'Ver'}</button></div>`; }).join('')}</div>` : ''}
+    ${t.kind === 'arena' && games.some((g) => g.status === 'active' && me !== g.white && me !== g.black) ? `<div class="card"><h3>En juego ahora</h3>${games.filter((g) => g.status === 'active' && me !== g.white && me !== g.black).map((g) =>
+      `<div class="livegame"><span class="lm"><b>${esc(name(g.white))} – ${esc(name(g.black))}</b><small>jugada ${Math.ceil(g.plies / 2) || 0}</small></span><button class="btn small" data-tgame="${g.id}">👁 Ver</button></div>`).join('')}</div>` : ''}
+    <p class="muted small">${t.kind === 'arena' ? 'Arena: victoria 2, tablas 1, derrota 0; con 2 victorias seguidas (🔥) cada resultado vale doble. Las partidas anuladas no cuentan.' : 'Liga: victoria 1, tablas ½. Termina cuando se juegan todas las partidas.'}</p>`;
+  paintTourClock();
+  $('#tJoin') && ($('#tJoin').onclick = async () => { try { await rpc('join_tournament', { p_tid: t.id, p_join: true }); tourLoop(); } catch (e) { toast(errMsg(e)); } });
+  $('#tPause') && ($('#tPause').onclick = async () => { try { await rpc('join_tournament', { p_tid: t.id, p_join: false }); tourLoop(); } catch (e) { toast(errMsg(e)); } });
+  $('#tourBody').onclick = (e) => {
+    const b = e.target.closest('[data-tgame]'); if (!b) return;
+    const g = games.find((x) => x.id === b.dataset.tgame);
+    if (g && g.status !== 'active') { rpc('get_game', { p_id: g.id }).then((row) => row && openAnalysis(rowToRec(row), 'tournament')).catch(() => {}); return; }
+    stopTournament(); openOnlineGame(b.dataset.tgame);
+  };
+}
+TAB_HOOKS.tournament = () => { if (!TOUR && LAST_TOUR) openTournament(LAST_TOUR); };
+let LAST_TOUR = null;
+
 // ---------------------------------------------------------------- hoja genérica
 function openSheet(html, bind) {
   const m = $('#sheetModal');
@@ -2161,6 +2383,7 @@ $('#anaBack').onclick = () => {
   if (A && A.from === 'game' && G) { show('game'); $('#endModal').classList.remove('hidden'); }
   else if (A && A.from === 'famous') { show('home'); goTab('masters'); }
   else if (A && A.from === 'mistakes') { show('home'); goTab('mistakes'); }
+  else if (A && A.from === 'tournament') { show('home'); if (LAST_TOUR) openTournament(LAST_TOUR); else goTab('online'); }
   else { renderHome(); goTab('history'); show('home'); }
 };
 $('#copyPgn').onclick = async () => { await navigator.clipboard.writeText(A.rec.pgn).catch(() => {}); toast('PGN copiado'); };
@@ -2436,9 +2659,11 @@ async function boot() {
   if (pend && loggedIn()) { sessionStorage.removeItem('jaque.pendingJoin'); joinCode(pend); return; }
   if (location.search.includes('code=')) clean(); // vuelta del login de Google
   // desde una notificación
+  const tourq = qs.get('tour');
+  if (tourq && loggedIn()) setTimeout(() => openTournament(tourq), 300);
   const gq = qs.get('game'), tq = qs.get('tab');
-  if (gq || tq) {
-    const keep = new URLSearchParams(location.search); keep.delete('game'); keep.delete('tab');
+  if (gq || tq || tourq) {
+    const keep = new URLSearchParams(location.search); keep.delete('game'); keep.delete('tab'); keep.delete('tour');
     history.replaceState(null, '', location.pathname + (keep.toString() ? '?' + keep : ''));
     if (gq && loggedIn()) openOnlineGame(gq); else if (tq) goTab(tq);
   }

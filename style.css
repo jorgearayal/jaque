@@ -323,3 +323,31 @@ select { width: 100%; background: var(--surface2); border: 1px solid var(--line)
 .ach .ai { font-size: 26px; width: 34px; text-align: center; filter: grayscale(1); } .ach.done .ai { filter: none; }
 .ach .am { flex: 1; display: flex; flex-direction: column; } .ach small { color: var(--muted); font-size: 12px; } .ach .ad { color: var(--good); }
 .aprog { height: 5px; background: var(--line); border-radius: 3px; margin: 5px 0 2px; overflow: hidden; } .aprog i { display: block; height: 100%; background: var(--accent); }
+/* chat y espectadores */
+.player { position: relative; }
+.bubble { position: absolute; left: 50%; transform: translateX(-50%); z-index: 5; padding: 6px 12px; border-radius: 14px; font-size: 15px;
+  background: var(--accent); color: #1b1714; font-weight: 600; white-space: nowrap; max-width: 90%; overflow: hidden; text-overflow: ellipsis;
+  animation: bub .25s ease-out; box-shadow: 0 4px 14px rgba(0,0,0,.35); }
+.player.top .bubble { top: 100%; margin-top: 4px; } .player.bottom .bubble { bottom: 100%; margin-bottom: 4px; }
+.bubble.me { background: var(--surface2); color: var(--text); }
+@keyframes bub { from { opacity: 0; transform: translate(-50%, 6px); } to { opacity: 1; transform: translate(-50%, 0); } }
+.chatbar { display: flex; gap: 6px; align-items: flex-start; margin: 6px 12px 0; }
+.chatopts { display: flex; flex-wrap: wrap; gap: 6px; flex: 1; }
+.chatbtn { border: 1px solid var(--line); background: var(--surface); color: var(--text); border-radius: 99px; padding: 5px 10px; font: inherit; font-size: 13px; cursor: pointer; }
+.spectbadge { margin: 6px 12px 0; text-align: center; font-size: 13px; color: var(--accent); }
+.livegame, .tourrow { display: flex; align-items: center; gap: 10px; padding: 8px 0; border-bottom: 1px solid var(--line); }
+.livegame:last-child, .tourrow:last-child { border-bottom: none; }
+.livegame .lm, .tourrow .lm { flex: 1; display: flex; flex-direction: column; }
+.livegame small, .tourrow small { color: var(--muted); font-size: 12px; }
+.tbadge { font-size: 11px; padding: 2px 8px; border-radius: 99px; background: var(--surface2); color: var(--muted); }
+.tbadge.run { background: var(--good); color: #111; } .tbadge.soon { background: var(--accent); color: #1b1714; }
+.tourhead { text-align: center; margin: 4px 0 12px; }
+.tourhead h2 { margin: 0; } .tourclock { font-size: 34px; font-weight: 800; color: var(--accent); font-variant-numeric: tabular-nums; }
+.standings td { padding: 7px 4px; border-bottom: 1px solid var(--line); font-size: 14px; }
+.standings { width: 100%; border-collapse: collapse; }
+.standings tr.me td { color: var(--accent); font-weight: 700; }
+.standings .sc { text-align: right; font-weight: 800; font-size: 16px; }
+.standings .st { font-size: 11px; color: var(--muted); }
+.checklist { max-height: 200px; overflow: auto; border: 1px solid var(--line); border-radius: 10px; padding: 4px 10px; }
+.checklist label { display: flex; gap: 10px; align-items: center; padding: 7px 0; border-bottom: 1px solid var(--line); }
+.checklist label:last-child { border-bottom: none; }
