@@ -691,9 +691,11 @@ details.credits summary { cursor: pointer; padding: 10px 0; min-height: 44px; di
   #tab-train #trainHub { display: grid; grid-template-columns: 1fr 1fr; column-gap: 48px; }
   #tab-train .trow { min-height: 72px; }
 
-  /* Online: dos columnas de tarjetas */
-  #tab-online { max-width: 1000px; column-count: 2; column-gap: 48px; }
-  #tab-online > * { break-inside: avoid; }
+  /* Online: dos columnas de tarjetas (el flujo va en .whenlogin, que es
+     quien contiene las tarjetas; #tab-online solo la envuelve) */
+  #tab-online { max-width: 1000px; }
+  #tab-online .whenlogin { column-count: 2; column-gap: 48px; }
+  #tab-online .whenlogin > * { break-inside: avoid; margin-bottom: 4px; }
 
   /* Amigos: la lista fluye en dos columnas */
   #tab-friends { max-width: 920px; }

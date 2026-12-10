@@ -74,6 +74,7 @@
         <div id="incomingCh"></div>
         <div class="card" id="seekCard">
           <h3>Buscar rival</h3>
+          <p class="muted small" style="margin:2px 0 10px">Te emparejamos con alguien de tu nivel.</p>
           <div class="seg" id="seekVar" style="margin-bottom:8px"><button data-v="std">Ajedrez normal</button><button data-v="960">Chess960</button></div>
           <div id="seekTc"></div>
           <div class="muted small" id="seekInfo" style="margin-top:8px"></div>
@@ -81,6 +82,7 @@
         </div>
         <div class="card plain">
           <h3>Nuevo desafío</h3>
+          <p class="muted small" style="margin:2px 0 10px">Invita a un amigo por su usuario o con un link.</p>
           <label class="lbl" for="chTo">Rival</label>
           <select id="chTo"></select>
           <label class="lbl">Ritmo</label>
@@ -97,10 +99,12 @@
         <div id="outgoingCh"></div>
         <div class="card plain">
           <h3>Unirme con código</h3>
+          <p class="muted small" style="margin:2px 0 10px">Pega el código de 6 dígitos que te pasaron.</p>
           <div class="row"><input id="joinCode" aria-label="Código del desafío" maxlength="6" placeholder="Código" autocapitalize="characters" autocomplete="off"><button class="btn" id="joinBtn">Unirme</button></div>
         </div>
         <div class="card plain" id="tourCard">
           <div class="row between"><h3 style="margin:0">Torneos entre amigos</h3><button class="btn small primary" id="newTour">Crear torneo</button></div>
+          <p class="muted small" style="margin:6px 0 0">Crea uno o únete al de un amigo.</p>
           <div id="tourList" class="muted small" style="margin-top:8px">Cargando…</div>
         </div>
       </div>
@@ -116,6 +120,7 @@
         <div class="seg" id="friendsSeg"><button data-v="list">Amigos</button><button data-v="rank">Ranking</button></div>
         <div id="friendsList">
           <div class="row"><input id="addFriend" aria-label="Nombre de usuario del amigo" placeholder="Nombre de usuario" autocomplete="off" autocapitalize="off"><button class="btn" id="addFriendBtn">Agregar</button></div>
+          <p class="muted small" style="margin:6px 0 10px">Agrégalos por su nombre de usuario; después podrás desafiarlos.</p>
           <div id="friendItems"></div>
         </div>
         <div id="friendsRank" class="hidden"></div>
