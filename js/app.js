@@ -3154,14 +3154,3 @@ boot();
 
 if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(() => {});
 
-// ---------------------------------------------------------------- mudanza a andeschess.cl
-(() => {
-  const M = window.__mudanza; if (!M) return;
-  if (M.offer) {
-    $('#mudanzaCard').classList.remove('hidden');
-    $('#mudanzaGo').onclick = () => { location.href = M.url; };
-    $('#mudanzaNo').onclick = () => { M.dismiss(); $('#mudanzaCard').classList.add('hidden'); };
-  }
-  const t = { ok: 'Tus datos llegaron desde la dirección anterior', empty: 'No había datos guardados en la dirección anterior', error: 'No se pudieron traer los datos. Puedes seguir jugando igual.' }[M.result];
-  if (t) { M.dismiss(); setTimeout(() => toast(t, 3500), 800); }
-})();

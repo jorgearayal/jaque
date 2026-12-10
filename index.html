@@ -34,11 +34,6 @@
   <div class="tabs-body">
     <!-- Jugar vs bot -->
     <div class="tab active" id="tab-play" data-parent="play">
-      <div class="card hidden" id="mudanzaCard">
-        <h3>¿Ya jugabas en la dirección anterior?</h3>
-        <p class="small muted" style="margin:0 0 12px">La app se mudó de jorgearayal.github.io/jaque a andeschess.cl. Si jugabas allá en este navegador, trae tus partidas, ajustes y progreso.</p>
-        <div class="row gap"><button class="btn primary" id="mudanzaGo">Traer mis datos</button><button class="btn" id="mudanzaNo">No, empezar de cero</button></div>
-      </div>
       <div class="resume card hidden" id="resumeCard">
         <div><b>Partida en curso</b><div class="muted" id="resumeInfo"></div></div>
         <button class="btn primary" id="resumeBtn">Continuar</button>
@@ -328,6 +323,6 @@
 <script src="vendor/sentry.min.js"></script>
 <script src="js/monitor.js"></script>
 <script src="vendor/supabase.js"></script>
-<script type="module" src="js/boot.js"></script>
+<script type="module" src="js/app.js"></script>
 </body>
 </html>
