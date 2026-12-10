@@ -90,9 +90,36 @@ function esc(s) { return String(s ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp
 function uid() { return Date.now().toString(36) + Math.random().toString(36).slice(2, 7); }
 function errMsg(e) { return (e && e.message) || String(e); }
 
+// ---------------------------------------------------------------- ajustes
+const THEMES = {
+  nogal: { name: 'Nogal', light: '#ead7b6', dark: '#a97a52' },
+  clasico: { name: 'Clásico', light: '#f0d9b5', dark: '#b58863' },
+  verde: { name: 'Torneo', light: '#eeeed2', dark: '#769656' },
+  azul: { name: 'Azul', light: '#dee3e6', dark: '#8ca2ad' },
+  gris: { name: 'Pizarra', light: '#d9d9d9', dark: '#8b8b8b' },
+  coral: { name: 'Coral', light: '#f3e1d1', dark: '#c97a62' },
+  noche: { name: 'Noche', light: '#7d8796', dark: '#4b5566' },
+};
+const ANIMS = { 0: 'Sin', 120: 'Rápida', 200: 'Normal', 320: 'Lenta' };
+state.prefs = { theme: 'nogal', coords: true, volume: 0.8, vibrate: true, premove: true, autoQueen: false, confirmResign: true,
+  anim: 200, dests: true, ...(state.prefs || {}) };
+const P = state.prefs;
+function applyPrefs() {
+  const t = THEMES[P.theme] || THEMES.nogal;
+  document.documentElement.style.setProperty('--light', t.light);
+  document.documentElement.style.setProperty('--dark', t.dark);
+  document.body.classList.toggle('nocoords', !P.coords);
+  for (const b of [typeof cg !== 'undefined' && cg, typeof anaCg !== 'undefined' && anaCg, typeof guessCg !== 'undefined' && guessCg, typeof pzCg !== 'undefined' && pzCg]) {
+    try { b && b.set({ animation: { enabled: P.anim > 0, duration: P.anim } }); } catch {}
+  }
+}
+const confirmResign = (msg) => !P.confirmResign || confirm(msg);
+
 let actx = null;
 function beep(freq, dur = 0.07, type = 'triangle', vol = 0.18) {
   if (!state.sound) return;
+  vol *= P.volume ?? 1;
+  if (vol <= 0) return;
   try {
     actx ||= new (window.AudioContext || window.webkitAudioContext)();
     const o = actx.createOscillator(), g = actx.createGain();
@@ -106,7 +133,7 @@ function moveSound(m, chess) {
   if (chess.isCheck()) { beep(880, 0.1, 'square', 0.08); return; }
   if (m.captured) beep(260, 0.09, 'triangle', 0.25); else beep(520, 0.05, 'triangle', 0.18);
 }
-function vibrate(p) { try { navigator.vibrate && navigator.vibrate(p); } catch {} }
+function vibrate(p) { if (!P.vibrate) return; try { navigator.vibrate && navigator.vibrate(p); } catch {} }
 
 function myName() { return loggedIn() && cloud.profile ? cloud.profile.username : state.name; }
 function ratings() {
@@ -180,7 +207,6 @@ function renderHome() {
   } else rc.classList.add('hidden');
 
   $('#nameInput').value = state.name;
-  $('#soundToggle').checked = !!state.sound;
   const li = loggedIn();
   $$('.needlogin').forEach((e) => e.classList.toggle('hidden', li || !cloud.enabled));
   $$('.whenlogin').forEach((e) => e.classList.toggle('hidden', !li));
@@ -347,11 +373,11 @@ $$('.bottomnav button').forEach((b) => b.onclick = () => {
 document.addEventListener('click', (e) => { const o = e.target.closest('[data-open]'); if (o) goTab(o.dataset.open); });
 
 $('#nameInput').onchange = (e) => { state.name = e.target.value.trim().slice(0, 20) || 'Jugador'; save(); };
-$('#soundToggle').onchange = (e) => { state.sound = e.target.checked; save(); };
-$('#resetData').onclick = () => {
+function resetLocalData() {
   if (!confirm('¿Borrar el historial y el rating guardados en este teléfono? (Tu cuenta en la nube no se toca)')) return;
   state.games = [];
   for (const p of ['bot', 'online']) state.ratings[p] = { r: 1200, games: 0, w: 0, d: 0, l: 0 };
+  state.ratings.botc = {};
   save(); renderHome(); toast('Datos locales borrados');
 };
 
@@ -359,9 +385,9 @@ $('#resetData').onclick = () => {
 function initBoard() {
   if (cg) return;
   cg = Chessground($('#board'), {
-    animation: { duration: 180 },
+    animation: { enabled: P.anim > 0, duration: P.anim },
     highlight: { lastMove: true, check: true },
-    movable: { free: false, showDests: true, events: { after: onUserMove } },
+    movable: { free: false, showDests: P.dests, events: { after: onUserMove } },
     premovable: { enabled: true },
     draggable: { showGhost: true },
     drawable: { enabled: true },
@@ -388,7 +414,7 @@ function syncBoard() {
     lastMove: last,
     check: c.isCheck() ? colorName(c.turn()) : false,
     movable: { color: G.over ? undefined : colorName(mover), dests: myTurn ? dests(c) : new Map() },
-    premovable: { enabled: !G.over && G.mode !== 'local' && !G.spectator },
+    premovable: { enabled: P.premove && !G.over && G.mode !== 'local' && !G.spectator },
   });
   if (myTurn) cg.playPremove();
 }
@@ -538,6 +564,7 @@ function setupGame(o) {
 function onUserMove(from, to) {
   const piece = G.chess.get(from);
   if (piece && piece.type === 'p' && (to[1] === '8' || to[1] === '1')) {
+    if (P.autoQueen) { userMove(from + to + 'q'); return; }
     askPromotion(piece.color).then((p) => { if (!p) { syncBoard(); return; } userMove(from + to + p); });
     return;
   }
@@ -949,17 +976,17 @@ $('#resignBtn').onclick = () => {
   if (!G || G.over) return;
   if (G.mode === 'local') {
     const t = G.chess.turn();
-    if (!confirm(`¿Se rinden las ${t === 'w' ? 'blancas' : 'negras'} (${G.names[t]})?`)) return;
+    if (!confirmResign(`¿Se rinden las ${t === 'w' ? 'blancas' : 'negras'} (${G.names[t]})?`)) return;
     endLocal(t === 'w' ? '0-1' : '1-0', 'Abandono');
     return;
   }
   if (G.mode === 'bot') {
-    if (!confirm(G.drill ? '¿Dejar este ejercicio?' : '¿Rendirte?')) return;
+    if (!confirmResign(G.drill ? '¿Dejar este ejercicio?' : '¿Rendirte?')) return;
     endLocal(G.myColor === 'w' ? '0-1' : '1-0', 'Abandono');
     return;
   }
   const abort = G.chess.history().length < 2;
-  if (!confirm(abort ? '¿Anular la partida? (sin rating)' : '¿Rendirte?')) return;
+  if (!confirmResign(abort ? '¿Anular la partida? (sin rating)' : '¿Rendirte?')) return;
   finishOnline(abort ? 'abort' : 'resign', G.myColor === 'w' ? '0-1' : '1-0');
 };
 $('#flipBtn').onclick = () => { G.flipped = !G.flipped; syncBoard(); renderPlayers(); };
@@ -1843,6 +1870,51 @@ function drawTournament() {
 }
 TAB_HOOKS.tournament = () => { if (!TOUR && LAST_TOUR) openTournament(LAST_TOUR); };
 let LAST_TOUR = null;
+
+// ---------------------------------------------------------------- pantalla de ajustes
+function renderSettings() {
+  const row = (id, label, hint, on) => `<label class="setrow"><span><b>${label}</b>${hint ? `<small>${hint}</small>` : ''}</span><input type="checkbox" data-pref="${id}" ${on ? 'checked' : ''}></label>`;
+  $('#settingsBody').innerHTML = `
+    <label class="lbl">Tablero</label>
+    <div class="themes">${Object.entries(THEMES).map(([k, t]) => `<button class="theme ${P.theme === k ? 'on' : ''}" data-theme="${k}" title="${t.name}">
+      <i style="background:conic-gradient(${t.dark} 0 90deg, ${t.light} 90deg 180deg, ${t.dark} 180deg 270deg, ${t.light} 270deg);background-size:50% 50%"></i><small>${t.name}</small></button>`).join('')}</div>
+    <div class="card setcard">
+      ${row('coords', 'Coordenadas', 'Letras y números en el borde', P.coords)}
+      ${row('dests', 'Mostrar jugadas posibles', 'Puntos en las casillas a las que puede ir la pieza', P.dests)}
+      <label class="setrow"><span><b>Animación de piezas</b></span><select data-pref="anim">${Object.entries(ANIMS).map(([v, n]) => `<option value="${v}" ${+v === P.anim ? 'selected' : ''}>${n}</option>`).join('')}</select></label>
+    </div>
+    <label class="lbl">Jugar</label>
+    <div class="card setcard">
+      ${row('premove', 'Premovimientos', 'Deja tu jugada lista mientras el rival piensa', P.premove)}
+      ${row('autoQueen', 'Coronar siempre dama', 'Sin preguntar la pieza al coronar', P.autoQueen)}
+      ${row('confirmResign', 'Confirmar antes de abandonar', '', P.confirmResign)}
+    </div>
+    <label class="lbl">Sonido y vibración</label>
+    <div class="card setcard">
+      ${row('sound', 'Sonido', '', state.sound)}
+      <label class="setrow"><span><b>Volumen</b></span><input type="range" min="0" max="1" step="0.1" value="${P.volume}" data-pref="volume"></label>
+      ${row('vibrate', 'Vibración', 'En jaques, errores y avisos (si el teléfono lo permite)', P.vibrate)}
+    </div>
+    <button class="btn ghost danger" id="resetData">Borrar datos de este teléfono</button>`;
+  $('#resetData').onclick = resetLocalData;
+}
+TAB_HOOKS.settings = renderSettings;
+$('#settingsBody').addEventListener('change', (e) => {
+  const el = e.target.closest('[data-pref]'); if (!el) return;
+  const k = el.dataset.pref;
+  if (k === 'sound') state.sound = el.checked;
+  else if (el.type === 'checkbox') P[k] = el.checked;
+  else P[k] = +el.value;
+  save(); applyPrefs();
+  if (k === 'volume' || k === 'sound') beep(660, 0.08);
+  if (k === 'dests' && cg) cg.set({ movable: { showDests: P.dests } });
+});
+$('#settingsBody').addEventListener('click', (e) => {
+  const t = e.target.closest('[data-theme]'); if (!t) return;
+  P.theme = t.dataset.theme; save(); applyPrefs();
+  $$('.theme').forEach((b) => b.classList.toggle('on', b === t));
+});
+applyPrefs();
 
 // ---------------------------------------------------------------- hoja genérica
 function openSheet(html, bind) {

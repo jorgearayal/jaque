@@ -146,24 +146,26 @@
 
     <!-- Yo: historial -->
     <div class="tab" id="tab-history" data-parent="me">
-      <div class="seg mesub"><button data-open="profile">Perfil</button><button data-open="history">Historial</button><button data-open="report">Informe</button><button data-open="achievements">Logros</button></div>
+      <div class="seg mesub"><button data-open="profile">Perfil</button><button data-open="history">Historial</button><button data-open="report">Informe</button><button data-open="achievements">Logros</button><button data-open="settings" title="Ajustes">⚙</button></div>
       <div class="row between"><h2>Historial</h2><button class="btn small" id="exportAll">Exportar PGN</button></div>
       <div id="historyList"></div>
     </div>
 
     <!-- Yo: informe y logros -->
-    <div class="tab" id="tab-report" data-parent="me"><div class="seg mesub"><button data-open="profile">Perfil</button><button data-open="history">Historial</button><button data-open="report">Informe</button><button data-open="achievements">Logros</button></div><div id="reportBody"></div></div>
-    <div class="tab" id="tab-achievements" data-parent="me"><div class="seg mesub"><button data-open="profile">Perfil</button><button data-open="history">Historial</button><button data-open="report">Informe</button><button data-open="achievements">Logros</button></div><div id="achBody"></div></div>
+    <div class="tab" id="tab-report" data-parent="me"><div class="seg mesub"><button data-open="profile">Perfil</button><button data-open="history">Historial</button><button data-open="report">Informe</button><button data-open="achievements">Logros</button><button data-open="settings" title="Ajustes">⚙</button></div><div id="reportBody"></div></div>
+    <div class="tab" id="tab-achievements" data-parent="me"><div class="seg mesub"><button data-open="profile">Perfil</button><button data-open="history">Historial</button><button data-open="report">Informe</button><button data-open="achievements">Logros</button><button data-open="settings" title="Ajustes">⚙</button></div><div id="achBody"></div></div>
+
+    <!-- Yo: ajustes -->
+    <div class="tab" id="tab-settings" data-parent="me"><div class="seg mesub"><button data-open="profile">Perfil</button><button data-open="history">Historial</button><button data-open="report">Informe</button><button data-open="achievements">Logros</button><button data-open="settings" title="Ajustes">⚙</button></div><h2>Ajustes</h2><div id="settingsBody"></div></div>
 
     <!-- Yo: perfil -->
     <div class="tab" id="tab-profile" data-parent="me">
-      <div class="seg mesub"><button data-open="profile">Perfil</button><button data-open="history">Historial</button><button data-open="report">Informe</button><button data-open="achievements">Logros</button></div>
+      <div class="seg mesub"><button data-open="profile">Perfil</button><button data-open="history">Historial</button><button data-open="report">Informe</button><button data-open="achievements">Logros</button><button data-open="settings" title="Ajustes">⚙</button></div>
       <h2>Perfil</h2>
       <div class="card account" id="accountCard"></div>
       <label class="lbl">Tu nombre en este teléfono (sin cuenta)</label>
       <input id="nameInput" maxlength="20">
       <div class="stats" id="stats"></div>
-      <label class="toggle"><input type="checkbox" id="soundToggle"> Sonido</label>
       <button class="btn ghost danger" id="resetData">Borrar datos de este teléfono</button>
       <p class="muted small credits">Motor: Stockfish 19 (GPLv3, vía stockfish.js). Tablero: chessground de lichess (GPLv3) y piezas cburnett (CC BY-SA 3.0). Reglas: chess.js. Nombres de aperturas: lichess chess-openings (CC0). Partidas de torneos modernos: transmisiones de lichess.org (CC BY-SA 4.0); partidas clásicas de dominio público. Nube: Supabase. <a href="privacidad.html" style="color:var(--accent)">Privacidad</a>.</p>
     </div>
