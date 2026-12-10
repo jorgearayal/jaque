@@ -131,9 +131,6 @@ export async function disablePush() {
 export function notify(type, extra) { callFn('notificar', { type, ...extra }).catch(() => {}); }
 
 export async function deleteAccount() {
-  const uid = cloud.user.id;
-  // respaldo de Chess Learning (si existe)
-  try { await cloud.client.storage.from('chess-learning').remove([uid + '/respaldo.json']); } catch {}
   await rpc('delete_my_account');
   if (!TEST) { try { await cloud.client.auth.signOut(); } catch {} }
   cloud.user = null; cloud.profile = null;

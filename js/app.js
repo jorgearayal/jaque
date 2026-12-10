@@ -4,7 +4,6 @@ import { Engine, LEVELS, configureLevel, botMove } from './engine.js';
 import { analyzeGame, uciToSan, fmtEval, winPct } from './analysis.js';
 import { classify } from './openings.js';
 import { loadBook, esName as bookEs, linesFor, bookMove, mainLine } from './book.js';
-import { CHESS_LEARNING_URL } from './config.js';
 import { cloud, initCloud, loggedIn, signInGoogle, sendEmailCode, verifyEmailCode, signOut, rpc, callFn, deleteAccount, pushSupported, pushState, enablePush, disablePush, notify, refreshProfile, syncTime, serverToLocal, watchGame, watchChat, watchInbox, onAuthChange } from './cloud.js';
 import { DRILL_GROUPS, DRILLS, goalText } from './drills.js';
 import { importChesscom, importLichess } from './importer.js';
@@ -378,7 +377,7 @@ function renderAccount() {
   const el = $('#accountCard');
   if (!cloud.enabled) { el.innerHTML = '<div class="muted small">Modo local: el juego online y la nube no están configurados.</div>'; return; }
   if (!loggedIn()) {
-    el.innerHTML = `<div class="grow"><div class="uname">Sin cuenta</div><div class="muted small">Entra para jugar online, agregar amigos y guardar todo en la nube (también en Chess Learning).</div></div>
+    el.innerHTML = `<div class="grow"><div class="uname">Sin cuenta</div><div class="muted small">Entra para jugar online, agregar amigos y guardar todo en la nube.</div></div>
       <button class="btn primary loginBtn">Entrar o crear cuenta</button>`;
   } else {
     const p = cloud.profile || {};
@@ -1488,8 +1487,6 @@ function renderPzBar() { PZ?.renderBar?.(); }
 // Líneas fijas (verificadas con Stockfish) que se aprenden jugándolas y se repasan con repetición espaciada.
 let COURSES = null;
 const loadCourses = () => (COURSES ||= fetch('vendor/courses.json').then((r) => r.json()));
-const CL_FAM = { italiana: 'Italian Game', espanola: 'Ruy Lopez', londres: 'London System', 'gambito-dama': "Queen's Gambit", 'caro-kann': 'Caro-Kann Defense',
-  escandinava: 'Scandinavian Defense', eslava: 'Slav Defense', 'india-rey': "King's Indian Defense" };
 const SRS_DAYS = [1, 3, 7, 14, 30, 60];
 state.courses ||= {};
 const lineState = (cid, i) => state.courses[cid]?.[i];
@@ -1553,7 +1550,7 @@ function openCourse(co) {
     <div class="clines">${co.lines.map((l, i) => `<div class="cline" data-i="${i}"><div><b>${esc(l.name)}</b><div class="muted small">${l.sans.slice(0, 6).map((x, k) => (k % 2 === 0 ? `${k / 2 + 1}.` : '') + fig(x)).join(' ')}…</div>${dueLabel(lineState(co.id, i))}</div>
       <div class="cbtns"><button class="btn small" data-learn="${i}">${lineState(co.id, i) ? 'Ver' : 'Aprender'}</button>${lineState(co.id, i) ? `<button class="btn small" data-rev="${i}">Repasar</button>` : ''}</div></div>`).join('')}</div>
     <div class="card" style="margin-top:12px"><b>Llévala a la práctica</b>
-      <div class="row gap" style="margin-top:8px;flex-wrap:wrap"><button class="btn small" id="crsBot">Jugar contra el bot desde la línea</button><button class="btn small" id="crsCL">Ver mis partidas en Chess Learning</button></div></div>`;
+      <div class="row gap" style="margin-top:8px;flex-wrap:wrap"><button class="btn small" id="crsBot">Jugar contra el bot desde la línea</button></div></div>`;
   $('#crsBack').onclick = renderCourses;
   const back = () => openCourse(co);
   $('#crsLearn') && ($('#crsLearn').onclick = () => courseSession([{ co, i: next }], true, back));
@@ -1569,11 +1566,6 @@ function openCourse(co) {
     const n = Math.min(l.sans.length, 12);
     startBotGame(co.color, state.lastSetup.level, 'none', { practice: true, sans: l.sans.slice(0, n), startSans: l.sans.slice(0, n) });
     toast(`Práctica: ${co.name} · ${l.name} · nivel ${state.lastSetup.level}`, 3200);
-  };
-  $('#crsCL').onclick = () => {
-    const u = new URL(CHESS_LEARNING_URL, location.href);
-    u.searchParams.set('a', 'entrenar'); u.searchParams.set('o', CL_FAM[co.id] || co.name); u.searchParams.set('c', co.color);
-    location.href = u.toString();
   };
 }
 // items: [{co, i}]; learn = con flechas y comentarios
@@ -1949,19 +1941,13 @@ async function renderReport() {
     <div class="card"><h3>Rating en el tiempo</h3>${series.slice(0, 4).map((s) => `<div class="muted small">${s.label} · ${s.n} partidas</div>${sparkline(s.pts)}`).join('') || '<div class="muted small">Necesitas al menos 2 partidas con rating en un mismo ritmo.</div>'}</div>
     <div class="card"><h3>Aperturas</h3>
       ${ops.length ? `<div class="muted small">Mejores</div>${best.map(opRow).join('')}
-      ${worst.length ? `<div class="muted small" style="margin-top:8px">Para mejorar</div>${worst.map((o) => opRow(o) + `<button class="btn small" data-cl="${esc(o.fam)}" data-clc="${o.color}">Entrenar en Chess Learning</button>`).join('')}` : ''}`
+      ${worst.length ? `<div class="muted small" style="margin-top:8px">Para mejorar</div>${worst.map(opRow).join('')}` : ''}`
       : '<div class="muted small">Necesitas al menos 2 partidas con la misma apertura.</div>'}</div>
     <div class="card"><h3>Dónde terminan tus derrotas</h3>${lost.length ? phBars(lostPh) : '<div class="muted small">Sin derrotas. ¡Sigue así!</div>'}
       ${analyzed ? `<h3 style="margin-top:14px">Dónde cometes errores <span class="muted small">(${analyzed} partidas analizadas)</span></h3>${phBars(errPh)}` : '<div class="muted small" style="margin-top:8px">Analiza partidas (o usa «Mis errores») para ver en qué fase te equivocas.</div>'}</div>
     <div class="card"><h3>Reloj</h3>${timed.length ? `<div>Perdiste por tiempo <b>${onTime.length}</b> de ${timed.length} partidas con reloj.</div>
       ${byCatTime.map((x) => `<div class="oprow"><span>${x.c.label}</span><span class="muted">${x.n} part.</span><b>${Math.round((x.t / x.n) * 100)}% por tiempo</b></div>`).join('')}` : '<div class="muted small">Sin partidas con reloj.</div>'}</div>
     ${accs.length ? `<div class="card"><h3>Precisión</h3><div>Promedio <b>${accAvg(accs)}%</b> en ${accs.length} partidas analizadas${accs.length >= 6 ? ` · primeras ${half}: ${accAvg(accs.slice(0, half))}% → últimas ${accs.length - half}: <b>${accAvg(accs.slice(half))}%</b>` : ''}</div></div>` : ''}`;
-  el.onclick = (e) => {
-    const b = e.target.closest('[data-cl]'); if (!b) return;
-    const u = new URL(CHESS_LEARNING_URL, location.href);
-    u.searchParams.set('a', 'entrenar'); u.searchParams.set('o', b.dataset.cl); u.searchParams.set('c', b.dataset.clc);
-    location.href = u.toString();
-  };
 }
 TAB_HOOKS.report = renderReport;
 
@@ -2260,7 +2246,7 @@ function renderSettings() {
     renderPush();
     $('#deleteAcc').onclick = async () => {
       const u = cloud.profile && cloud.profile.username;
-      const v = prompt(`Esto borra tu cuenta, tus ratings, amistades, desafíos, tus partidas contra el bot y el respaldo de Chess Learning. No se puede deshacer.\n\nEscribe tu usuario (${u}) para confirmar:`);
+      const v = prompt(`Esto borra tu cuenta, tus ratings, amistades, desafíos, tus partidas contra el bot. No se puede deshacer.\n\nEscribe tu usuario (${u}) para confirmar:`);
       if (v == null) return;
       if (v.trim().toLowerCase() !== String(u).toLowerCase()) { toast('El usuario no coincide: no se borró nada'); return; }
       try { await deleteAccount(); toast('Cuenta borrada'); renderHome(); renderSettings(); }
@@ -2786,7 +2772,7 @@ function drawHistory(pendingUpload = []) {
   HISTORY = games;
   let h = `<div class="seg" id="histCat">${STAT_CATS.map((c) => `<button data-v="${c.id}">${c.label}</button>`).join('')}</div>`;
   h += `<div class="card importcard"><div class="row between"><div><b>Partidas de chess.com y Lichess</b><div class="muted small">${EXT.games.length ? `${EXT.games.length} importadas${EXT.at ? ' · ' + new Date(EXT.at).toLocaleDateString('es-CL', { day: '2-digit', month: 'short' }) : ''}` : 'Tráelas para analizarlas y ver tus errores'}</div></div><button class="btn small primary" id="openImport">${EXT.games.length ? 'Actualizar' : 'Importar'}</button></div></div>`;
-  if (loggedIn() && pendingUpload.length) h += `<div class="card"><b>${pendingUpload.length} partidas de este teléfono</b><div class="muted small">Súbelas a tu cuenta para verlas en cualquier lado y en Chess Learning (no cambian tu rating).</div><button class="btn primary" id="uploadLocal" style="margin-top:10px">Subir a mi cuenta</button></div>`;
+  if (loggedIn() && pendingUpload.length) h += `<div class="card"><b>${pendingUpload.length} partidas de este teléfono</b><div class="muted small">Súbelas a tu cuenta para verlas en cualquier lado (no cambian tu rating).</div><button class="btn primary" id="uploadLocal" style="margin-top:10px">Subir a mi cuenta</button></div>`;
   const done = () => { bindUpload(pendingUpload); $('#openImport').onclick = openImport; bindSeg($('#histCat'), cat, (v) => { state.lastSetup.histCat = v; save(); drawHistory(pendingUpload); }); };
   if (!games.length) {
     el.innerHTML = h + (HISTORY_ALL.length ? '<div class="empty">No hay partidas en esta categoría.</div>' : '<div class="empty">Aún no hay partidas.<br>¡Juega la primera!</div>');
@@ -2851,15 +2837,6 @@ function openAnalysis(rec, from) {
   anaCg.set({ orientation: rec.myColor === 'w' ? 'white' : 'black' });
   $('#anaOpening').textContent = [rec.famous ? rec.reason : '', rec.opening ? `${rec.eco ? rec.eco + ' · ' : ''}${rec.opening}` : ''].filter(Boolean).join(' · ');
   $('#famActions').classList.toggle('hidden', !rec.famous);
-  const tb = $('#trainCL');
-  tb.classList.toggle('hidden', !rec.opening);
-  if (rec.opening) {
-    tb.onclick = () => {
-      const u = new URL(CHESS_LEARNING_URL, location.href);
-      u.searchParams.set('a', 'entrenar'); u.searchParams.set('o', rec.opening); u.searchParams.set('c', rec.myColor);
-      location.href = u.toString();
-    };
-  }
   renderAnaMoves();
   gotoPly(A.ply);
   $('#anaSummary').innerHTML = '';
@@ -3257,19 +3234,6 @@ $('#guessReveal').onclick = () => {
 $('#guessAnalyze').onclick = () => { const rec = GU.rec; GU = null; openAnalysis(rec, 'famous'); };
 $('#guessBack').onclick = () => { const rec = GU && GU.rec; GU = null; if (rec) openAnalysis(rec, 'famous'); else { show('home'); goTab('masters'); } };
 
-// ================================================================ práctica desde Chess Learning
-// ?practica=e4,c5,Nf3&color=w&nombre=Defensa%20Siciliana
-function startPracticeFromUrl(qs) {
-  const raw = qs.get('practica');
-  const sans = raw.split(',').map((s) => s.trim()).filter(Boolean).slice(0, 40);
-  const c = new Chess();
-  const ok = [];
-  for (const s of sans) { try { c.move(s); ok.push(c.history().at(-1)); } catch { break; } }
-  const color = qs.get('color') === 'b' ? 'b' : 'w';
-  startBotGame(color, state.lastSetup.level, 'none', { practice: true, sans: ok, startSans: ok });
-  toast(`Práctica: ${qs.get('nombre') || 'línea de apertura'} · nivel ${state.lastSetup.level}`, 3500);
-}
-
 // ================================================================ arranque
 async function boot() {
   renderHome();
@@ -3286,11 +3250,10 @@ async function boot() {
   const m = location.hash.match(/j=([A-Za-z0-9]{6})/);
   const clean = () => {
     const keep = new URLSearchParams(location.search);
-    for (const k of ['practica', 'color', 'nombre', 'code']) keep.delete(k);
+    for (const k of ['code']) keep.delete(k);
     const q = keep.toString();
     history.replaceState(null, '', location.pathname + (q ? '?' + q : ''));
   };
-  if (qs.get('practica')) { clean(); startPracticeFromUrl(qs); return; }
   if (m) { clean(); joinCode(m[1]); return; }
   const pend = sessionStorage.getItem('jaque.pendingJoin');
   if (pend && loggedIn()) { sessionStorage.removeItem('jaque.pendingJoin'); joinCode(pend); return; }
