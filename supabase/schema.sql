@@ -2073,3 +2073,60 @@ begin
   on conflict (id) do nothing;
   return new;
 end $$;
+-- Seguridad: el ELO del bot lo fija el servidor según el nivel, no el teléfono.
+-- Evita inflar el rating vs-computador declarando "le gané a un bot de 3500".
+create or replace function public.record_bot_game(p_sans text[], p_result text, p_reason text, p_color text, p_level integer, p_level_elo integer, p_tc text, p_opening_eco text, p_opening_name text, p_pgn text, p_client_id text DEFAULT NULL::text)
+ returns games
+ language plpgsql
+ security definer
+ set search_path to 'public'
+as $function$
+declare me uuid := _require_me(); p public.profiles; g public.games; score numeric; d int := 0; v_rated boolean;
+        cat text; r int; n int; recent int; lvl_elo int;
+begin
+  if p_result not in ('1-0', '0-1', '1/2-1/2') or p_color not in ('w', 'b') then raise exception 'Datos inválidos'; end if;
+  -- el ELO del rival se deriva del nivel en el servidor (no se confía en el cliente)
+  lvl_elo := case p_level when 1 then 450 when 2 then 700 when 3 then 950 when 4 then 1150 when 5 then 1350
+                          when 6 then 1600 when 7 then 1900 when 8 then 2200 when 9 then 2600 when 10 then 3000 end;
+  if lvl_elo is null then raise exception 'Nivel inválido'; end if;
+  perform _check_bot_payload(p_sans, p_reason, p_tc, p_opening_eco, p_opening_name, p_pgn, p_client_id, p_level);
+  if p_client_id is not null then
+    select * into g from games where owner = me and client_id = p_client_id;
+    if found then return g; end if;
+  end if;
+  select count(*) into recent from games where owner = me and mode = 'bot' and created_at > now() - interval '1 day';
+  if recent >= 150 then raise exception 'Límite diario de partidas contra el bot alcanzado' using errcode = 'P0001'; end if;
+  cat := _tc_cat(p_tc);
+  select * into p from profiles where id = me for update;
+  r := case cat when 'bala' then p.b_bala when 'blitz' then p.b_blitz when 'rapidas' then p.b_rapidas else p.b_corr end;
+  n := case cat when 'bala' then p.bg_bala when 'blitz' then p.bg_blitz when 'rapidas' then p.bg_rapidas else p.bg_corr end;
+  score := case when p_result = '1/2-1/2' then 0.5 when (p_result = '1-0') = (p_color = 'w') then 1 else 0 end;
+  v_rated := (coalesce(array_length(p_sans, 1), 0) >= 10 or p_reason = 'Jaque mate')
+             and (select count(*) from games where owner = me and mode = 'bot' and rated and created_at > now() - interval '1 day') < 40;
+  if v_rated then
+    d := _elo_delta(r, lvl_elo, score, n);
+    update profiles set
+      b_bala    = case when cat = 'bala'    then greatest(100, b_bala + d)    else b_bala end,
+      b_blitz   = case when cat = 'blitz'   then greatest(100, b_blitz + d)   else b_blitz end,
+      b_rapidas = case when cat = 'rapidas' then greatest(100, b_rapidas + d) else b_rapidas end,
+      b_corr    = case when cat = 'corr'    then greatest(100, b_corr + d)    else b_corr end,
+      bg_bala = bg_bala + (cat = 'bala')::int, bg_blitz = bg_blitz + (cat = 'blitz')::int,
+      bg_rapidas = bg_rapidas + (cat = 'rapidas')::int, bg_corr = bg_corr + (cat = 'corr')::int,
+      bot_games = bot_games + 1,
+      bot_w = bot_w + (score = 1)::int, bot_d = bot_d + (score = 0.5)::int, bot_l = bot_l + (score = 0)::int
+     where id = me;
+  end if;
+  insert into games (mode, owner, white, black, level, tc, sans, status, result, reason, rated,
+                     white_rating, black_rating, white_delta, black_delta, opening_eco, opening_name, pgn, ended_at, client_id)
+  values ('bot', me, case when p_color = 'w' then me end, case when p_color = 'b' then me end, p_level, p_tc, p_sans,
+          'finished', p_result, p_reason, v_rated,
+          case when p_color = 'w' then r else lvl_elo end,
+          case when p_color = 'b' then r else lvl_elo end,
+          case when p_color = 'w' and v_rated then d end, case when p_color = 'b' and v_rated then d end,
+          p_opening_eco, p_opening_name, p_pgn, now(), p_client_id)
+  returning * into g;
+  return g;
+end $function$;
+
+-- Seguridad: revocar el helper interno que quedó ejecutable por usuarios.
+revoke execute on function public._friend_of_me(uuid) from authenticated, anon, public;
