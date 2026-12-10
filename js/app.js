@@ -203,6 +203,10 @@ function renderHome() {
   state.lastSetup.onlineColor ||= 'r';
   state.lastSetup.onlineTc = tcPicker($('#tcSegOnline'), TCG_ONLINE, state.lastSetup.onlineTc, (v) => { state.lastSetup.onlineTc = v; save(); });
   bindSeg($('#colorSegOnline'), state.lastSetup.onlineColor, (v) => { state.lastSetup.onlineColor = v; save(); });
+  state.lastSetup.onlineVar ||= 'std';
+  const varHint = () => $('#varHintOnline').classList.toggle('hidden', state.lastSetup.onlineVar !== '960');
+  bindSeg($('#varSegOnline'), state.lastSetup.onlineVar, (v) => { state.lastSetup.onlineVar = v; save(); varHint(); });
+  varHint();
 
   const cur = getSession('current');
   const rc = $('#resumeCard');
@@ -848,6 +852,7 @@ async function openOnlineGame(id) {
     mode: row.mode, myColor, tc: row.tc, opp: { name: op.username, rating: myColor === 'w' ? row.black_rating : row.white_rating, id: oppId },
     myRating: myColor === 'w' ? row.white_rating : row.black_rating, gameId: row.id, startedAt: Date.parse(row.created_at),
     names: spectator ? { w: nm(row.white, row.white_rating), b: nm(row.black, row.black_rating) } : null,
+    variant: row.variant || undefined, fen: row.start_fen || undefined,
   });
   G.spectator = spectator;
   G.tournament = row.tournament_id || null;
@@ -900,6 +905,7 @@ function chatBubble(who, text, quiet) {
   setTimeout(() => el.remove(), 4500);
 }
 
+const freshChess = () => (G.variant ? new VChess(G.variant, G.startFen) : new Chess(G.startFen || undefined));
 function applyRow(row) {
   if (!row || !G || G.gameId !== row.id) return;
   G.row = row;
@@ -909,7 +915,7 @@ function applyRow(row) {
   if (G.pending && srv.length < local.length && prefix) {
     // nuestra jugada aún viaja al servidor
   } else if (!prefix || srv.length < local.length) {
-    G.chess = new Chess(); for (const s of srv) G.chess.move(s);
+    G.chess = freshChess(); for (const s of srv) G.chess.move(s);
   } else if (srv.length > local.length) {
     for (let i = local.length; i < srv.length; i++) {
       const m = G.chess.move(srv[i]);
@@ -961,7 +967,7 @@ async function onlineUserMove(uci) {
     if (!G || G.gameId !== gid) return;
     G.pending = false;
     toast('No se pudo enviar la jugada: ' + errMsg(e));
-    G.watch.refresh().then(() => { if (G && G.row) { G.chess = new Chess(); for (const s of G.row.sans) G.chess.move(s); syncBoard(); renderMoves(); } });
+    G.watch.refresh().then(() => { if (G && G.row) { G.chess = freshChess(); for (const s of G.row.sans) G.chess.move(s); syncBoard(); renderMoves(); } });
   }
 }
 
@@ -969,7 +975,7 @@ async function finishOnline(reason, result) {
   if (G.finishing) return;
   G.finishing = true;
   try {
-    const op = await classify(G.chess.history()).catch(() => null);
+    const op = G.variant ? null : await classify(G.chess.history()).catch(() => null);
     const row = await rpc('finish_game', { p_game: G.gameId, p_result: result, p_reason: reason, p_opening_eco: op && op.eco, p_opening_name: op && op.name });
     applyRow(row);
   } catch (e) { toast(errMsg(e)); }
@@ -996,11 +1002,11 @@ async function endFromRow(row) {
   const delta = G.myColor === 'w' ? row.white_delta : row.black_delta;
   await refreshProfile().catch(() => {});
   const rec = rowToRec(row);
-  if (!row.opening_name && (row.sans || []).length >= 2) {
+  if (!row.variant && !row.opening_name && (row.sans || []).length >= 2) {
     const op = await classify(row.sans).catch(() => null);
     if (op) { rec.opening = op.name; rec.eco = op.eco; rpc('set_opening', { p_game: row.id, p_eco: op.eco, p_name: op.name }).catch(() => {}); }
   }
-  showEnd(myScore, reason, row.rated && delta != null ? deltaHtml('online', delta, tcCat(row.tc)) : '<span class="muted">Partida sin rating</span>', rec);
+  showEnd(myScore, reason, row.rated && delta != null ? deltaHtml('online', delta, tcCat(row.tc)) : `<span class="muted">${row.variant ? 'Chess960: sin rating' : 'Partida sin rating'}</span>`, rec);
   renderChips();
   refreshInbox();
 }
@@ -1604,7 +1610,7 @@ async function myGamesForMistakes() {
     try {
       const rows = await rpc('my_games', { p_limit: 150 });
       await loadProfiles(rows.flatMap((r) => [r.white, r.black]));
-      const cloudRecs = rows.map(rowToRec);
+      const cloudRecs = rows.map(rowToRec).filter((r) => !r.variant);
       const ids = new Set(cloudRecs.map((r) => r.id));
       games = [...cloudRecs, ...games.filter((g) => !g.cloudId || !ids.has(g.cloudId))];
     } catch {}
@@ -2258,7 +2264,7 @@ async function refreshInbox() {
   if (!loggedIn() || inboxBusy) return;
   inboxBusy = true;
   try {
-    const [games, chs, friends] = await Promise.all([rpc('my_active_games'), rpc('my_challenges'), rpc('my_friends')]);
+    const [games, chs, friends] = await Promise.all([rpc('my_active_games'), rpc('my_challenges_v2').catch(() => rpc('my_challenges')), rpc('my_friends')]);
     FRIENDS = friends;
     await loadProfiles(games.flatMap((g) => [g.white, g.black]));
     // abrir automáticamente una partida en vivo recién creada (el rival aceptó mi desafío)
@@ -2286,7 +2292,7 @@ function renderActive(games) {
     const op = PROFILES[myColor === 'w' ? g.black : g.white] || { username: '?' };
     const n = (g.sans || []).length;
     const myTurn = (n % 2 === 0 ? 'w' : 'b') === myColor;
-    let extra = tcLabel(g.tc);
+    let extra = tcLabel(g.tc) + (g.variant === '960' ? ' · Chess960' : '');
     if (g.corr_days) extra += ' · ' + fmtLeft(serverToLocal(g.last_move_at) + g.corr_days * DAY - Date.now());
     return `<div class="litem ${myTurn ? 'turn' : ''}" data-game="${g.id}"><div class="grow"><b>${myColor === 'w' ? '♔' : '♚'} vs ${esc(op.username)}</b>
       <div class="small muted">${extra} · ${Math.ceil(n / 2)} jug.</div></div><span class="pill ${myTurn ? 'go' : ''}">${myTurn ? 'Tu turno' : 'Esperando'}</span></div>`;
@@ -2297,10 +2303,10 @@ $('#activeGames').onclick = (e) => { const it = e.target.closest('[data-game]');
 function renderChallenges(chs) {
   const inc = chs.filter((c) => c.incoming), out = chs.filter((c) => !c.incoming);
   $('#incomingCh').innerHTML = inc.length ? '<div class="list-title">Desafíos recibidos</div>' + inc.map((c) => `
-    <div class="litem turn"><div class="grow"><b>@${esc(c.from_username)} te desafía</b><div class="small muted">${tcLabel(c.tc)} · ${c.color === 'r' ? 'color aleatorio' : c.color === 'w' ? 'tú con negras' : 'tú con blancas'}</div></div>
+    <div class="litem turn"><div class="grow"><b>@${esc(c.from_username)} te desafía${c.variant === '960' ? ' a Chess960' : ''}</b><div class="small muted">${tcLabel(c.tc)} · ${c.color === 'r' ? 'color aleatorio' : c.color === 'w' ? 'tú con negras' : 'tú con blancas'}</div></div>
     <button class="btn small primary" data-acc="${c.id}">Aceptar</button><button class="btn small ghost" data-dec="${c.id}">✕</button><button class="btn small ghost" data-block="${c.from_id}" data-bname="${esc(c.from_username)}" title="Bloquear">🚫</button></div>`).join('') : '';
   $('#outgoingCh').innerHTML = out.length ? '<div class="list-title">Desafíos enviados</div>' + out.map((c) => `
-    <div class="litem"><div class="grow"><b>${c.to_username ? 'Esperando a @' + esc(c.to_username) : 'Link abierto · ' + c.code}</b><div class="small muted">${tcLabel(c.tc)}</div></div>
+    <div class="litem"><div class="grow"><b>${c.to_username ? 'Esperando a @' + esc(c.to_username) : 'Link abierto · ' + c.code}</b><div class="small muted">${tcLabel(c.tc)}${c.variant === '960' ? ' · Chess960' : ''}</div></div>
     ${c.code ? `<button class="btn small" data-share="${c.code}">Compartir</button>` : ''}<button class="btn small ghost" data-dec="${c.id}">Cancelar</button></div>`).join('') : '';
 }
 document.addEventListener('click', async (e) => {
@@ -2328,7 +2334,7 @@ function renderChallengeTargets(pre) {
 $('#createCh').onclick = async () => {
   const to = $('#chTo').value || null;
   try {
-    const c = await rpc('create_challenge', { p_to_username: to, p_tc: state.lastSetup.onlineTc, p_color: state.lastSetup.onlineColor });
+    const c = await rpc(state.lastSetup.onlineVar === '960' ? 'create_challenge960' : 'create_challenge', { p_to_username: to, p_tc: state.lastSetup.onlineTc, p_color: state.lastSetup.onlineColor });
     if (c.code) shareCode(c.code); else { toast('Desafío enviado a @' + to); notify('challenge', { id: c.id }); }
     refreshInbox();
   } catch (e) { toast(errMsg(e)); }
@@ -2466,6 +2472,7 @@ function rowToRec(row) {
     result: row.result, reason: REASONS[row.reason] || row.reason || '', myScore, delta: (myColor === 'w' ? row.white_delta : row.black_delta) || 0,
     rated: row.rated, ratingBefore: myColor === 'w' ? row.white_rating : row.black_rating, sans: row.sans || [],
     opening: row.opening_name, eco: row.opening_eco, analysis: row.analysis,
+    ...(row.variant ? { variant: row.variant, startFen: row.start_fen } : {}),
   };
   if (row.analysis && row.analysis.summary) rec.acc = row.analysis.summary[myColor].accuracy;
   rec.pgn = row.pgn || buildPgn(rec);

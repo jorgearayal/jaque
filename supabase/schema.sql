@@ -1720,3 +1720,160 @@ do $$ begin
   perform cron.schedule('jaque-limpieza', '23 7 * * *', 'select public._cleanup()');
 exception when others then raise notice 'pg_cron no disponible: %', sqlerrm;
 end $$;
+-- ================================================================ Chess960 online
+-- Las partidas 960 no tienen rating (no se mezclan con el ajedrez normal).
+alter table public.games add column if not exists variant text check (variant in ('960'));
+alter table public.games add column if not exists start_fen text check (start_fen is null or length(start_fen) <= 100);
+alter table public.challenges add column if not exists variant text check (variant in ('960'));
+alter table public.challenges add column if not exists start_fen text check (start_fen is null or length(start_fen) <= 100);
+grant select (variant, start_fen) on public.games to authenticated;
+
+-- posición inicial 960 al azar (esquema estándar de numeración 0..959)
+create or replace function public._fen960(p_n int default null) returns text
+language plpgsql volatile set search_path = public as $$
+declare n int := coalesce(p_n, floor(random() * 960)::int); r text[] := array_fill(''::text, array[8]);
+        k int; f int[]; i int; krn text; back text := '';
+begin
+  k := n;
+  r[2 * (k % 4) + 2] := 'b'; k := k / 4;
+  r[2 * (k % 4) + 1] := 'b'; k := k / 4;
+  f := array(select g from generate_series(1, 8) g where r[g] = '' order by g);
+  r[f[(k % 6) + 1]] := 'q'; k := k / 6;
+  krn := (array['nn---', 'n-n--', 'n--n-', 'n---n', '-nn--', '-n-n-', '-n--n', '--nn-', '--n-n', '---nn'])[k + 1];
+  f := array(select g from generate_series(1, 8) g where r[g] = '' order by g);
+  for i in 1..5 loop if substr(krn, i, 1) = 'n' then r[f[i]] := 'n'; end if; end loop;
+  f := array(select g from generate_series(1, 8) g where r[g] = '' order by g);
+  r[f[1]] := 'r'; r[f[2]] := 'k'; r[f[3]] := 'r';
+  back := array_to_string(r, '');
+  return back || '/pppppppp/8/8/8/8/PPPPPPPP/' || upper(back) || ' w KQkq - 0 1';
+end $$;
+revoke all on function public._fen960(int) from public, anon, authenticated;
+
+-- desafío 960: mismas reglas que create_challenge; la posición la elige el servidor
+create or replace function public.create_challenge960(p_to_username text, p_tc text, p_color text)
+returns public.challenges language plpgsql security definer set search_path = public as $$
+declare c public.challenges;
+begin
+  c := create_challenge(p_to_username, p_tc, p_color);
+  update challenges set variant = '960', start_fen = _fen960() where id = c.id returning * into c;
+  return c;
+end $$;
+revoke all on function public.create_challenge960(text, text, text) from public, anon;
+grant execute on function public.create_challenge960(text, text, text) to authenticated;
+
+create or replace function public.my_challenges_v2()
+returns table(id uuid, from_id uuid, to_id uuid, code text, tc text, color text, status text, game_id uuid, created_at timestamptz,
+              from_username text, to_username text, incoming boolean, variant text)
+language sql stable security definer set search_path = public as $$
+  select c.id, c.from_id, c.to_id, c.code, c.tc, c.color, c.status, c.game_id, c.created_at,
+         pf.username, pt.username, c.to_id = auth.uid(), c.variant
+    from challenges c
+    join profiles pf on pf.id = c.from_id
+    left join profiles pt on pt.id = c.to_id
+   where auth.uid() in (c.from_id, c.to_id) and c.status = 'open' and c.created_at > now() - interval '7 days'
+   order by c.created_at desc
+$$;
+revoke all on function public.my_challenges_v2() from public, anon;
+grant execute on function public.my_challenges_v2() to authenticated;
+
+create or replace function public.accept_challenge(p_id uuid default null, p_code text default null) returns uuid
+language plpgsql security definer set search_path = public as $$
+declare me uuid := _require_me(); c public.challenges; w uuid; b uuid; col text; gid uuid;
+begin
+  if p_id is not null then
+    select * into c from challenges where id = p_id for update;
+  else
+    select * into c from challenges where code = upper(p_code) for update;
+  end if;
+  if not found then raise exception 'Desafío no encontrado'; end if;
+  if c.status = 'accepted' and c.game_id is not null and me in (select white from games where id = c.game_id union select black from games where id = c.game_id) then
+    return c.game_id;
+  end if;
+  if c.status <> 'open' then raise exception 'El desafío ya no está disponible'; end if;
+  if c.from_id = me then raise exception 'Es tu propio desafío: compártelo con un amigo'; end if;
+  if c.to_id is not null and c.to_id <> me then raise exception 'Este desafío es para otra persona'; end if;
+  if _blocked(me, c.from_id) then raise exception 'El desafío ya no está disponible'; end if;
+  col := case when c.color = 'r' then (case when random() < 0.5 then 'w' else 'b' end) else c.color end;
+  if col = 'w' then w := c.from_id; b := me; else w := me; b := c.from_id; end if;
+  gid := _new_game(w, b, c.tc, case when c.tc like 'corr-%' then 'corr' else 'online' end);
+  if c.variant is not null then
+    update games set variant = c.variant, start_fen = c.start_fen, rated = false where id = gid;
+  end if;
+  update challenges set status = 'accepted', game_id = gid, to_id = coalesce(to_id, me) where id = c.id;
+  return gid;
+end $$;
+
+create or replace function public.offer_rematch(p_game uuid) returns uuid
+language plpgsql security definer set search_path = public as $$
+declare me uuid := _require_me(); g public.games; gid uuid;
+begin
+  select * into g from games where id = p_game for update;
+  if not found or me not in (g.white, g.black) or g.status <> 'finished' then raise exception 'No disponible'; end if;
+  if g.rematch_game is not null then return g.rematch_game; end if;
+  if g.rematch_offer is not null and g.rematch_offer <> me then
+    gid := _new_game(g.black, g.white, g.tc, g.mode);
+    if g.variant is not null then   -- misma posición, colores cambiados
+      update games set variant = g.variant, start_fen = g.start_fen, rated = false where id = gid;
+    end if;
+    update games set rematch_game = gid, updated_at = now() where id = p_game;
+    return gid;
+  end if;
+  update games set rematch_offer = me, updated_at = now() where id = p_game;
+  return null;
+end $$;
+
+-- las variantes no mueven el rating
+create or replace function public._finish(p_game uuid, p_result text, p_reason text, p_rated boolean) returns void
+language plpgsql security definer set search_path = public as $$
+declare g public.games; pw public.profiles; pb public.profiles; sw numeric; dw int := 0; db int := 0; v_rated boolean;
+        cat text; rw int; rb int; nw int; nb int;
+begin
+  select * into g from games where id = p_game for update;
+  if g.status <> 'active' then return; end if;
+  v_rated := p_rated and g.variant is null and coalesce(array_length(g.sans, 1), 0) >= 2 and g.white is not null and g.black is not null;
+  if v_rated then
+    select * into pw from profiles where id = g.white for update;
+    select * into pb from profiles where id = g.black for update;
+    sw := case p_result when '1-0' then 1 when '0-1' then 0 else 0.5 end;
+    cat := _tc_cat(g.tc);
+    rw := case cat when 'bala' then pw.r_bala when 'blitz' then pw.r_blitz when 'rapidas' then pw.r_rapidas else pw.r_corr end;
+    rb := case cat when 'bala' then pb.r_bala when 'blitz' then pb.r_blitz when 'rapidas' then pb.r_rapidas else pb.r_corr end;
+    nw := case cat when 'bala' then pw.g_bala when 'blitz' then pw.g_blitz when 'rapidas' then pw.g_rapidas else pw.g_corr end;
+    nb := case cat when 'bala' then pb.g_bala when 'blitz' then pb.g_blitz when 'rapidas' then pb.g_rapidas else pb.g_corr end;
+    dw := _elo_delta(rw, rb, sw, nw);
+    db := _elo_delta(rb, rw, 1 - sw, nb);
+    perform _apply_online(g.white, cat, dw, sw);
+    perform _apply_online(g.black, cat, db, 1 - sw);
+  end if;
+  if g.mode = 'online' and g.base_ms is not null and coalesce(array_length(g.sans, 1), 0) >= 1 then
+    if coalesce(array_length(g.sans, 1), 0) % 2 = 0 then
+      g.white_ms := greatest(0, g.white_ms - (extract(epoch from (now() - g.last_move_at)) * 1000)::int);
+    else
+      g.black_ms := greatest(0, g.black_ms - (extract(epoch from (now() - g.last_move_at)) * 1000)::int);
+    end if;
+  end if;
+  update games set status = 'finished', result = p_result, reason = p_reason, rated = v_rated,
+    white_delta = case when v_rated then dw end, black_delta = case when v_rated then db end,
+    white_ms = g.white_ms, black_ms = g.black_ms,
+    draw_offer = null, ended_at = now(), updated_at = now()
+   where id = p_game;
+end $$;
+
+-- estadísticas por ritmo: solo ajedrez normal
+create or replace function public.my_stats()
+returns table(kind text, cat text, games integer, w integer, d integer, l integer, opp_avg integer, best integer, last_rating integer)
+language sql stable security definer set search_path = public as $$
+  with mine as (
+    select g.mode, g.tc, g.rated, g.created_at,
+           case when g.result = '1/2-1/2' then 0.5 when (g.result = '1-0') = (g.white is not distinct from auth.uid()) then 1 else 0 end as score,
+           case when g.white is not distinct from auth.uid() then g.black_rating else g.white_rating end as opp_r,
+           case when g.white is not distinct from auth.uid() then g.white_rating + coalesce(g.white_delta, 0) else g.black_rating + coalesce(g.black_delta, 0) end as after_r
+      from games g
+     where auth.uid() in (g.white, g.black) and g.status = 'finished' and coalesce(g.reason, '') <> 'abort' and g.variant is null
+  )
+  select case when mode = 'bot' then 'bot' else 'online' end, _tc_cat(tc), count(*)::int,
+         count(*) filter (where score = 1)::int, count(*) filter (where score = 0.5)::int, count(*) filter (where score = 0)::int,
+         round(avg(opp_r))::int, max(after_r) filter (where rated)::int,
+         (array_agg(after_r order by created_at desc) filter (where rated))[1]
+    from mine group by 1, 2
+$$;
