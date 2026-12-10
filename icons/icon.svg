@@ -1,8 +1,9 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
-  <rect width="512" height="512" rx="96" fill="#1b1714"/>
-  <g transform="translate(96 96)">
-    <rect width="320" height="320" rx="18" fill="#a97a52"/>
-    <path d="M0 0h80v80H0zM160 0h80v80h-80zM80 80h80v80H80zM240 80h80v80h-80zM0 160h80v80H0zM160 160h80v80h-80zM80 240h80v80H80zM240 240h80v80h-80z" fill="#ead7b6"/>
+  <rect width="512" height="512" rx="112" fill="#1b1714"/>
+  <g transform="translate(56 50) scale(4)">
+    <path fill="#d4a24c" d="M24 84h52a4 4 0 0 1 4 4v4a4 4 0 0 1-4 4H24a4 4 0 0 1-4-4v-4a4 4 0 0 1 4-4z"/>
+    <path fill="#d4a24c" d="M31 80c0-13 5-20 13-26l2-3c-5 1-9 2-13 1-5-1-9-4-10-8-1-3 0-5 2-8l12-13 2-10c0-2 2-3 4-2l6 6c17 1 29 13 30 31 1 12-3 23-8 32z"/>
+    <circle cx="42" cy="31" r="3.2" fill="#1b1714"/>
+    <path d="M56 26c6 4 10 10 11 18M60 20c7 5 12 12 13 21" stroke="#1b1714" stroke-width="3" stroke-linecap="round" fill="none"/>
   </g>
-  <text x="256" y="350" font-size="300" text-anchor="middle" fill="#d4a24c" stroke="#1b1714" stroke-width="14" paint-order="stroke" font-family="DejaVu Sans, sans-serif">♞</text>
 </svg>
