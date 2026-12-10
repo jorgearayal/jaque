@@ -2465,3 +2465,8 @@ do $$ declare f record; begin
   loop execute format('revoke all on function %s from public, anon', f.sig); execute format('grant execute on function %s to authenticated', f.sig); end loop;
 end $$;
 revoke all on function public.is_admin() from public, anon, authenticated;
+
+-- ===================== Noticias: acceso por RPC (llaves nuevas) =====================
+-- La edge function usa la llave pública + estas funciones security-definer en vez de la
+-- service_role legada. news_upsert va protegida por app_secrets('news_secret').
+-- (definiciones de news_feeds, news_last_fetch, get_news, news_upsert — ver migración news_rpc_access)
