@@ -1,6 +1,6 @@
 {
-  "name": "Jaque",
-  "short_name": "Jaque",
+  "name": "AndesChess",
+  "short_name": "AndesChess",
   "description": "Ajedrez contra Stockfish o en vivo con amigos, con reloj, análisis y rating.",
   "lang": "es",
   "start_url": "./",

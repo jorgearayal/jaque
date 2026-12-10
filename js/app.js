@@ -372,7 +372,7 @@ async function renderPush() {
   const t = $('#pushTxt'), b = $('#pushBtn'); if (!t) return;
   const st = await pushState().catch(() => 'unsupported');
   const ios = /iPhone|iPad/.test(navigator.userAgent) && !window.navigator.standalone;
-  const msg = { on: 'Avisos activados en este teléfono', off: 'Avisos de desafíos y de «te toca» (correspondencia)', denied: 'Bloqueaste los avisos: actívalos en los ajustes del navegador', unsupported: ios ? 'En iPhone: primero agrega Jaque a la pantalla de inicio (Compartir → Agregar a inicio)' : 'Este navegador no admite avisos' }[st];
+  const msg = { on: 'Avisos activados en este teléfono', off: 'Avisos de desafíos y de «te toca» (correspondencia)', denied: 'Bloqueaste los avisos: actívalos en los ajustes del navegador', unsupported: ios ? 'En iPhone: primero agrega AndesChess a la pantalla de inicio (Compartir → Agregar a inicio)' : 'Este navegador no admite avisos' }[st];
   t.textContent = msg;
   b.textContent = st === 'on' ? 'Desactivar' : 'Activar';
   b.classList.toggle('hidden', st === 'denied' || st === 'unsupported');
@@ -842,7 +842,7 @@ function buildPgn(rec) {
   if (rec.variant) {
     const me = myName(), opp = rec.opp.name;
     const d = new Date(rec.date);
-    const H = { Event: `Jaque ${VARIANTS[rec.variant].name}`, Site: 'Jaque', Date: `${d.getFullYear()}.${String(d.getMonth() + 1).padStart(2, '0')}.${String(d.getDate()).padStart(2, '0')}`,
+    const H = { Event: `AndesChess ${VARIANTS[rec.variant].name}`, Site: 'AndesChess', Date: `${d.getFullYear()}.${String(d.getMonth() + 1).padStart(2, '0')}.${String(d.getDate()).padStart(2, '0')}`,
       White: rec.names ? rec.names.w : rec.myColor === 'w' ? me : opp, Black: rec.names ? rec.names.b : rec.myColor === 'w' ? opp : me, Result: rec.result || '*',
       Variant: { '960': 'Chess960', koth: 'King of the Hill', '3check': 'Three-check' }[rec.variant] };
     if (rec.startFen) { H.SetUp = '1'; H.FEN = rec.startFen; }
@@ -856,8 +856,8 @@ function buildPgn(rec) {
   const d = new Date(rec.date);
   const tc = parseTc(rec.tc);
   if (rec.names) { c.setHeader('White', rec.names.w); c.setHeader('Black', rec.names.b); }
-  c.setHeader('Event', rec.mode === 'local' ? 'Jaque dos jugadores' : rec.mode === 'bot' ? (rec.practice ? 'Jaque práctica' : 'Jaque vs computador') : rec.mode === 'corr' ? 'Jaque correspondencia' : 'Jaque online');
-  c.setHeader('Site', 'Jaque');
+  c.setHeader('Event', rec.mode === 'local' ? 'AndesChess dos jugadores' : rec.mode === 'bot' ? (rec.practice ? 'AndesChess práctica' : 'AndesChess vs computador') : rec.mode === 'corr' ? 'AndesChess correspondencia' : 'AndesChess online');
+  c.setHeader('Site', 'AndesChess');
   c.setHeader('Date', `${d.getFullYear()}.${String(d.getMonth() + 1).padStart(2, '0')}.${String(d.getDate()).padStart(2, '0')}`);
   if (!rec.names) { c.setHeader('White', rec.myColor === 'w' ? me : opp); c.setHeader('Black', rec.myColor === 'w' ? opp : me); }
   c.setHeader('Result', rec.result || '*');
@@ -2373,8 +2373,8 @@ document.addEventListener('click', async (e) => {
 });
 async function shareCode(code) {
   const url = APP_URL + '#j=' + code;
-  const text = `Te desafío a una partida en Jaque (código ${code})`;
-  if (navigator.share) { try { await navigator.share({ title: 'Jaque', text, url }); return; } catch { return; } }
+  const text = `Te desafío a una partida en AndesChess (código ${code})`;
+  if (navigator.share) { try { await navigator.share({ title: 'AndesChess', text, url }); return; } catch { return; } }
   await navigator.clipboard.writeText(url).catch(() => {}); toast('Link copiado');
 }
 
@@ -2556,7 +2556,7 @@ function saveExt() {
 function openImport() {
   const months = state.lastSetup.extMonths || 3;
   openSheet(`<div class="sheethead"><b>Importar partidas</b><button class="btn ghost small" data-close>✕</button></div>
-    <p class="muted small" style="margin-top:0">Solo tu nombre de usuario: no pide contraseña. Se guardan en este teléfono y aparecen en el historial, el informe y Mis errores (no cambian tu rating en Jaque).</p>
+    <p class="muted small" style="margin-top:0">Solo tu nombre de usuario: no pide contraseña. Se guardan en este teléfono y aparecen en el historial, el informe y Mis errores (no cambian tu rating en AndesChess).</p>
     <label class="lbl">Usuario de chess.com</label><input id="imCC" maxlength="30" autocomplete="off" autocapitalize="off" spellcheck="false" value="${esc(EXT.cc || '')}" placeholder="opcional">
     <label class="lbl">Usuario de Lichess</label><input id="imLI" maxlength="30" autocomplete="off" autocapitalize="off" spellcheck="false" value="${esc(EXT.li || '')}" placeholder="opcional">
     <label class="lbl">Desde hace</label><div class="seg" id="imMonths"><button data-v="1">1 mes</button><button data-v="3">3 meses</button><button data-v="6">6 meses</button><button data-v="12">1 año</button></div>

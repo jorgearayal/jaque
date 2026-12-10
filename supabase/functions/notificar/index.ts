@@ -1,4 +1,4 @@
-// Edge Function «notificar»: notificaciones push (Web Push) de Jaque.
+// Edge Function «notificar»: notificaciones push (Web Push) de AndesChess.
 // GET  → devuelve la clave pública VAPID (las claves se generan aquí la primera vez y se guardan
 //        en la tabla app_secrets, que solo puede leer el servidor).
 // POST → { type, id } envía un aviso: 'challenge' | 'start' | 'friend' | 'tournament' (a los invitados).
@@ -112,7 +112,7 @@ Deno.serve(async (req) => {
       const { data: f } = await admin.from('friendships').select('status, requested_by').eq('a', a).eq('b', b).single();
       if (!f || f.requested_by !== me || f.status !== 'pending') return json({ sent: 0 });
       if (!(await allowed(me, other, 'friend'))) return json({ sent: 0 });
-      return json({ sent: await sendTo(other, { title: 'Solicitud de amistad', body: `${who} quiere ser tu amigo en Jaque`, url: APP + '?tab=friends', tag: 'friend-' + me }) });
+      return json({ sent: await sendTo(other, { title: 'Solicitud de amistad', body: `${who} quiere ser tu amigo en AndesChess`, url: APP + '?tab=friends', tag: 'friend-' + me }) });
     }
     if (body.type === 'tournament') {
       const { data: t } = await admin.from('tournaments').select('id, name, kind, tc, created_by, starts_at, created_at').eq('id', body.id).single();

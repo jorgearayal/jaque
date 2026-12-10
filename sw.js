@@ -1,5 +1,5 @@
 // Cache para jugar contra el bot sin conexión.
-const CACHE = 'jaque-v32';
+const CACHE = 'jaque-v33';
 const ASSETS = [
   './', 'index.html', 'style.css', 'manifest.webmanifest',
   'js/app.js', 'js/engine.js', 'js/analysis.js', 'js/cloud.js', 'js/config.js', 'js/openings.js', 'js/book.js', 'js/store.js', 'js/drills.js', 'js/importer.js', 'js/vchess.js', 'js/icons.js', 'vendor/chessops.js', 'vendor/puzzles.json', 'vendor/courses.json',
@@ -30,7 +30,7 @@ self.addEventListener('fetch', (e) => {
 self.addEventListener('push', (e) => {
   let d = {};
   try { d = e.data ? e.data.json() : {}; } catch { d = { body: e.data && e.data.text() }; }
-  e.waitUntil(self.registration.showNotification(d.title || 'Jaque', {
+  e.waitUntil(self.registration.showNotification(d.title || 'AndesChess', {
     body: d.body || '', icon: 'icons/icon-192.png', badge: 'icons/badge-96.png', 'fonts/archivo-latin-wdth-normal.woff2', 'fonts/archivo-latin-ext-wdth-normal.woff2', tag: d.tag, renotify: !!d.tag,
     data: { url: d.url || './' },
   }));

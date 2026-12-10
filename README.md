@@ -1,4 +1,4 @@
-# Jaque ♞
+# AndesChess
 
 Ajedrez para el celular (PWA instalable, sin servidor propio).
 
@@ -8,7 +8,7 @@ Ajedrez para el celular (PWA instalable, sin servidor propio).
 - **Amigos y ranking** entre amigos.
 - **Notificaciones push**: desafíos, solicitudes de amistad, partida lista y «te toca» en correspondencia.
 - **Jugadas validadas en el servidor** (Edge Function `jugar`), límites anti-spam y borrado de cuenta desde la app.
-- **Chess Learning**: tus partidas de Jaque alimentan los cursos, botón «Entrenar esta apertura» desde el análisis y práctica de líneas contra el bot.
+- **Chess Learning**: tus partidas de AndesChess alimentan los cursos, botón «Entrenar esta apertura» desde el análisis y práctica de líneas contra el bot.
 - **Reloj**: bala (1+0, 1+1, 2+1), blitz (3+0, 3+2, 5+0, 5+3), rápidas (10+0, 10+5, 15+10, 30+0), sin reloj y correspondencia (1, 3 o 7 días por jugada).
 - **Análisis post-partida**: evaluación por jugada, gráfico, barra de evaluación, imprecisiones/errores/errores graves, mejor jugada sugerida y precisión de cada jugador.
 - **Historial** con export PGN (una partida o todas).
