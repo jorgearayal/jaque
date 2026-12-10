@@ -67,6 +67,7 @@ const seenGames = new Set();
 function toast(msg, ms = 2400) {
   const t = $('#toast');
   t.textContent = msg; t.classList.remove('hidden');
+  t.classList.toggle('top', !!document.querySelector('.modal:not(.hidden), #sheet:not(.hidden)'));
   clearTimeout(toast._t); toast._t = setTimeout(() => t.classList.add('hidden'), ms);
 }
 function show(id) { $$('.screen').forEach((s) => s.classList.toggle('active', s.id === id)); resizeBoards(); try { window.Sentry?.setTag('pantalla', id); } catch {} }
@@ -375,9 +376,7 @@ function renderAccount() {
     const av = p.avatar_url ? `<img src="${esc(p.avatar_url)}" alt="" referrerpolicy="no-referrer">` : `<div class="avatar">${esc((p.username || '?')[0].toUpperCase())}</div>`;
     el.innerHTML = `${av}<div class="grow"><div class="uname">@${esc(p.username || '…')}</div><div class="muted small">${esc(p.display_name || cloud.user.email || '')}</div></div>
       <div><button class="btn small" id="editUser">Cambiar usuario</button><button class="btn small ghost" id="logoutBtn">Salir</button></div>
-      <div class="pushrow" style="flex-basis:100%"><span id="pushTxt" class="small muted">Avisos en este teléfono…</span><button class="btn small" id="pushBtn">…</button></div>
-      <button class="btn small ghost danger" id="deleteAcc" style="flex-basis:100%">Borrar mi cuenta</button>`;
-    renderPush();
+`;
     $('#editUser').onclick = async () => {
       const v = prompt('Nuevo nombre de usuario (3 a 20 letras, números o _):', p.username);
       if (!v || v === p.username) return;
@@ -385,14 +384,6 @@ function renderAccount() {
       catch (e) { toast(errMsg(e)); }
     };
     $('#logoutBtn').onclick = async () => { await signOut(); };
-    $('#deleteAcc').onclick = async () => {
-      const u = cloud.profile && cloud.profile.username;
-      const v = prompt(`Esto borra tu cuenta, tus ratings, amistades, desafíos, tus partidas contra el bot y el respaldo de Chess Learning. No se puede deshacer.\n\nEscribe tu usuario (${u}) para confirmar:`);
-      if (v == null) return;
-      if (v.trim().toLowerCase() !== String(u).toLowerCase()) { toast('El usuario no coincide: no se borró nada'); return; }
-      try { await deleteAccount(); toast('Cuenta borrada'); renderHome(); }
-      catch (e) { toast('No se pudo borrar: ' + errMsg(e)); }
-    };
   }
 }
 async function renderPush() {
@@ -623,7 +614,7 @@ function renderMoves() {
     h += `<span class="${i === sans.length - 1 ? 'cur' : ''}">${fig(s)}</span>`;
   });
   const el = $('#moveStrip');
-  el.innerHTML = h || (G.practice ? '<span class="n">Práctica de apertura</span>' : G.openingLabel ? `<span class="n">El bot juega ${esc(G.openingLabel)}</span>` : '');
+  el.innerHTML = h || `<span class="n empty">${G.practice ? 'Práctica de apertura' : G.openingLabel ? `El bot juega ${esc(G.openingLabel)}` : 'Las jugadas aparecerán aquí'}</span>`;
   el.scrollLeft = el.scrollWidth;
 }
 
@@ -2044,7 +2035,7 @@ function markAchievements(list, announce = true) {
   for (const x of list) if (x.done && !state.ach[x.id]) { state.ach[x.id] = Date.now(); fresh.push(x); }
   if (fresh.length) {
     save();
-    if (announce) { beep(990, 0.1, 'sine', 0.15); toast(`🏅 Logro: ${fresh.map((x) => x.name).join(', ')}`, 3600); }
+    if (announce) { beep(990, 0.1, 'sine', 0.15); toast(`${fresh.length > 1 ? 'Logros' : 'Logro'}: ${fresh.map((x) => x.name).join(', ')}`, 3600); }
   }
 }
 // revisa logros tras cada evento, con las partidas de este teléfono más las últimas cargadas de la nube
@@ -2248,8 +2239,25 @@ function renderSettings() {
       <label class="setrow"><span><b>Volumen</b></span><input type="range" min="0" max="1" step="0.1" value="${P.volume}" data-pref="volume"></label>
       ${row('vibrate', 'Vibración', 'En jaques, errores y avisos (si el teléfono lo permite)', P.vibrate)}
     </div>
-    <button class="btn ghost danger" id="resetData">Borrar datos de este teléfono</button>`;
+    ${loggedIn() ? `<label class="lbl">Cuenta</label>
+    <div class="card setcard">
+      <div class="setrow"><span><b>Avisos en este teléfono</b><small id="pushTxt">…</small></span><button class="btn small" id="pushBtn">…</button></div>
+    </div>` : ''}
+    <label class="lbl">Zona de cuidado</label>
+    <button class="btn ghost danger" id="resetData">Borrar datos de este teléfono</button>
+    ${loggedIn() ? '<button class="btn ghost danger" id="deleteAcc">Borrar mi cuenta</button>' : ''}`;
   $('#resetData').onclick = resetLocalData;
+  if (loggedIn()) {
+    renderPush();
+    $('#deleteAcc').onclick = async () => {
+      const u = cloud.profile && cloud.profile.username;
+      const v = prompt(`Esto borra tu cuenta, tus ratings, amistades, desafíos, tus partidas contra el bot y el respaldo de Chess Learning. No se puede deshacer.\n\nEscribe tu usuario (${u}) para confirmar:`);
+      if (v == null) return;
+      if (v.trim().toLowerCase() !== String(u).toLowerCase()) { toast('El usuario no coincide: no se borró nada'); return; }
+      try { await deleteAccount(); toast('Cuenta borrada'); renderHome(); renderSettings(); }
+      catch (e) { toast('No se pudo borrar: ' + errMsg(e)); }
+    };
+  }
 }
 TAB_HOOKS.settings = renderSettings;
 $('#settingsBody').addEventListener('change', (e) => {
@@ -2512,7 +2520,7 @@ $('#createCh').onclick = async () => {
 async function joinCode(code) {
   code = (code || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
   if (code.length !== 6) { toast('El código tiene 6 caracteres'); return; }
-  if (!loggedIn()) { sessionStorage.setItem('jaque.pendingJoin', code); goTab('online'); toast('Entra con Google para unirte'); return; }
+  if (!loggedIn()) { sessionStorage.setItem('jaque.pendingJoin', code); goTab('online'); toast('Entra o crea tu cuenta para unirte'); return; }
   try { const gid = await rpc('accept_challenge', { p_code: code }); notify('start', { id: gid }); openOnlineGame(gid); }
   catch (e) { toast(errMsg(e)); }
 }
@@ -2880,15 +2888,16 @@ function renderSummary() {
 }
 function renderGraph() {
   const ev = A.data.evals, n = ev.length;
-  if (n < 2) return;
+  $('#evalGraph').classList.toggle('hidden', n < 7);
+  if (n < 7) return;
   const W = 300, H = 70;
   const pts = ev.map((e, i) => [i / (n - 1) * W, H - winPct(Math.max(-1500, Math.min(1500, e.cpW))) / 100 * H]);
   const line = pts.map((p) => p.map((v) => v.toFixed(1)).join(',')).join(' ');
   const marks = A.data.moves.map((m, i) => (m.cls === 'blunder' || m.cls === 'mistake')
     ? `<circle cx="${pts[i + 1][0].toFixed(1)}" cy="${pts[i + 1][1].toFixed(1)}" r="2.2" fill="${m.cls === 'blunder' ? '#f06b66' : '#f0a24c'}"/>` : '').join('');
-  $('#evalGraph').innerHTML = `<rect x="0" y="0" width="${W}" height="${H}" fill="#2b241c"/>
-    <polygon points="0,${H} ${line} ${W},${H}" fill="#efe9f3"/>
-    <line x1="0" y1="${H / 2}" x2="${W}" y2="${H / 2}" stroke="#8a7a66" stroke-width=".5" stroke-dasharray="2 2"/>
+  $('#evalGraph').innerHTML = `<polygon points="0,${H} ${line} ${W},${H}" fill="#efe9f3" fill-opacity=".14"/>
+    <line x1="0" y1="${H / 2}" x2="${W}" y2="${H / 2}" stroke="#7a6c8c" stroke-width=".6" stroke-dasharray="3 3" vector-effect="non-scaling-stroke"/>
+    <polyline points="${line}" fill="none" stroke="#f2945c" stroke-width="1.6" stroke-linejoin="round" vector-effect="non-scaling-stroke"/>
     ${marks}<line id="gCursor" x1="0" y1="0" x2="0" y2="${H}" stroke="#f2945c" stroke-width="1.2"/>`;
   $('#evalGraph').onclick = (e) => { const r = e.currentTarget.getBoundingClientRect(); gotoPly(Math.round((e.clientX - r.left) / r.width * (n - 1))); };
 }
@@ -3291,3 +3300,15 @@ if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.se
   window.addEventListener('pageshow', fix);
   fix();
 })();
+
+// resumen junto al botón Jugar (siempre visible abajo)
+function updPlaySum() {
+  const el = $('#playSum'); if (!el) return;
+  const lv = $('#levels .on'), col = $('#colorSeg .on'), tc = $('#tcSeg .on'), op = $('#openingName');
+  const parts = [lv ? `Nivel ${lv.querySelector('b')?.textContent}` : '', col ? col.textContent : '', tc ? tc.textContent : ''];
+  const o = op && op.textContent.trim(); if (o && !/^Libre/.test(o)) parts.push(o);
+  const t = parts.filter(Boolean).join(' · '); if (el.textContent !== t) el.textContent = t;
+}
+$('#tab-play').addEventListener('click', () => setTimeout(updPlaySum, 0));
+new MutationObserver(updPlaySum).observe($('#tab-play'), { subtree: true, attributes: true, attributeFilter: ['class'], childList: true, characterData: true });
+updPlaySum();

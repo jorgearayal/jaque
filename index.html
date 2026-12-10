@@ -55,13 +55,13 @@
       </div>
       <label class="lbl">Reloj</label>
       <div id="tcSeg"></div>
-      <button class="btn primary big" id="startBot">Jugar</button>
+      <div class="playbar" id="playBar"><div class="playsum" id="playSum" aria-live="polite"></div><button class="btn primary big" id="startBot">Jugar</button></div>
     </div>
 
     <!-- Online -->
     <div class="tab" id="tab-online" data-parent="online">
       <div class="needlogin card hidden"><h3>Juega online con tu cuenta</h3>
-        <p class="muted small">Entra con Google para desafiar amigos, jugar por correspondencia y tener tu rating en la nube.</p>
+        <p class="muted small">Entra con tu correo o con Google para desafiar amigos, jugar por correspondencia y guardar tu rating.</p>
         <button class="btn primary big loginBtn">Entrar o crear cuenta</button></div>
       <div class="whenlogin">
         <div id="activeGames"></div>
@@ -103,7 +103,7 @@
     <!-- Amigos -->
     <div class="tab" id="tab-friends" data-parent="friends">
       <div class="needlogin card hidden"><h3>Amigos</h3>
-        <p class="muted small">Entra con Google para agregar amigos y ver el ranking.</p>
+        <p class="muted small">Entra con tu correo o con Google para agregar amigos y ver el ranking.</p>
         <button class="btn primary big loginBtn">Entrar o crear cuenta</button></div>
       <div class="whenlogin">
         <div class="card hidden" id="liveCard"><h3 style="margin:0 0 6px" class="livehead"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M16.247 7.761a6 6 0 0 1 0 8.478" /> <path d="M19.075 4.933a10 10 0 0 1 0 14.134" /> <path d="M4.925 19.067a10 10 0 0 1 0-14.134" /> <path d="M7.753 16.239a6 6 0 0 1 0-8.478" /> <circle cx="12" cy="12" r="2" /></svg> En vivo ahora</h3><div id="liveList"></div></div>

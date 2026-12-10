@@ -552,3 +552,18 @@ details.credits summary { cursor: pointer; padding: 10px 0; min-height: 44px; di
 /* iOS 26: barra inferior tras cerrar el teclado */
 .bottomnav { bottom: var(--vv-gap, 0px); }
 @media not all and (min-width: 1000px) and (min-height: 560px) { body.typing .bottomnav { display: none; } }
+/* barra Jugar fija abajo en celular */
+.playbar { position: sticky; bottom: calc(var(--safe-b) + var(--vv-gap, 0px) - 27px); /* nav 63px menos los 90px que .tabs-body reserva abajo */ z-index: 5; margin: 18px -14px 0; padding: 24px 14px 10px;
+  background: linear-gradient(to bottom, transparent, var(--bg) 45%); }
+.playbar .btn { width: 100%; margin: 0; }
+.playsum { text-align: center; font-size: 13px; color: var(--muted); margin-bottom: 8px; min-height: 18px; font-variant-numeric: tabular-nums; }
+@media (min-width: 1000px) and (min-height: 560px) { .playbar { bottom: 0; margin: 18px 0 0; padding: 14px 0 18px; } }
+/* aviso arriba si hay una hoja o modal abierto */
+.toast.top { bottom: auto; top: calc(14px + var(--safe-t)); }
+/* jugada actual del análisis: contorno interior (no se corta) */
+.ana-moves .m.cur { outline: none; box-shadow: inset 0 0 0 1px var(--accent); }
+.movestrip .empty { color: var(--muted); font-size: 13px; }
+@media (min-width: 1000px) and (min-height: 560px) {
+  #game .movestrip { display: grid; grid-template-columns: 2.6em 1fr 1fr; align-content: start; gap: 2px 6px; }
+  #game .movestrip .empty { grid-column: 1 / -1; padding: 8px 6px; }
+}
