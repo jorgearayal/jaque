@@ -706,3 +706,22 @@ details.credits summary { cursor: pointer; padding: 10px 0; min-height: 44px; di
      reparten Bala/Blitz/Rápidas/Corresp a lo ancho y se leen mejor en una columna) */
   #tab-profile { max-width: 860px; }
 }
+
+/* ================= Diseño de escritorio para el análisis ================= */
+@media (min-width: 1000px) and (min-height: 560px) {
+  #analysis .ana-scroll {
+    display: grid;
+    grid-template-columns: auto 340px;
+    gap: 36px;
+    align-items: start;
+    justify-content: center;
+    max-width: 1080px;
+    margin: 0 auto;
+    padding-top: 18px;
+  }
+  #analysis .ana-progress { grid-column: 1 / -1; }
+  #analysis .ana-boardrow { grid-column: 1; align-self: start; position: sticky; top: 18px; }
+  #analysis .ana-boardrow .boardbox { width: min(calc(100dvh - 150px), 560px); }
+  #analysis .ana-side { grid-column: 2; min-width: 0; }
+  #analysis .graph { height: 96px; }
+}
