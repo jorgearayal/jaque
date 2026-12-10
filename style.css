@@ -725,3 +725,45 @@ details.credits summary { cursor: pointer; padding: 10px 0; min-height: 44px; di
   #analysis .ana-side { grid-column: 2; min-width: 0; }
   #analysis .graph { height: 96px; }
 }
+
+/* ================= Fluidez: movimiento + riqueza moderada (dic-2026) ================= */
+/* Subtítulos de las filas de Inicio (dentro de Marcador, sin cajas) */
+.trow .tbody { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.trow .tsub { font-size: 13px; font-weight: 500; color: var(--muted); font-stretch: normal; line-height: 1.25; }
+
+/* Feedback táctil */
+.trow { transition: background .15s ease, transform .12s ease; }
+.trow:active { transform: scale(.985); }
+.btn { transition: background .15s ease, border-color .15s ease, color .15s ease, transform .1s ease; }
+.btn:active { transform: scale(.96); }
+.bottomnav button { transition: color .2s ease, transform .12s ease; }
+.bottomnav button:active { transform: scale(.9); }
+.seg button { position: relative; transition: color .2s ease, transform .12s ease; }
+.seg button:active { transform: scale(.93); }
+
+/* Subrayado deslizante de los segmentos (reemplaza el text-decoration estático) */
+.seg button.on { text-decoration: none !important; }
+.seg button::after { content: ""; position: absolute; left: 0; right: 0; bottom: 2px; height: 2px;
+  background: var(--accent); border-radius: 2px; transform: scaleX(0); transform-origin: left center;
+  transition: transform .25s cubic-bezier(.22,.61,.36,1); pointer-events: none; }
+.seg button.on::after { transform: scaleX(1); }
+
+/* Scroll con inercia */
+.tabs-body, .ana-scroll { -webkit-overflow-scrolling: touch; }
+
+@media (prefers-reduced-motion: no-preference) {
+  @keyframes tabIn { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: none; } }
+  @keyframes rowIn { from { opacity: 0; transform: translateY(10px); } to { opacity: 1; transform: none; } }
+  @keyframes expandIn { from { opacity: 0; transform: translateY(-6px); } to { opacity: 1; transform: none; } }
+  .tab.active { animation: tabIn .30s cubic-bezier(.22,.61,.36,1); }
+  .tab.active .trainlist .trow { animation: rowIn .36s both cubic-bezier(.22,.61,.36,1); }
+  .tab.active .trainlist .trow:nth-child(1) { animation-delay: .02s; }
+  .tab.active .trainlist .trow:nth-child(2) { animation-delay: .06s; }
+  .tab.active .trainlist .trow:nth-child(3) { animation-delay: .10s; }
+  .tab.active .trainlist .trow:nth-child(4) { animation-delay: .14s; }
+  .tab.active .trainlist .trow:nth-child(5) { animation-delay: .18s; }
+  .tab.active .trainlist .trow:nth-child(6) { animation-delay: .22s; }
+  .tab.active .trainlist .trow:nth-child(7) { animation-delay: .26s; }
+  .tab.active .trainlist .trow:nth-child(8) { animation-delay: .30s; }
+  .botsetup:not(.hidden) { animation: expandIn .26s ease; }
+}
