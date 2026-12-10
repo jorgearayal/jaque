@@ -4,7 +4,7 @@ import { Engine, LEVELS, configureLevel, botMove } from './engine.js';
 import { analyzeGame, uciToSan, fmtEval, winPct } from './analysis.js';
 import { classify } from './openings.js';
 import { loadBook, esName as bookEs, linesFor, bookMove, mainLine } from './book.js';
-import { cloud, initCloud, loggedIn, signInGoogle, sendEmailCode, verifyEmailCode, signOut, rpc, callFn, deleteAccount, pushSupported, pushState, enablePush, disablePush, notify, refreshProfile, syncTime, serverToLocal, watchGame, watchChat, watchInbox, onAuthChange } from './cloud.js';
+import { cloud, initCloud, loggedIn, signInGoogle, sendEmailCode, verifyEmailCode, signOut, rpc, callFn, deleteAccount, pushSupported, pushState, enablePush, disablePush, notify, refreshProfile, syncTime, serverToLocal, watchGame, watchChat, watchInbox, onAuthChange, fetchNews } from './cloud.js';
 import { DRILL_GROUPS, DRILLS, goalText } from './drills.js';
 import { importChesscom, importLichess } from './importer.js';
 import { VChess, VARIANTS, fen960 } from './vchess.js';
@@ -542,8 +542,9 @@ function goTab(name) {
   $$('.mesub button').forEach((x) => x.classList.toggle('on', x.dataset.open === name));
   document.querySelector('.tabs-body')?.scrollTo?.(0, 0);
   const onlineCtx = parent === 'online' || parent === 'friends';
-  $('#chipBot').classList.toggle('hidden', onlineCtx);
-  $('#chipOnline').classList.toggle('hidden', !onlineCtx);
+  const noCtx = parent === 'community';
+  $('#chipBot').classList.toggle('hidden', onlineCtx || noCtx);
+  $('#chipOnline').classList.toggle('hidden', !onlineCtx || noCtx);
   TAB_HOOKS[name]?.();
 }
 $$('.bottomnav button').forEach((b) => b.onclick = () => {
@@ -2520,6 +2521,31 @@ function drawTournament() {
   };
 }
 TAB_HOOKS.tournament = () => { if (!TOUR && LAST_TOUR) openTournament(LAST_TOUR); };
+
+// ================================================================ Comunidad · Noticias
+let NEWS = null;
+async function renderCommunity() {
+  const el = $('#commNews'); if (!el) return;
+  const draw = (items) => {
+    if (!items.length) { el.innerHTML = '<div class="empty">Aún no hay noticias. Vuelve pronto.</div>'; return; }
+    el.innerHTML = '<div class="hub-h">Noticias de ajedrez</div>' + items.map((n) => {
+      const when = n.published_at ? new Date(n.published_at).toLocaleDateString('es-CL', { day: 'numeric', month: 'short' }).replace('.', '') : '';
+      return `<a class="newsrow" href="${esc(n.url)}" target="_blank" rel="noopener noreferrer">
+        <div class="newsmain"><div class="newst">${esc(n.title)}</div>${n.summary ? `<div class="newss">${esc(n.summary)}</div>` : ''}<div class="newsmeta">${esc(n.source)}${when ? ' · ' + when : ''}</div></div>
+        <span class="newsarrow" aria-hidden="true">↗</span></a>`;
+    }).join('');
+  };
+  if (NEWS) draw(NEWS);
+  else el.innerHTML = '<div class="muted small" style="padding:10px 0">Cargando noticias…</div>';
+  if (!cloud.enabled) { if (!NEWS) el.innerHTML = '<div class="empty">Las noticias necesitan conexión a la nube.</div>'; return; }
+  try {
+    const items = await fetchNews();
+    NEWS = items; draw(items);
+  } catch (e) {
+    if (!NEWS) el.innerHTML = '<div class="empty">No pude cargar las noticias ahora. Inténtalo más tarde.</div>';
+  }
+}
+TAB_HOOKS.community = renderCommunity;
 let LAST_TOUR = null;
 
 // ---------------------------------------------------------------- pantalla de ajustes

@@ -2149,3 +2149,28 @@ as $function$
   limit least(greatest(coalesce(p_limit,200),1), 500)
 $function$;
 grant execute on function public.public_ranking(text,integer) to authenticated, anon;
+
+-- ===================== Comunidad · Fase 1: Noticias (dic-2026) =====================
+-- Alimentadas por RSS/Atom vía la edge function «news_fetch» (service role).
+-- Solo se guardan titular + resumen corto + enlace + fecha (sin reproducir el artículo).
+create table if not exists public.news_items (
+  id uuid primary key default gen_random_uuid(),
+  source text not null,
+  title text not null,
+  summary text,
+  url text not null unique,
+  published_at timestamptz,
+  fetched_at timestamptz not null default now()
+);
+create index if not exists news_items_order_idx
+  on public.news_items (coalesce(published_at, fetched_at) desc);
+create table if not exists public.news_sources (
+  id uuid primary key default gen_random_uuid(),
+  name text not null, url text not null unique,
+  enabled boolean not null default true, added_at timestamptz not null default now()
+);
+alter table public.news_items enable row level security;
+alter table public.news_sources enable row level security;
+revoke select, insert, update, delete on public.news_items  from anon, authenticated;
+revoke select, insert, update, delete on public.news_sources from anon, authenticated;
+-- feeds iniciales (editables): Lichess (atom) y Chess.com (rss)

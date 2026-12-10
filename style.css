@@ -784,3 +784,15 @@ details.credits summary { cursor: pointer; padding: 10px 0; min-height: 44px; di
 .trow.mini .ic { width: 22px; height: 22px; }
 .trow.lastgame { grid-template-columns: 34px 1fr auto; }
 .trow.lastgame .hres { width: 30px; height: 30px; display: inline-flex; align-items: center; justify-content: center; border-radius: 7px; font-size: 14px; font-weight: 800; }
+
+/* ================= Comunidad · Noticias (Marcador) ================= */
+.newsrow { display: grid; grid-template-columns: 1fr auto; gap: 12px; align-items: start; padding: 14px 2px;
+  border-bottom: 1px solid var(--line); color: var(--text); text-decoration: none; transition: background .15s ease; }
+.newsrow:last-child { border-bottom: 0; }
+.newsrow:active { background: var(--surface); }
+.newst { font-stretch: 80%; font-weight: 750; font-size: 17px; line-height: 1.2; }
+.newss { color: var(--muted); font-size: 13px; line-height: 1.35; margin-top: 4px; }
+.newsmeta { color: var(--accent); font-size: 12px; font-weight: 700; margin-top: 6px; }
+.newsarrow { color: var(--muted); font-size: 17px; padding-top: 2px; }
+/* 6 pestañas en la barra inferior: un poco más compactas para que entren (solo móvil) */
+@media (max-width: 999px) { .bottomnav button { font-size: 11px; white-space: nowrap; } }

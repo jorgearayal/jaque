@@ -216,3 +216,11 @@ export function watchInbox(onChange) {
   document.addEventListener('visibilitychange', vis);
   return { stop() { clearInterval(iv); document.removeEventListener('visibilitychange', vis); chans.forEach((c) => cloud.client.removeChannel(c)); } };
 }
+
+// Comunidad · Noticias: invoca la edge function que alimenta las noticias desde RSS.
+// La función se auto-limita (solo busca en los feeds si lo guardado tiene más de 2 h).
+export async function fetchNews() {
+  const { data, error } = await cloud.client.functions.invoke('news_fetch', { body: {} });
+  if (error) throw error;
+  return (data && data.items) || [];
+}
