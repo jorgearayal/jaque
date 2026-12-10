@@ -1877,3 +1877,106 @@ language sql stable security definer set search_path = public as $$
          (array_agg(after_r order by created_at desc) filter (where rated))[1]
     from mine group by 1, 2
 $$;
+-- ================================================================ rating propio de Chess960
+alter table public.profiles add column if not exists r_960 int not null default 1200;
+alter table public.profiles add column if not exists g_960 int not null default 0;
+alter table public.profiles add column if not exists w_960 int not null default 0;
+alter table public.profiles add column if not exists d_960 int not null default 0;
+alter table public.profiles add column if not exists l_960 int not null default 0;
+
+create or replace function public._set_variant(p_game uuid, p_variant text, p_fen text) returns void
+language sql security definer set search_path = public as $$
+  update games g set variant = p_variant, start_fen = p_fen, rated = true,
+         white_rating = (select r_960 from profiles where id = g.white),
+         black_rating = (select r_960 from profiles where id = g.black)
+   where g.id = p_game
+$$;
+revoke all on function public._set_variant(uuid, text, text) from public, anon, authenticated;
+
+create or replace function public.accept_challenge(p_id uuid default null, p_code text default null) returns uuid
+language plpgsql security definer set search_path = public as $$
+declare me uuid := _require_me(); c public.challenges; w uuid; b uuid; col text; gid uuid;
+begin
+  if p_id is not null then
+    select * into c from challenges where id = p_id for update;
+  else
+    select * into c from challenges where code = upper(p_code) for update;
+  end if;
+  if not found then raise exception 'Desafío no encontrado'; end if;
+  if c.status = 'accepted' and c.game_id is not null and me in (select white from games where id = c.game_id union select black from games where id = c.game_id) then
+    return c.game_id;
+  end if;
+  if c.status <> 'open' then raise exception 'El desafío ya no está disponible'; end if;
+  if c.from_id = me then raise exception 'Es tu propio desafío: compártelo con un amigo'; end if;
+  if c.to_id is not null and c.to_id <> me then raise exception 'Este desafío es para otra persona'; end if;
+  if _blocked(me, c.from_id) then raise exception 'El desafío ya no está disponible'; end if;
+  col := case when c.color = 'r' then (case when random() < 0.5 then 'w' else 'b' end) else c.color end;
+  if col = 'w' then w := c.from_id; b := me; else w := me; b := c.from_id; end if;
+  gid := _new_game(w, b, c.tc, case when c.tc like 'corr-%' then 'corr' else 'online' end);
+  if c.variant is not null then perform _set_variant(gid, c.variant, c.start_fen); end if;
+  update challenges set status = 'accepted', game_id = gid, to_id = coalesce(to_id, me) where id = c.id;
+  return gid;
+end $$;
+
+create or replace function public.offer_rematch(p_game uuid) returns uuid
+language plpgsql security definer set search_path = public as $$
+declare me uuid := _require_me(); g public.games; gid uuid;
+begin
+  select * into g from games where id = p_game for update;
+  if not found or me not in (g.white, g.black) or g.status <> 'finished' then raise exception 'No disponible'; end if;
+  if g.rematch_game is not null then return g.rematch_game; end if;
+  if g.rematch_offer is not null and g.rematch_offer <> me then
+    gid := _new_game(g.black, g.white, g.tc, g.mode);
+    if g.variant is not null then perform _set_variant(gid, g.variant, g.start_fen); end if;
+    update games set rematch_game = gid, updated_at = now() where id = p_game;
+    return gid;
+  end if;
+  update games set rematch_offer = me, updated_at = now() where id = p_game;
+  return null;
+end $$;
+
+-- Chess960 usa su propio rating (r_960), uno solo para todos los ritmos
+create or replace function public._finish(p_game uuid, p_result text, p_reason text, p_rated boolean) returns void
+language plpgsql security definer set search_path = public as $$
+declare g public.games; pw public.profiles; pb public.profiles; sw numeric; dw int := 0; db int := 0; v_rated boolean;
+        cat text; rw int; rb int; nw int; nb int;
+begin
+  select * into g from games where id = p_game for update;
+  if g.status <> 'active' then return; end if;
+  v_rated := p_rated and coalesce(array_length(g.sans, 1), 0) >= 2 and g.white is not null and g.black is not null;
+  if v_rated then
+    select * into pw from profiles where id = g.white for update;
+    select * into pb from profiles where id = g.black for update;
+    sw := case p_result when '1-0' then 1 when '0-1' then 0 else 0.5 end;
+    if g.variant = '960' then
+      dw := _elo_delta(pw.r_960, pb.r_960, sw, pw.g_960);
+      db := _elo_delta(pb.r_960, pw.r_960, 1 - sw, pb.g_960);
+      update profiles set r_960 = greatest(100, r_960 + dw), g_960 = g_960 + 1,
+             w_960 = w_960 + (sw = 1)::int, d_960 = d_960 + (sw = 0.5)::int, l_960 = l_960 + (sw = 0)::int where id = g.white;
+      update profiles set r_960 = greatest(100, r_960 + db), g_960 = g_960 + 1,
+             w_960 = w_960 + (sw = 0)::int, d_960 = d_960 + (sw = 0.5)::int, l_960 = l_960 + (sw = 1)::int where id = g.black;
+    else
+      cat := _tc_cat(g.tc);
+      rw := case cat when 'bala' then pw.r_bala when 'blitz' then pw.r_blitz when 'rapidas' then pw.r_rapidas else pw.r_corr end;
+      rb := case cat when 'bala' then pb.r_bala when 'blitz' then pb.r_blitz when 'rapidas' then pb.r_rapidas else pb.r_corr end;
+      nw := case cat when 'bala' then pw.g_bala when 'blitz' then pw.g_blitz when 'rapidas' then pw.g_rapidas else pw.g_corr end;
+      nb := case cat when 'bala' then pb.g_bala when 'blitz' then pb.g_blitz when 'rapidas' then pb.g_rapidas else pb.g_corr end;
+      dw := _elo_delta(rw, rb, sw, nw);
+      db := _elo_delta(rb, rw, 1 - sw, nb);
+      perform _apply_online(g.white, cat, dw, sw);
+      perform _apply_online(g.black, cat, db, 1 - sw);
+    end if;
+  end if;
+  if g.mode = 'online' and g.base_ms is not null and coalesce(array_length(g.sans, 1), 0) >= 1 then
+    if coalesce(array_length(g.sans, 1), 0) % 2 = 0 then
+      g.white_ms := greatest(0, g.white_ms - (extract(epoch from (now() - g.last_move_at)) * 1000)::int);
+    else
+      g.black_ms := greatest(0, g.black_ms - (extract(epoch from (now() - g.last_move_at)) * 1000)::int);
+    end if;
+  end if;
+  update games set status = 'finished', result = p_result, reason = p_reason, rated = v_rated,
+    white_delta = case when v_rated then dw end, black_delta = case when v_rated then db end,
+    white_ms = g.white_ms, black_ms = g.black_ms,
+    draw_offer = null, ended_at = now(), updated_at = now()
+   where id = p_game;
+end $$;

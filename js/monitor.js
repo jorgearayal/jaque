@@ -9,7 +9,7 @@ if (window.top !== window.self) {
   if (!S || location.hostname !== 'jorgearayal.github.io') return;
   S.init({
     dsn: 'https://1a509ee514f066479957f6ab3ba6b4fb@o4512573164814336.ingest.us.sentry.io/4512573171433473',
-    release: 'jaque@24',
+    release: 'jaque@25',
     environment: 'production',
     sendDefaultPii: false,
     sampleRate: 1.0,

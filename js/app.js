@@ -271,6 +271,11 @@ function statBody(s, extra = '', showBest = true) {
     </div>${extra}`;
 }
 
+function stat960(p) {
+  const g = p.g_960 || 0;
+  return `<div class="stat wide"><div class="muted small">Chess960 · online</div><div class="big">${p.r_960 ?? 1200}${g < 10 ? '<i title="Provisional: menos de 10 partidas">?</i>' : ''}</div>
+    <div class="small muted">${g ? `${g} partida${g === 1 ? "" : "s"} · ${p.w_960} G · ${p.d_960} T · ${p.l_960} P` : 'Aún sin partidas: desafía a un amigo a Chess960'}</div></div>`;
+}
 async function renderStats(refetch = true) {
   const el = $('#stats');
   const cat = state.lastSetup.statCat;
@@ -293,7 +298,8 @@ async function renderStats(refetch = true) {
   el.innerHTML = `
     <div class="seg" id="statCat">${STAT_CATS.map((c) => `<button data-v="${c.id}">${c.label}</button>`).join('')}</div>
     <div class="stat wide"><div class="muted small">Online · ${catName}</div>${online}</div>
-    <div class="stat wide"><div class="muted small">Vs computador · ${catName}</div>${bot}</div>`;
+    <div class="stat wide"><div class="muted small">Vs computador · ${catName}</div>${bot}</div>
+    ${logged && cloud.profile ? stat960(cloud.profile) : ''}`;
   bindSeg($('#statCat'), cat, (v) => { state.lastSetup.statCat = v; save(); renderStats(false); });
 
   if (refetch && logged) {
@@ -771,6 +777,9 @@ async function endLocal(result, reason) {
   window.dispatchEvent(new CustomEvent('jaque:game'));
 }
 
+function delta960(d) {
+  return `Rating Chess960: ${cloud.profile?.r_960 ?? '–'} <span style="color:${d >= 0 ? 'var(--good)' : '#f08a86'}">(${d >= 0 ? '+' : ''}${d})</span>`;
+}
 function deltaHtml(pool, d, cat) {
   const r = (ratings()[pool][cat] || {}).r;
   return `Rating ${pool === 'bot' ? 'vs bot ' : ''}${catLabel(cat).toLowerCase()}: ${r} <span style="color:${d >= 0 ? 'var(--good)' : '#f08a86'}">(${d >= 0 ? '+' : ''}${d})</span>`;
@@ -1006,7 +1015,7 @@ async function endFromRow(row) {
     const op = await classify(row.sans).catch(() => null);
     if (op) { rec.opening = op.name; rec.eco = op.eco; rpc('set_opening', { p_game: row.id, p_eco: op.eco, p_name: op.name }).catch(() => {}); }
   }
-  showEnd(myScore, reason, row.rated && delta != null ? deltaHtml('online', delta, tcCat(row.tc)) : `<span class="muted">${row.variant ? 'Chess960: sin rating' : 'Partida sin rating'}</span>`, rec);
+  showEnd(myScore, reason, row.rated && delta != null ? (row.variant ? delta960(delta) : deltaHtml('online', delta, tcCat(row.tc))) : '<span class="muted">Partida sin rating</span>', rec);
   renderChips();
   refreshInbox();
 }
