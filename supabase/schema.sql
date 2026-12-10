@@ -2511,3 +2511,86 @@ do $$ declare f record; begin
     where n.nspname='public' and p.proname in ('toggle_like','list_posts')
   loop execute format('revoke all on function %s from public, anon', f.sig); execute format('grant execute on function %s to authenticated', f.sig); end loop;
 end $$;
+
+-- ===================== Comunidad: me gusta generalizado (post/comentario/tema/respuesta) =====================
+create table if not exists public.content_likes (
+  kind text not null check (kind in ('post','comment','thread','reply')),
+  target uuid not null,
+  liker uuid not null references public.profiles(id) on delete cascade,
+  created_at timestamptz not null default now(), primary key (kind, target, liker)
+);
+create index if not exists content_likes_tgt_idx on public.content_likes (kind, target);
+alter table public.content_likes enable row level security;
+revoke select, insert, update, delete on public.content_likes from anon, authenticated;
+insert into public.content_likes (kind, target, liker, created_at)
+select 'post', post, liker, created_at from public.post_likes on conflict do nothing;
+create or replace function public._likeable_exists(p_kind text, p_id uuid)
+returns boolean language sql stable security definer set search_path = public as $$
+  select case p_kind
+    when 'post' then exists(select 1 from public.posts where id=p_id and not hidden)
+    when 'comment' then exists(select 1 from public.post_comments where id=p_id and not hidden)
+    when 'thread' then exists(select 1 from public.forum_threads where id=p_id and not hidden)
+    when 'reply' then exists(select 1 from public.forum_replies where id=p_id and not hidden)
+    else false end;
+$$;
+drop function if exists public.toggle_like(uuid);
+create or replace function public.toggle_like(p_kind text, p_id uuid)
+returns table(likes int, liked boolean)
+language plpgsql security definer set search_path = public as $$
+declare me uuid := auth.uid(); now_liked boolean;
+begin
+  if me is null then raise exception 'No autenticado' using errcode='28000'; end if;
+  if p_kind not in ('post','comment','thread','reply') then raise exception 'Tipo invalido'; end if;
+  if not public._likeable_exists(p_kind, p_id) then raise exception 'No existe' using errcode='P0001'; end if;
+  if exists (select 1 from public.content_likes where kind=p_kind and target=p_id and liker=me) then
+    delete from public.content_likes where kind=p_kind and target=p_id and liker=me; now_liked := false;
+  else
+    insert into public.content_likes(kind,target,liker) values (p_kind,p_id,me) on conflict do nothing; now_liked := true;
+  end if;
+  return query select (select count(*)::int from public.content_likes where kind=p_kind and target=p_id), now_liked;
+end $$;
+create or replace function public._likes(p_kind text, p_id uuid) returns int
+language sql stable security definer set search_path = public as $$
+  select count(*)::int from public.content_likes where kind=p_kind and target=p_id; $$;
+create or replace function public._liked(p_kind text, p_id uuid) returns boolean
+language sql stable security definer set search_path = public as $$
+  select exists(select 1 from public.content_likes where kind=p_kind and target=p_id and liker=auth.uid()); $$;
+drop function if exists public.list_posts(int, timestamptz);
+create or replace function public.list_posts(p_limit int default 40, p_before timestamptz default null)
+returns table(id uuid, username text, body text, created_at timestamptz, reply_count int, likes int, liked boolean, mine boolean, can_del boolean)
+language sql stable security definer set search_path = public as $$
+  select p.id, pr.username, p.body, p.created_at, p.reply_count,
+         public._likes('post',p.id), public._liked('post',p.id),
+         (p.author = auth.uid()), (p.author = auth.uid() or public.is_admin())
+  from public.posts p join public.profiles pr on pr.id = p.author
+  where not p.hidden and (p_before is null or p.created_at < p_before)
+  order by p.created_at desc limit least(coalesce(p_limit,40), 50); $$;
+drop function if exists public.list_comments(uuid);
+create or replace function public.list_comments(p_post uuid)
+returns table(id uuid, username text, body text, created_at timestamptz, likes int, liked boolean, mine boolean, can_del boolean)
+language sql stable security definer set search_path = public as $$
+  select c.id, pr.username, c.body, c.created_at, public._likes('comment',c.id), public._liked('comment',c.id),
+         (c.author = auth.uid()), (c.author = auth.uid() or public.is_admin())
+  from public.post_comments c join public.profiles pr on pr.id = c.author
+  where c.post = p_post and not c.hidden order by c.created_at asc; $$;
+drop function if exists public.get_thread(uuid);
+create or replace function public.get_thread(p_id uuid)
+returns table(id uuid, category text, title text, body text, username text, created_at timestamptz, reply_count int, likes int, liked boolean, mine boolean, can_del boolean)
+language sql stable security definer set search_path = public as $$
+  select t.id, t.category, t.title, t.body, pr.username, t.created_at, t.reply_count,
+         public._likes('thread',t.id), public._liked('thread',t.id),
+         (t.author = auth.uid()), (t.author = auth.uid() or public.is_admin())
+  from public.forum_threads t join public.profiles pr on pr.id = t.author where t.id = p_id and not t.hidden; $$;
+drop function if exists public.list_replies(uuid);
+create or replace function public.list_replies(p_thread uuid)
+returns table(id uuid, username text, body text, created_at timestamptz, likes int, liked boolean, mine boolean, can_del boolean)
+language sql stable security definer set search_path = public as $$
+  select r.id, pr.username, r.body, r.created_at, public._likes('reply',r.id), public._liked('reply',r.id),
+         (r.author = auth.uid()), (r.author = auth.uid() or public.is_admin())
+  from public.forum_replies r join public.profiles pr on pr.id = r.author
+  where r.thread = p_thread and not r.hidden order by r.created_at asc; $$;
+do $$ declare f record; begin
+  for f in select p.oid::regprocedure as sig from pg_proc p join pg_namespace n on n.oid=p.pronamespace
+    where n.nspname='public' and p.proname in ('toggle_like','list_posts','list_comments','get_thread','list_replies')
+  loop execute format('revoke all on function %s from public, anon', f.sig); execute format('grant execute on function %s to authenticated', f.sig); end loop;
+end $$;

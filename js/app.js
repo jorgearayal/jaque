@@ -2578,15 +2578,15 @@ function bindCompose(root, kind, postId) {
   };
 }
 const postHead = (p) => `<div class="posthead"><b class="pu">@${esc(p.username)}</b><span class="muted small">${fmtWhen(Date.parse(p.created_at))}</span></div>`;
-const likeBtn = (p) => `<button class="linklike like${p.liked ? ' on' : ''}" data-like="${p.id}" aria-label="Me gusta">${p.liked ? '♥' : '♡'} ${p.likes || 0}</button>`;
+const likeBtn = (it, kind) => `<button class="linklike like${it.liked ? ' on' : ''}" data-like="${it.id}" data-lk="${kind}" aria-label="Me gusta">${it.liked ? '♥' : '♡'} ${it.likes || 0}</button>`;
 function postFoot(p) {
-  return `<div class="postfoot">${likeBtn(p)}<button class="linklike" data-thread="${p.id}">${p.reply_count ? p.reply_count + (p.reply_count === 1 ? ' respuesta' : ' respuestas') : 'Comentar'}</button>
+  return `<div class="postfoot">${likeBtn(p, 'post')}<button class="linklike" data-thread="${p.id}">${p.reply_count ? p.reply_count + (p.reply_count === 1 ? ' respuesta' : ' respuestas') : 'Comentar'}</button>
     <button class="linklike" data-report="post" data-rid="${p.id}">Reportar</button>
     ${p.can_del ? `<button class="linklike danger" data-del="post" data-rid="${p.id}">Borrar</button>` : ''}</div>`;
 }
-async function toggleLike(id) {
+async function toggleLike(id, kind) {
   try {
-    const r = await rpc('toggle_like', { p_post: id });
+    const r = await rpc('toggle_like', { p_kind: kind, p_id: id });
     const res = Array.isArray(r) ? r[0] : r; if (!res) return;
     const p = (WALL || []).find((x) => x.id === id); if (p) { p.likes = res.likes; p.liked = res.liked; }
     document.querySelectorAll(`[data-like="${id}"]`).forEach((b) => { b.classList.toggle('on', res.liked); b.textContent = `${res.liked ? '♥' : '♡'} ${res.likes}`; });
@@ -2615,7 +2615,7 @@ async function renderThread(el, pid) {
   const p = (WALL || []).find((x) => x.id === pid);
   el.innerHTML = `<button class="btn ghost small back" id="threadBack">‹ Muro</button>
     ${p ? `<div class="post">${postHead(p)}<div class="postbody">${esc(p.body)}</div>
-      <div class="postfoot">${likeBtn(p)}<button class="linklike" data-report="post" data-rid="${p.id}">Reportar</button>${p.can_del ? `<button class="linklike danger" data-del="post" data-rid="${p.id}">Borrar</button>` : ''}</div></div>` : ''}
+      <div class="postfoot">${likeBtn(p, 'post')}<button class="linklike" data-report="post" data-rid="${p.id}">Reportar</button>${p.can_del ? `<button class="linklike danger" data-del="post" data-rid="${p.id}">Borrar</button>` : ''}</div></div>` : ''}
     <div class="hub-h">Comentarios</div><div id="threadComments" class="muted small" style="padding:6px 0">Cargando…</div>
     ${composeHtml('Escribe un comentario…', 300, 'Comentar')}`;
   $('#threadBack').onclick = () => { WALL_THREAD = null; renderWall(); };
@@ -2624,13 +2624,13 @@ async function renderThread(el, pid) {
     const cs = await rpc('list_comments', { p_post: pid });
     const cc = $('#threadComments');
     cc.innerHTML = cs.length ? cs.map((c) => `<div class="cmt">${postHead(c)}<div class="postbody">${esc(c.body)}</div>
-      <div class="postfoot"><button class="linklike" data-report="comment" data-rid="${c.id}">Reportar</button>${c.can_del ? `<button class="linklike danger" data-del="comment" data-rid="${c.id}">Borrar</button>` : ''}</div></div>`).join('')
+      <div class="postfoot">${likeBtn(c, 'comment')}<button class="linklike" data-report="comment" data-rid="${c.id}">Reportar</button>${c.can_del ? `<button class="linklike danger" data-del="comment" data-rid="${c.id}">Borrar</button>` : ''}</div></div>`).join('')
       : '<div class="empty">Sin comentarios todavía.</div>';
   } catch (e) { $('#threadComments').innerHTML = '<div class="empty">No pude cargar los comentarios.</div>'; }
 }
 // acciones del muro (delegación)
 $('#commWall').onclick = async (e) => {
-  const like = e.target.closest('[data-like]'); if (like) return toggleLike(like.dataset.like);
+  const like = e.target.closest('[data-like]'); if (like) return toggleLike(like.dataset.like, like.dataset.lk);
   const th = e.target.closest('[data-thread]'); if (th) { WALL_THREAD = th.dataset.thread; renderWall(); return; }
   const rep = e.target.closest('[data-report]'); if (rep) return reportContent(rep.dataset.report, rep.dataset.rid);
   const del = e.target.closest('[data-del]'); if (del) return deleteContent(del.dataset.del, del.dataset.rid);
@@ -2706,13 +2706,14 @@ async function renderForumThread(el, tid) {
     const rows = await rpc('get_thread', { p_id: tid }); const t = rows[0];
     if (!t) { $('#ftHead').innerHTML = '<div class="empty">Este tema ya no está.</div>'; return; }
     $('#ftHead').innerHTML = `<div class="post"><div class="ftitle">${esc(t.title)}</div>${postHead(t)}<div class="postbody">${esc(t.body)}</div>
-      <div class="postfoot"><button class="linklike" data-report="thread" data-rid="${t.id}">Reportar</button>${t.can_del ? `<button class="linklike danger" data-del="thread" data-rid="${t.id}">Borrar</button>` : ''}</div></div>`;
+      <div class="postfoot">${likeBtn(t, 'thread')}<button class="linklike" data-report="thread" data-rid="${t.id}">Reportar</button>${t.can_del ? `<button class="linklike danger" data-del="thread" data-rid="${t.id}">Borrar</button>` : ''}</div></div>`;
     const cs = await rpc('list_replies', { p_thread: tid });
     $('#ftReplies').innerHTML = cs.length ? cs.map((c) => `<div class="cmt">${postHead(c)}<div class="postbody">${esc(c.body)}</div>
-      <div class="postfoot"><button class="linklike" data-report="reply" data-rid="${c.id}">Reportar</button>${c.can_del ? `<button class="linklike danger" data-del="reply" data-rid="${c.id}">Borrar</button>` : ''}</div></div>`).join('') : '<div class="empty">Sé el primero en responder.</div>';
+      <div class="postfoot">${likeBtn(c, 'reply')}<button class="linklike" data-report="reply" data-rid="${c.id}">Reportar</button>${c.can_del ? `<button class="linklike danger" data-del="reply" data-rid="${c.id}">Borrar</button>` : ''}</div></div>`).join('') : '<div class="empty">Sé el primero en responder.</div>';
   } catch (e) { $('#ftHead').innerHTML = '<div class="empty">No pude cargar el tema.</div>'; }
 }
 $('#commForum').onclick = (e) => {
+  const like = e.target.closest('[data-like]'); if (like) return toggleLike(like.dataset.like, like.dataset.lk);
   const cat = e.target.closest('[data-cat]'); if (cat) { FORUM_CAT = cat.dataset.cat; renderForum(); return; }
   const th = e.target.closest('[data-thread]'); if (th) { FORUM_THREAD = th.dataset.thread; renderForum(); return; }
   const rep = e.target.closest('[data-report]'); if (rep) return reportContent(rep.dataset.report, rep.dataset.rid);
