@@ -190,9 +190,34 @@ function ratings() {
 function renderChips() {
   const r = ratings();
   const bc = tcCat(state.lastSetup.tc || '10+0');
-  $('#chipBot').textContent = `Vs bot ${catShort(bc).toLowerCase()} ${r.bot[bc].r}`;
+  $('#chipBot').textContent = `Bot ${r.bot[bc].r}`;
+  $('#chipBot').title = `Tu rating contra el computador en ${catLabel(bc).toLowerCase()}`;
   const c = tcCat(state.lastSetup.seekTc || '5+0');
-  $('#chipOnline').textContent = loggedIn() && r.online[c] ? `Online ${catShort(c).toLowerCase()} ${r.online[c].r}` : 'Sin cuenta';
+  $('#chipOnline').textContent = loggedIn() && r.online[c] ? `Online ${r.online[c].r}` : 'Sin cuenta';
+  $('#chipOnline').title = `Tu rating online en ${catLabel(c).toLowerCase()}`;
+  $('#chipOnline').classList.toggle('nolog', !loggedIn());
+  const par = document.querySelector('.tab.active')?.dataset.parent;
+  const onlineCtx = par === 'online' || par === 'friends';
+  $('#chipBot').classList.toggle('hidden', onlineCtx);
+  $('#chipOnline').classList.toggle('hidden', !onlineCtx);
+  // cuenta en el encabezado: entrar con un toque, o ir al perfil
+  const ha = $('#headAcct');
+  if (!cloud.enabled) { ha.classList.add('hidden'); return; }
+  ha.classList.remove('hidden');
+  if (loggedIn()) {
+    const p = cloud.profile || {};
+    ha.className = 'headacct in';
+    ha.innerHTML = p.avatar_url ? `<img src="${esc(p.avatar_url)}" alt="" referrerpolicy="no-referrer">` : `<span>${esc(((p.username || '?')[0] || '?').toUpperCase())}</span>`;
+    ha.setAttribute('aria-label', `Tu perfil${p.username ? ' (@' + p.username + ')' : ''}`);
+    ha.title = 'Tu perfil';
+    ha.onclick = () => goTab('profile');
+  } else {
+    ha.className = 'headacct loginBtn';
+    ha.innerHTML = `${ico('me')}<span>Entrar</span>`;
+    ha.setAttribute('aria-label', 'Entrar con Google');
+    ha.title = 'Entrar con Google';
+    ha.onclick = null;
+  }
 }
 
 function segment(el, options, current, onPick) {
