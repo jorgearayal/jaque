@@ -1736,6 +1736,63 @@ function drawRepertoire(color, rep, fam) {
 }
 TAB_HOOKS.repertoire = renderRepertoire;
 
+// ================================================================ Analizar una partida (tablero libre o PGN)
+let AS = null;
+function asSync() {
+  const c = AS.chess, hist = c.history({ verbose: true });
+  const last = hist.length ? [hist.at(-1).from, hist.at(-1).to] : undefined;
+  AS.cg.set({ fen: c.fen(), orientation: AS.flip ? 'black' : 'white', turnColor: colorName(c.turn()),
+    lastMove: last, check: c.isCheck() ? colorName(c.turn()) : false,
+    movable: { free: false, color: colorName(c.turn()), dests: dests(c), showDests: P.dests } });
+  $('#anaSetupMoves').innerHTML = hist.map((m, i) => (i % 2 === 0 ? `<span class="n">${i / 2 + 1}.</span>` : '') + `<span>${fig(m.san)}</span>`).join('')
+    || '<span class="n empty">Mueve las piezas o importa un PGN</span>';
+  const strip = $('#anaSetupMoves'); strip.scrollLeft = strip.scrollWidth;
+}
+function asMove(from, to) {
+  const c = AS.chess, pc = c.get(from);
+  const promo = pc && pc.type === 'p' && (to[1] === '8' || to[1] === '1') ? 'q' : undefined;
+  try { c.move({ from, to, promotion: promo }); } catch { asSync(); return; }
+  asSync();
+}
+function renderAnalyze() {
+  if (!AS) AS = { chess: new Chess(), flip: false, cg: null };
+  if (!AS.cg) AS.cg = Chessground($('#anaSetupBoard'), { animation: { duration: 150 }, movable: { free: false, events: { after: asMove } }, drawable: { enabled: true } });
+  asSync(); requestAnimationFrame(() => { try { AS.cg.redrawAll(); } catch {} });
+}
+TAB_HOOKS.analyze = renderAnalyze;
+$('#asFlip').onclick = () => { AS.flip = !AS.flip; asSync(); };
+$('#asUndo').onclick = () => { AS.chess.undo(); asSync(); };
+$('#asReset').onclick = () => { AS.chess = new Chess(); asSync(); };
+$('#asPgn').onclick = () => {
+  openSheet(`<div class="sheethead"><b>Importar PGN</b><button class="btn ghost small" data-close aria-label="Cerrar">✕</button></div>
+    <p class="small muted" style="margin-top:0">Pega el PGN de una partida (o una posición FEN) y la cargo en el tablero.</p>
+    <textarea id="pgnIn" rows="7" style="width:100%;resize:vertical" placeholder="[Event &quot;…&quot;]&#10;1. e4 e5 2. Nf3 …"></textarea>
+    <div class="small lgerr" id="pgnErr" role="alert"></div>
+    <button class="btn big primary" id="pgnLoad">Cargar</button>`, (box) => {
+    box.querySelector('#pgnLoad').onclick = () => {
+      const txt = box.querySelector('#pgnIn').value.trim(); const err = box.querySelector('#pgnErr');
+      if (!txt) { err.textContent = 'Pega un PGN primero.'; return; }
+      const c = new Chess();
+      try {
+        if (/^[rnbqkpRNBQKP1-8]+\/[rnbqkpRNBQKP1-8/]+\s[wb]\s/.test(txt)) c.load(txt);
+        else c.loadPgn(txt, { strict: false });
+      } catch { err.textContent = 'No pude leer ese PGN. Revisa que esté completo.'; return; }
+      if (!c.history().length && c.fen() === new Chess().fen()) { err.textContent = 'No encontré jugadas en ese PGN.'; return; }
+      AS.chess = c; closeSheet(); asSync(); toast('PGN cargado');
+    };
+  });
+};
+$('#asAnalyze').onclick = async () => {
+  const sans = AS.chess.history();
+  if (sans.length < 1) { toast('Haz algunas jugadas o importa un PGN'); return; }
+  const op = await classify(sans).catch(() => null);
+  const c = new Chess(); sans.forEach((s) => c.move(s));
+  const rec = { id: 'ana-' + Date.now(), sans, myColor: 'w', names: { w: 'Blancas', b: 'Negras' }, opp: { name: 'Negras' },
+    result: c.isCheckmate() ? (c.turn() === 'w' ? '0-1' : '1-0') : null, opening: op ? op.name : null, eco: op ? op.eco : null,
+    date: Date.now(), pgn: c.pgn() };
+  openAnalysis(rec, 'analyze');
+};
+
 TAB_HOOKS.train = async () => {
   const set = (id, txt, hot) => { const el = $('#' + id); if (el) { el.textContent = txt; el.classList.toggle('hot', !!hot); } };
   const streak = pzStreak(), today = state.pz.days.includes(todayKey());
@@ -3210,6 +3267,7 @@ $('#anaBack').onclick = () => {
   if (A && A.from === 'game' && G) { show('game'); $('#endModal').classList.remove('hidden'); }
   else if (A && A.from === 'famous') { show('home'); goTab('masters'); }
   else if (A && A.from === 'mistakes') { show('home'); goTab('mistakes'); }
+  else if (A && A.from === 'analyze') { show('home'); goTab('analyze'); }
   else if (A && A.from === 'tournament') { show('home'); if (LAST_TOUR) openTournament(LAST_TOUR); else goTab('online'); }
   else { renderHome(); goTab('history'); show('home'); }
 };

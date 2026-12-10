@@ -133,6 +133,7 @@
         <button class="trow" data-open="endgames"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M4 20a2 2 0 0 1 2-2h12a2 2 0 0 1 2 2v1a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1z" /> <path d="m6.7 18-1-1C4.35 15.682 3 14.09 3 12a5 5 0 0 1 4.95-5c1.584 0 2.7.455 4.05 1.818C13.35 7.455 14.466 7 16.05 7A5 5 0 0 1 21 12c0 2.082-1.359 3.673-2.7 5l-1 1" /> <path d="M10 4h4" /> <path d="M12 2v6.818" /></svg><span class="tt">Finales</span><span class="ts" id="hubEndgames"></span></button>
         <button class="trow" data-open="vision"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M2.062 12.348a1 1 0 0 1 0-.696 10.75 10.75 0 0 1 19.876 0 1 1 0 0 1 0 .696 10.75 10.75 0 0 1-19.876 0" /> <circle cx="12" cy="12" r="3" /></svg><span class="tt">Visión</span><span class="ts" id="hubVision"></span></button>
         <button class="trow" data-open="masters"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M11.562 3.266a.5.5 0 0 1 .876 0L15.39 8.87a1 1 0 0 0 1.516.294L21.183 5.5a.5.5 0 0 1 .798.519l-2.834 10.246a1 1 0 0 1-.956.734H5.81a1 1 0 0 1-.957-.734L2.02 6.02a.5.5 0 0 1 .798-.519l4.276 3.664a1 1 0 0 0 1.516-.294z" /> <path d="M5 21h14" /></svg><span class="tt">Partidas de maestros</span><span class="ts" id="hubMasters"></span></button>
+        <button class="trow" data-open="analyze"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="m21 21-4.34-4.34" /> <circle cx="11" cy="11" r="8" /></svg><span class="tt">Analizar una partida</span><span class="ts">Tablero o PGN</span></button>
       </div>
     </div>
     <div class="tab" id="tab-puzzles" data-parent="train"><button class="btn ghost small back" data-open="train">‹ Entrenar</button><div id="puzzlesBody"></div></div>
@@ -140,6 +141,19 @@
     <div class="tab" id="tab-endgames" data-parent="train"><button class="btn ghost small back" data-open="train">‹ Entrenar</button><div id="endgamesBody"></div></div>
     <div class="tab" id="tab-courses" data-parent="train"><button class="btn ghost small back" data-open="train" id="coursesBack">‹ Entrenar</button><div id="coursesBody"></div></div>
     <div class="tab" id="tab-repertoire" data-parent="train"><button class="btn ghost small back" data-open="train">‹ Entrenar</button><div id="repBody"></div></div>
+    <div class="tab" id="tab-analyze" data-parent="train"><button class="btn ghost small back" data-open="train">‹ Entrenar</button>
+      <h2 style="margin-bottom:2px">Analizar una partida</h2>
+      <p class="muted small" style="margin-top:0">Mueve las piezas en el tablero o pega un PGN, y analiza con el motor.</p>
+      <div class="boardbox small"><div id="anaSetupBoard" class="board"></div></div>
+      <div class="movestrip" id="anaSetupMoves"></div>
+      <div class="row gap" style="flex-wrap:wrap;margin-top:8px">
+        <button class="btn small" id="asFlip">Girar</button>
+        <button class="btn small" id="asUndo">Deshacer</button>
+        <button class="btn small" id="asReset">Reiniciar</button>
+        <button class="btn small" id="asPgn">Importar PGN</button>
+      </div>
+      <button class="btn primary big" id="asAnalyze" style="margin-top:10px">Analizar</button>
+    </div>
     <div class="tab" id="tab-vision" data-parent="train"><button class="btn ghost small back" data-open="train">‹ Entrenar</button><div id="visionBody"></div></div>
 
     <!-- Maestros -->
