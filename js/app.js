@@ -734,6 +734,10 @@ function showEnd(myScore, reason, deltaTxt, rec) {
   $('#endRematch').classList.remove('hidden');
   $('#endRematch').textContent = G.practice ? 'Repetir línea' : 'Revancha';
   $('#endAnalyze').classList.remove('hidden');
+  const bl = $('#endBlock');
+  const canBlock = (G.mode === 'online' || G.mode === 'corr') && !G.spectator && G.opp?.id;
+  bl.classList.toggle('hidden', !canBlock);
+  if (canBlock) { bl.dataset.block = G.opp.id; bl.dataset.bname = G.opp.name; bl.textContent = `🚫 Bloquear a @${G.opp.name}`; }
   if (G.tournament) $('#endRematch').textContent = 'Volver al torneo';
   G.record = rec;
   setTimeout(() => { if (G && G.over) $('#endModal').classList.remove('hidden'); }, 350);
@@ -1975,7 +1979,7 @@ function renderChallenges(chs) {
   const inc = chs.filter((c) => c.incoming), out = chs.filter((c) => !c.incoming);
   $('#incomingCh').innerHTML = inc.length ? '<div class="list-title">Desafíos recibidos</div>' + inc.map((c) => `
     <div class="litem turn"><div class="grow"><b>@${esc(c.from_username)} te desafía</b><div class="small muted">${tcLabel(c.tc)} · ${c.color === 'r' ? 'color aleatorio' : c.color === 'w' ? 'tú con negras' : 'tú con blancas'}</div></div>
-    <button class="btn small primary" data-acc="${c.id}">Aceptar</button><button class="btn small ghost" data-dec="${c.id}">✕</button></div>`).join('') : '';
+    <button class="btn small primary" data-acc="${c.id}">Aceptar</button><button class="btn small ghost" data-dec="${c.id}">✕</button><button class="btn small ghost" data-block="${c.from_id}" data-bname="${esc(c.from_username)}" title="Bloquear">🚫</button></div>`).join('') : '';
   $('#outgoingCh').innerHTML = out.length ? '<div class="list-title">Desafíos enviados</div>' + out.map((c) => `
     <div class="litem"><div class="grow"><b>${c.to_username ? 'Esperando a @' + esc(c.to_username) : 'Link abierto · ' + c.code}</b><div class="small muted">${tcLabel(c.tc)}</div></div>
     ${c.code ? `<button class="btn small" data-share="${c.code}">Compartir</button>` : ''}<button class="btn small ghost" data-dec="${c.id}">Cancelar</button></div>`).join('') : '';
@@ -2024,13 +2028,30 @@ function renderFriends(list) {
   const inc = list.filter((f) => f.incoming), pend = list.filter((f) => f.status === 'pending' && !f.incoming), acc = list.filter((f) => f.status === 'accepted');
   let h = '';
   if (inc.length) h += '<div class="list-title">Solicitudes</div>' + inc.map((f) => `<div class="litem turn"><div class="grow"><b>@${esc(f.username)}</b><div class="small muted">${friendRatings(f)}</div></div>
-    <button class="btn small primary" data-facc="${f.id}">Aceptar</button><button class="btn small ghost" data-fdec="${f.id}">✕</button></div>`).join('');
+    <button class="btn small primary" data-facc="${f.id}">Aceptar</button><button class="btn small ghost" data-fdec="${f.id}">✕</button><button class="btn small ghost" data-block="${f.id}" data-bname="${esc(f.username)}" title="Bloquear">🚫</button></div>`).join('');
   h += '<div class="list-title">Amigos</div>' + (acc.length ? acc.map((f) => `<div class="litem"><div class="grow"><b>@${esc(f.username)}</b><div class="small muted">${friendRatings(f)} · ${f.on_games} partidas</div></div>
     <button class="btn small primary" data-chal="${esc(f.username)}">Desafiar</button><button class="btn small ghost" data-frem="${f.id}" title="Eliminar">✕</button></div>`).join('') : '<div class="empty">Agrega a tus amigos por su nombre de usuario.</div>');
   if (pend.length) h += '<div class="list-title">Enviadas</div>' + pend.map((f) => `<div class="litem"><div class="grow"><b>@${esc(f.username)}</b><div class="small muted">pendiente</div></div><button class="btn small ghost" data-frem="${f.id}">Cancelar</button></div>`).join('');
-  $('#friendItems').innerHTML = h;
+  $('#friendItems').innerHTML = h + '<div id="blockList"></div>';
   renderChallengeTargets();
+  renderBlocks();
 }
+async function renderBlocks() {
+  let rows = [];
+  try { rows = await rpc('my_blocks'); } catch { return; }
+  const el = $('#blockList'); if (!el) return;
+  el.innerHTML = rows.length ? `<details class="blocks"><summary class="list-title">Bloqueados (${rows.length})</summary>${rows.map((b) =>
+    `<div class="litem"><div class="grow"><b>@${esc(b.username)}</b></div><button class="btn small ghost" data-unblock="${b.id}">Desbloquear</button></div>`).join('')}</details>` : '';
+}
+async function blockUser(id, name) {
+  if (!confirm(`¿Bloquear a @${name}? No podrá enviarte solicitudes, desafíos ni mensajes, y no los emparejaremos al buscar rival. Puedes desbloquearlo en Amigos.`)) return;
+  try { await rpc('block_user', { p_user: id }); toast(`@${name} bloqueado`); refreshInbox(); } catch (e) { toast(errMsg(e)); }
+}
+document.addEventListener('click', async (e) => {
+  const b = e.target.closest('[data-block]'), u = e.target.closest('[data-unblock]');
+  if (b) { e.stopPropagation(); blockUser(b.dataset.block, b.dataset.bname); }
+  if (u) { try { await rpc('unblock_user', { p_user: u.dataset.unblock }); renderBlocks(); toast('Desbloqueado'); } catch (err) { toast(errMsg(err)); } }
+}, true);
 $('#friendItems').onclick = async (e) => {
   const a = e.target.closest('[data-facc]'), d = e.target.closest('[data-fdec]'), r = e.target.closest('[data-frem]'), c = e.target.closest('[data-chal]');
   try {

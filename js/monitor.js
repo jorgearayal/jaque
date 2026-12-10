@@ -1,10 +1,15 @@
+// No permitir que otra página muestre Jaque dentro de un marco (evita engaños con clics ocultos)
+if (window.top !== window.self) {
+  document.documentElement.style.display = 'none';
+  try { window.top.location.replace(window.location.href); } catch (_) {}
+}
 // Registro de errores con Sentry. Solo en la app publicada, sin datos personales.
 (function () {
   var S = window.Sentry;
   if (!S || location.hostname !== 'jorgearayal.github.io') return;
   S.init({
     dsn: 'https://1a509ee514f066479957f6ab3ba6b4fb@o4512573164814336.ingest.us.sentry.io/4512573171433473',
-    release: 'jaque@18',
+    release: 'jaque@19',
     environment: 'production',
     sendDefaultPii: false,
     sampleRate: 1.0,

@@ -351,3 +351,4 @@ select { width: 100%; background: var(--surface2); border: 1px solid var(--line)
 .checklist { max-height: 200px; overflow: auto; border: 1px solid var(--line); border-radius: 10px; padding: 4px 10px; }
 .checklist label { display: flex; gap: 10px; align-items: center; padding: 7px 0; border-bottom: 1px solid var(--line); }
 .checklist label:last-child { border-bottom: none; }
+.blocks summary { cursor: pointer; list-style: none; } .blocks summary::-webkit-details-marker { display: none; }

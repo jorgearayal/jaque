@@ -60,7 +60,7 @@ declare
   n int := 0;
 begin
   base := regexp_replace(coalesce(split_part(new.raw_user_meta_data->>'full_name', ' ', 1), split_part(new.email, '@', 1), 'jugador'), '[^a-zA-Z0-9_]', '', 'g');
-  if length(base) < 3 then base := 'jugador'; end if;
+  if length(base) < 3 or public._reserved_name(base) then base := 'jugador'; end if;
   base := left(base, 14);
   cand := base;
   while exists (select 1 from public.profiles where lower(username) = lower(cand)) loop
@@ -196,6 +196,7 @@ language plpgsql security definer set search_path = public as $$
 declare me uuid := _require_me(); r public.profiles;
 begin
   if p_username !~ '^[a-zA-Z0-9_]{3,20}$' then raise exception 'Usa 3 a 20 letras, números o _'; end if;
+  if _reserved_name(p_username) then raise exception 'Ese nombre está reservado' using errcode = 'P0001'; end if;
   if exists (select 1 from profiles where lower(username) = lower(p_username) and id <> me) then
     raise exception 'Ese nombre de usuario ya existe';
   end if;
@@ -211,6 +212,7 @@ begin
   select id into other from profiles where lower(username) = lower(p_username);
   if other is null then raise exception 'No existe el usuario %', p_username; end if;
   if other = me then raise exception 'No puedes agregarte a ti mismo'; end if;
+  if _blocked(me, other) then raise exception 'No es posible enviar la solicitud' using errcode = 'P0001'; end if;
   if (select count(*) from friendships where requested_by = me and created_at > now() - interval '1 hour') >= 30 then
     raise exception 'Demasiadas solicitudes en la última hora. Espera un poco.';
   end if;
@@ -330,6 +332,7 @@ begin
     select id into other from profiles where lower(username) = lower(p_to_username);
     if other is null then raise exception 'No existe el usuario %', p_to_username; end if;
     if other = me then raise exception 'No puedes desafiarte a ti mismo'; end if;
+    if _blocked(me, other) then raise exception 'No es posible desafiar a ese usuario' using errcode = 'P0001'; end if;
   else
     loop
       v_code := array_to_string(array(
@@ -358,6 +361,7 @@ begin
   if c.status <> 'open' then raise exception 'El desafío ya no está disponible'; end if;
   if c.from_id = me then raise exception 'Es tu propio desafío: compártelo con un amigo'; end if;
   if c.to_id is not null and c.to_id <> me then raise exception 'Este desafío es para otra persona'; end if;
+  if _blocked(me, c.from_id) then raise exception 'El desafío ya no está disponible'; end if;
   col := case when c.color = 'r' then (case when random() < 0.5 then 'w' else 'b' end) else c.color end;
   if col = 'w' then w := c.from_id; b := me; else w := me; b := c.from_id; end if;
   gid := _new_game(w, b, c.tc, case when c.tc like 'corr-%' then 'corr' else 'online' end);
@@ -738,6 +742,7 @@ begin
   waited := coalesce(extract(epoch from now() - mine.created_at)::int, 0);
   select * into opp from seeks s
    where s.user_id <> me and s.tc = p_tc and s.game_id is null and s.last_seen > now() - interval '15 seconds'
+     and not _blocked(me, s.user_id)
      and abs(s.rating - r) <= 150 + 10 * greatest(waited, extract(epoch from now() - s.created_at)::int)
    order by s.created_at
    limit 1 for update skip locked;
@@ -1007,6 +1012,7 @@ begin
   if not found or me not in (g.white, g.black) then raise exception 'Partida no encontrada'; end if;
   if t is null or length(t) = 0 or length(t) > 80 then raise exception 'Mensaje inválido'; end if;
   other := case when me = g.white then g.black else g.white end;
+  if _blocked(me, other) then raise exception 'No puedes enviar mensajes a este usuario' using errcode = 'P0001'; end if;
   if t not in ('👍', '😮', '😅', '🔥', '🤝', '¡Buena!', 'Gracias', 'Buena partida', 'Uf…', 'Revancha?') and not _is_friend(me, other) then
     raise exception 'Con rivales que no son tus amigos solo puedes usar reacciones' using errcode = 'P0001';
   end if;
@@ -1638,4 +1644,79 @@ do $$ declare f record; begin
             and p.proname in ('_check_bot_payload', '_is_friend') loop
     execute format('revoke all on function %s from public, anon, authenticated', f.sig);
   end loop;
+end $$;
+
+-- ================================================================ bloqueos, nombres reservados y limpieza (dic-2026)
+create table if not exists public.blocks (
+  blocker uuid not null references public.profiles(id) on delete cascade,
+  blocked uuid not null references public.profiles(id) on delete cascade,
+  created_at timestamptz not null default now(),
+  primary key (blocker, blocked),
+  check (blocker <> blocked)
+);
+create index if not exists blocks_blocked on public.blocks (blocked);
+alter table public.blocks enable row level security;
+grant select, insert, update, delete on public.blocks to service_role;
+
+-- ¿alguno de los dos bloqueó al otro?
+create or replace function public._blocked(p_a uuid, p_b uuid) returns boolean
+language sql stable security definer set search_path = public as $$
+  select exists (select 1 from blocks where (blocker = p_a and blocked = p_b) or (blocker = p_b and blocked = p_a))
+$$;
+
+create or replace function public._reserved_name(p text) returns boolean
+language sql immutable set search_path = public, pg_temp as $$
+  select lower(p) ~ '(admin|soporte|support|moderad|moderator|oficial|official|staff)'
+      or lower(p) in ('jaque', 'jaqueapp', 'root', 'sistema', 'system', 'stockfish', 'anthropic', 'claude', 'chesslearning')
+$$;
+
+create or replace function public.block_user(p_user uuid) returns void
+language plpgsql security definer set search_path = public as $$
+declare me uuid := _require_me();
+begin
+  if p_user = me or not exists (select 1 from profiles where id = p_user) then raise exception 'Usuario inválido'; end if;
+  if (select count(*) from blocks where blocker = me) >= 500 then raise exception 'Demasiados bloqueos' using errcode = 'P0001'; end if;
+  insert into blocks (blocker, blocked) values (me, p_user) on conflict do nothing;
+  delete from friendships where a = least(me, p_user) and b = greatest(me, p_user);
+  update challenges set status = case when from_id = me then 'cancelled' else 'declined' end
+   where status = 'open' and ((from_id = me and to_id = p_user) or (from_id = p_user and to_id = me));
+end $$;
+
+create or replace function public.unblock_user(p_user uuid) returns void
+language sql security definer set search_path = public as $$
+  delete from blocks where blocker = auth.uid() and blocked = p_user
+$$;
+
+create or replace function public.my_blocks() returns table (id uuid, username text, created_at timestamptz)
+language sql stable security definer set search_path = public as $$
+  select p.id, p.username, b.created_at from blocks b join profiles p on p.id = b.blocked
+   where b.blocker = auth.uid() order by b.created_at desc
+$$;
+
+-- limpieza diaria: chats y registro de avisos de más de 30 días, búsquedas abandonadas
+create or replace function public._cleanup() returns void
+language sql security definer set search_path = public as $$
+  delete from game_chat where created_at < now() - interval '30 days';
+  delete from push_log where created_at < now() - interval '30 days';
+  delete from seeks where last_seen < now() - interval '1 day';
+$$;
+
+do $$ declare f record; begin
+  for f in select p.oid::regprocedure as sig from pg_proc p where p.pronamespace = 'public'::regnamespace
+            and p.proname in ('block_user', 'unblock_user', 'my_blocks') loop
+    execute format('revoke all on function %s from public, anon', f.sig);
+    execute format('grant execute on function %s to authenticated', f.sig);
+  end loop;
+  for f in select p.oid::regprocedure as sig from pg_proc p where p.pronamespace = 'public'::regnamespace
+            and p.proname in ('_blocked', '_reserved_name', '_cleanup') loop
+    execute format('revoke all on function %s from public, anon, authenticated', f.sig);
+  end loop;
+end $$;
+
+-- tarea diaria con pg_cron (solo en Supabase; en otros entornos se omite)
+do $$ begin
+  create extension if not exists pg_cron with schema pg_catalog;
+  perform cron.unschedule(jobid) from cron.job where jobname = 'jaque-limpieza';
+  perform cron.schedule('jaque-limpieza', '23 7 * * *', 'select public._cleanup()');
+exception when others then raise notice 'pg_cron no disponible: %', sqlerrm;
 end $$;
