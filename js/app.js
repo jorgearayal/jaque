@@ -1566,9 +1566,44 @@ function repExtract(root, color) {
     .sort((a, b) => b.node.count - a.node.count)
     .slice(0, REP_MAX_LINES);
 }
+// mapa posición→jugadas de tu repertorio (las que repites bastante en cada posición tuya; puede haber más de una)
+function repMainMap(tree, color) {
+  const main = new Map();
+  (function walk(node, path, ply) {
+    if (path.length >= REP_DEPTH) return;
+    const kids = [...node.ch.entries()].sort((a, b) => b[1].count - a[1].count);
+    if (ply % 2 === (color === 'w' ? 0 : 1) && kids.length) {
+      const rep = kids.filter(([, c]) => c.count >= Math.max(REP_MIN, node.count * 0.35)).map(([s]) => s);
+      if (rep.length) main.set(path.join(' '), { set: new Set(rep), top: kids[0][0] });
+    }
+    for (const [san, c] of kids) if (c.count >= REP_MIN) walk(c, [...path, san], ply + 1);
+  })(tree, [], 0);
+  return main;
+}
+// posiciones donde sueles salirte de tu repertorio (jugaste algo distinto a tu jugada principal)
+function repDeviations(games, color, main) {
+  const dev = new Map();
+  for (const g of games) {
+    if (g.myColor !== color || !g.sans) continue;
+    const path = [], loss = repScoreOf(g) === 0;
+    for (let i = 0; i < Math.min(g.sans.length, REP_DEPTH); i++) {
+      const san = g.sans[i];
+      if (i % 2 === (color === 'w' ? 0 : 1)) {
+        const sig = path.join(' '), rm = main.get(sig);
+        if (rm && !rm.set.has(san)) {
+          let e = dev.get(sig); if (!e) { e = { sig, path: path.slice(), rep: rm.top, played: {}, n: 0, losses: 0 }; dev.set(sig, e); }
+          e.n++; e.played[san] = (e.played[san] || 0) + 1; if (loss) e.losses++;
+        }
+      }
+      path.push(san);
+    }
+  }
+  return [...dev.values()].filter((e) => e.n >= REP_MIN).sort((a, b) => (b.losses - a.losses) || (b.n - a.n)).slice(0, 6);
+}
 async function buildRepertoire(color) {
   const games = (await myGamesForMistakes()).filter((g) => g.result && g.sans?.length >= 5);
-  const raw = repExtract(repTree(games, color), color);
+  const tree = repTree(games, color);
+  const raw = repExtract(tree, color);
   const lines = [];
   for (const { path, node } of raw) {
     const op = Object.entries(node.op || {}).sort((a, b) => b[1] - a[1])[0];
@@ -1577,12 +1612,15 @@ async function buildRepertoire(color) {
     lines.push({ name, sans: path, moves: repUci(path), notes: path.map(() => ''), sig: path.join(' '),
       n: node.count, w: node.w, d: node.d, l: node.l });
   }
+  // desviaciones
+  const dev = repDeviations(games, color, repMainMap(tree, color));
+  for (const e of dev) { const cl = await classify(e.path).catch(() => null); e.name = cl ? cl.name : 'Apertura'; e.topPlayed = Object.entries(e.played).sort((a, b) => b[1] - a[1])[0][0]; }
   // conservar la repetición espaciada por firma de línea, aunque cambie el orden
   const cid = 'rep-' + color, oldSig = state.repSig[cid] || [], oldSrs = state.courses[cid] || {}, newSrs = {};
   lines.forEach((ln, i) => { const j = oldSig.indexOf(ln.sig); if (j >= 0 && oldSrs[j]) newSrs[i] = oldSrs[j]; });
   state.courses[cid] = newSrs; state.repSig[cid] = lines.map((l) => l.sig);
-  state.rep[color] = { lines, at: Date.now() }; save();
-  return lines;
+  state.rep[color] = { lines, dev, at: Date.now() }; save();
+  return state.rep[color];
 }
 function repCo(color) { return { id: 'rep-' + color, color, name: `Mi repertorio · ${color === 'w' ? 'blancas' : 'negras'}`, lines: state.rep[color]?.lines || [] }; }
 async function renderRepertoire() {
@@ -1591,12 +1629,17 @@ async function renderRepertoire() {
   const seg = `<div class="seg" id="repColor"><button data-v="w">Blancas</button><button data-v="b">Negras</button></div>`;
   el.innerHTML = `<h2 style="margin-bottom:2px">Mi repertorio</h2><p class="muted small" style="margin-top:0">Armado desde tus partidas importadas y jugadas.</p>${seg}<div id="repInner" class="muted small" style="margin-top:12px">Analizando tus partidas…</div>`;
   bindSeg($('#repColor'), color, (v) => { state.lastSetup.repColor = v; save(); renderRepertoire(); });
-  let lines = state.rep[color]?.lines;
-  if (!lines || Date.now() - (state.rep[color]?.at || 0) > 6 * 3600e3) { try { lines = await buildRepertoire(color); } catch (e) { lines = lines || []; } }
-  drawRepertoire(color, lines);
+  let rep = state.rep[color];
+  if (!rep || Date.now() - (rep.at || 0) > 6 * 3600e3) { try { rep = await buildRepertoire(color); } catch (e) { rep = rep || { lines: [], dev: [] }; } }
+  drawRepertoire(color, rep);
 }
-function drawRepertoire(color, lines) {
+function devCo(color, dev) {
+  return { id: 'repdev-' + color, color, name: `Corrige tu repertorio · ${color === 'w' ? 'blancas' : 'negras'}`,
+    lines: dev.map((e) => { const sans = [...e.path, e.rep]; return { name: e.name, sans, moves: repUci(sans), notes: sans.map(() => '') }; }) };
+}
+function drawRepertoire(color, rep) {
   const inner = $('#repInner'); if (!inner) return;
+  const lines = rep.lines || [], dev = rep.dev || [];
   const cid = 'rep-' + color, now = Date.now();
   if (!lines.length) {
     inner.innerHTML = `<div class="empty">Aún no tengo suficientes partidas tuyas con ${color === 'w' ? 'blancas' : 'negras'} para armar tu repertorio. Importa tus partidas de chess.com o Lichess y vuelve.</div>
@@ -1613,16 +1656,23 @@ function drawRepertoire(color, lines) {
         <div class="muted small">${ln.sans.slice(0, 8).map((x, k) => (k % 2 === 0 ? `${k / 2 + 1}.` : '') + fig(x)).join(' ')}${ln.sans.length > 8 ? '…' : ''}</div>
         <div class="repmeta">${ln.n} partida${ln.n === 1 ? '' : 's'} · ${Math.round(ln.w / t * 100)}%${scoreBar(ln.w, ln.d, ln.l)}</div>${dueLabel(st)}</div>
         <div class="cbtns"><button class="btn small" data-rlearn="${i}">${st ? 'Ver' : 'Aprender'}</button>${st ? `<button class="btn small" data-rrev="${i}">Repasar</button>` : ''}</div></div>`; }).join('')}</div>
-    <p class="muted small">Tu repertorio son las jugadas que más repites. Practícalas hasta que te salgan de memoria.</p>`;
-  const co = repCo(color), back = () => renderRepertoire();
+    <p class="muted small">Tu repertorio son las jugadas que más repites. Practícalas hasta que te salgan de memoria.</p>
+    ${dev.length ? `<h3 style="margin:18px 0 2px">Dónde te sales de tu repertorio</h3>
+    <p class="muted small" style="margin-top:0">Posiciones donde a veces juegas otra cosa. Corrígelas para no perder puntos por ahí.</p>
+    <div class="clines">${dev.map((e, i) => `<div class="cline"><div style="flex:1;min-width:0"><b>${esc(e.name)}</b>
+      <div class="muted small">${e.path.slice(0, 8).map((x, k) => (k % 2 === 0 ? `${k / 2 + 1}.` : '') + fig(x)).join(' ')} — sueles jugar <b style="color:var(--good)">${fig(e.rep)}</b>, jugaste ${fig(e.topPlayed)}</div>
+      <div class="repmeta">${e.n} ${e.n === 1 ? 'vez' : 'veces'}${e.losses ? ` · ${Math.round(e.losses / e.n * 100)}% derrotas` : ''}</div></div>
+      <div class="cbtns"><button class="btn small" data-fix="${i}">Corregir</button></div></div>`).join('')}</div>` : ''}`;
+  const co = repCo(color), dco = devCo(color, dev), back = () => renderRepertoire();
   const nextNew = lines.findIndex((_, i) => !lineState(cid, i));
   $('#repLearnNext') && ($('#repLearnNext').onclick = () => courseSession([{ co, i: nextNew }], true, back));
   $('#repReview') && ($('#repReview').onclick = () => courseSession(lines.map((_, i) => ({ co, i })).filter((x) => { const s = lineState(cid, x.i); return s && s.due <= now; }), false, back));
   $('#repRebuild').onclick = async () => { inner.innerHTML = '<div class="muted small">Actualizando…</div>'; drawRepertoire(color, await buildRepertoire(color)); };
-  inner.querySelector('.clines').onclick = (e) => {
+  inner.onclick = (e) => {
     const b = e.target.closest('button'); if (!b) return;
     if (b.dataset.rlearn != null) courseSession([{ co, i: +b.dataset.rlearn }], true, back);
     if (b.dataset.rrev != null) courseSession([{ co, i: +b.dataset.rrev }], false, back);
+    if (b.dataset.fix != null) courseSession([{ co: dco, i: +b.dataset.fix }], true, back);
   };
 }
 TAB_HOOKS.repertoire = renderRepertoire;
