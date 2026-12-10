@@ -2578,10 +2578,19 @@ function bindCompose(root, kind, postId) {
   };
 }
 const postHead = (p) => `<div class="posthead"><b class="pu">@${esc(p.username)}</b><span class="muted small">${fmtWhen(Date.parse(p.created_at))}</span></div>`;
+const likeBtn = (p) => `<button class="linklike like${p.liked ? ' on' : ''}" data-like="${p.id}" aria-label="Me gusta">${p.liked ? '♥' : '♡'} ${p.likes || 0}</button>`;
 function postFoot(p) {
-  return `<div class="postfoot"><button class="linklike" data-thread="${p.id}">${p.reply_count ? p.reply_count + (p.reply_count === 1 ? ' respuesta' : ' respuestas') : 'Comentar'}</button>
+  return `<div class="postfoot">${likeBtn(p)}<button class="linklike" data-thread="${p.id}">${p.reply_count ? p.reply_count + (p.reply_count === 1 ? ' respuesta' : ' respuestas') : 'Comentar'}</button>
     <button class="linklike" data-report="post" data-rid="${p.id}">Reportar</button>
     ${p.can_del ? `<button class="linklike danger" data-del="post" data-rid="${p.id}">Borrar</button>` : ''}</div>`;
+}
+async function toggleLike(id) {
+  try {
+    const r = await rpc('toggle_like', { p_post: id });
+    const res = Array.isArray(r) ? r[0] : r; if (!res) return;
+    const p = (WALL || []).find((x) => x.id === id); if (p) { p.likes = res.likes; p.liked = res.liked; }
+    document.querySelectorAll(`[data-like="${id}"]`).forEach((b) => { b.classList.toggle('on', res.liked); b.textContent = `${res.liked ? '♥' : '♡'} ${res.likes}`; });
+  } catch (e) { toast(e.message || 'No se pudo'); }
 }
 function drawPosts() {
   const list = $('#wallList'); if (!list) return;
@@ -2605,7 +2614,8 @@ async function renderWall() {
 async function renderThread(el, pid) {
   const p = (WALL || []).find((x) => x.id === pid);
   el.innerHTML = `<button class="btn ghost small back" id="threadBack">‹ Muro</button>
-    ${p ? `<div class="post">${postHead(p)}<div class="postbody">${esc(p.body)}</div></div>` : ''}
+    ${p ? `<div class="post">${postHead(p)}<div class="postbody">${esc(p.body)}</div>
+      <div class="postfoot">${likeBtn(p)}<button class="linklike" data-report="post" data-rid="${p.id}">Reportar</button>${p.can_del ? `<button class="linklike danger" data-del="post" data-rid="${p.id}">Borrar</button>` : ''}</div></div>` : ''}
     <div class="hub-h">Comentarios</div><div id="threadComments" class="muted small" style="padding:6px 0">Cargando…</div>
     ${composeHtml('Escribe un comentario…', 300, 'Comentar')}`;
   $('#threadBack').onclick = () => { WALL_THREAD = null; renderWall(); };
@@ -2620,6 +2630,7 @@ async function renderThread(el, pid) {
 }
 // acciones del muro (delegación)
 $('#commWall').onclick = async (e) => {
+  const like = e.target.closest('[data-like]'); if (like) return toggleLike(like.dataset.like);
   const th = e.target.closest('[data-thread]'); if (th) { WALL_THREAD = th.dataset.thread; renderWall(); return; }
   const rep = e.target.closest('[data-report]'); if (rep) return reportContent(rep.dataset.report, rep.dataset.rid);
   const del = e.target.closest('[data-del]'); if (del) return deleteContent(del.dataset.del, del.dataset.rid);

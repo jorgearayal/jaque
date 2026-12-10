@@ -819,3 +819,7 @@ details.credits summary { cursor: pointer; padding: 10px 0; min-height: 44px; di
 
 /* Filas sin icono (categorías y temas de foro) */
 .trow.noic { grid-template-columns: 1fr auto; }
+
+/* Me gusta en publicaciones */
+.linklike.like { font-size: 14px; }
+.linklike.like.on { color: var(--bad-text); }

@@ -2470,3 +2470,44 @@ revoke all on function public.is_admin() from public, anon, authenticated;
 -- La edge function usa la llave pública + estas funciones security-definer en vez de la
 -- service_role legada. news_upsert va protegida por app_secrets('news_secret').
 -- (definiciones de news_feeds, news_last_fetch, get_news, news_upsert — ver migración news_rpc_access)
+
+-- ===================== Comunidad: me gusta en publicaciones (dic-2026) =====================
+create table if not exists public.post_likes (
+  post uuid not null references public.posts(id) on delete cascade,
+  liker uuid not null references public.profiles(id) on delete cascade,
+  created_at timestamptz not null default now(), primary key (post, liker)
+);
+create index if not exists post_likes_post_idx on public.post_likes (post);
+alter table public.post_likes enable row level security;
+revoke select, insert, update, delete on public.post_likes from anon, authenticated;
+create or replace function public.toggle_like(p_post uuid)
+returns table(likes int, liked boolean)
+language plpgsql security definer set search_path = public as $$
+declare me uuid := auth.uid(); now_liked boolean;
+begin
+  if me is null then raise exception 'No autenticado' using errcode='28000'; end if;
+  if not exists (select 1 from public.posts where id = p_post and not hidden) then raise exception 'Esa publicacion no existe' using errcode='P0001'; end if;
+  if exists (select 1 from public.post_likes where post = p_post and liker = me) then
+    delete from public.post_likes where post = p_post and liker = me; now_liked := false;
+  else
+    insert into public.post_likes(post, liker) values (p_post, me) on conflict do nothing; now_liked := true;
+  end if;
+  return query select (select count(*)::int from public.post_likes where post = p_post), now_liked;
+end $$;
+drop function if exists public.list_posts(int, timestamptz);
+create or replace function public.list_posts(p_limit int default 40, p_before timestamptz default null)
+returns table(id uuid, username text, body text, created_at timestamptz, reply_count int, likes int, liked boolean, mine boolean, can_del boolean)
+language sql stable security definer set search_path = public as $$
+  select p.id, pr.username, p.body, p.created_at, p.reply_count,
+         (select count(*)::int from public.post_likes pl where pl.post = p.id) as likes,
+         exists(select 1 from public.post_likes pl where pl.post = p.id and pl.liker = auth.uid()) as liked,
+         (p.author = auth.uid()) as mine, (p.author = auth.uid() or public.is_admin()) as can_del
+  from public.posts p join public.profiles pr on pr.id = p.author
+  where not p.hidden and (p_before is null or p.created_at < p_before)
+  order by p.created_at desc limit least(coalesce(p_limit,40), 50);
+$$;
+do $$ declare f record; begin
+  for f in select p.oid::regprocedure as sig from pg_proc p join pg_namespace n on n.oid=p.pronamespace
+    where n.nspname='public' and p.proname in ('toggle_like','list_posts')
+  loop execute format('revoke all on function %s from public, anon', f.sig); execute format('grant execute on function %s to authenticated', f.sig); end loop;
+end $$;
