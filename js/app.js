@@ -1623,6 +1623,20 @@ async function buildRepertoire(color) {
   return state.rep[color];
 }
 function repCo(color) { return { id: 'rep-' + color, color, name: `Mi repertorio · ${color === 'w' ? 'blancas' : 'negras'}`, lines: state.rep[color]?.lines || [] }; }
+// partidas modelo: maestros (vendor/famous.json, ya incluido) que siguieron tus mismas líneas
+function repModelGames(lines, fam) {
+  if (!fam || !fam.cols) return [];
+  const all = fam.cols.flatMap((c) => c.games), picked = [], seen = new Set();
+  for (const ln of lines) {
+    const pref = ln.sans.join(' ') + ' ';
+    let m = all.filter((g) => (g.s + ' ').startsWith(pref));
+    if (!m.length) { const fam = (ln.name || '').split(':')[0].toLowerCase(); if (fam.length > 4) m = all.filter((g) => (g.op || '').toLowerCase().startsWith(fam)); }
+    m.sort((a, b) => b.s.length - a.s.length);
+    let added = 0;
+    for (const g of m) { const k = g.col.id + ':' + g.i; if (seen.has(k)) continue; seen.add(k); picked.push(g); if (++added >= 2) break; }
+  }
+  return picked.slice(0, 8);
+}
 async function renderRepertoire() {
   const el = $('#repBody');
   const color = (state.lastSetup.repColor ||= 'w');
@@ -1631,13 +1645,14 @@ async function renderRepertoire() {
   bindSeg($('#repColor'), color, (v) => { state.lastSetup.repColor = v; save(); renderRepertoire(); });
   let rep = state.rep[color];
   if (!rep || Date.now() - (rep.at || 0) > 6 * 3600e3) { try { rep = await buildRepertoire(color); } catch (e) { rep = rep || { lines: [], dev: [] }; } }
-  drawRepertoire(color, rep);
+  const fam = await loadFamous().catch(() => null);
+  drawRepertoire(color, rep, fam);
 }
 function devCo(color, dev) {
   return { id: 'repdev-' + color, color, name: `Corrige tu repertorio · ${color === 'w' ? 'blancas' : 'negras'}`,
     lines: dev.map((e) => { const sans = [...e.path, e.rep]; return { name: e.name, sans, moves: repUci(sans), notes: sans.map(() => '') }; }) };
 }
-function drawRepertoire(color, rep) {
+function drawRepertoire(color, rep, fam) {
   const inner = $('#repInner'); if (!inner) return;
   const lines = rep.lines || [], dev = rep.dev || [];
   const cid = 'rep-' + color, now = Date.now();
@@ -1662,12 +1677,15 @@ function drawRepertoire(color, rep) {
     <div class="clines">${dev.map((e, i) => `<div class="cline"><div style="flex:1;min-width:0"><b>${esc(e.name)}</b>
       <div class="muted small">${e.path.slice(0, 8).map((x, k) => (k % 2 === 0 ? `${k / 2 + 1}.` : '') + fig(x)).join(' ')} — sueles jugar <b style="color:var(--good)">${fig(e.rep)}</b>, jugaste ${fig(e.topPlayed)}</div>
       <div class="repmeta">${e.n} ${e.n === 1 ? 'vez' : 'veces'}${e.losses ? ` · ${Math.round(e.losses / e.n * 100)}% derrotas` : ''}</div></div>
-      <div class="cbtns"><button class="btn small" data-fix="${i}">Corregir</button></div></div>`).join('')}</div>` : ''}`;
+      <div class="cbtns"><button class="btn small" data-fix="${i}">Corregir</button></div></div>`).join('')}</div>` : ''}
+    ${(() => { const mg = repModelGames(lines, fam); return mg.length ? `<h3 style="margin:18px 0 2px">Partidas modelo de tu repertorio</h3>
+    <p class="muted small" style="margin-top:0">Maestros jugando tus aperturas. Estúdialas para ver los planes típicos.</p>
+    <div class="famlist">${mg.map(famItem).join('')}</div>` : ''; })()}`;
   const co = repCo(color), dco = devCo(color, dev), back = () => renderRepertoire();
   const nextNew = lines.findIndex((_, i) => !lineState(cid, i));
   $('#repLearnNext') && ($('#repLearnNext').onclick = () => courseSession([{ co, i: nextNew }], true, back));
   $('#repReview') && ($('#repReview').onclick = () => courseSession(lines.map((_, i) => ({ co, i })).filter((x) => { const s = lineState(cid, x.i); return s && s.due <= now; }), false, back));
-  $('#repRebuild').onclick = async () => { inner.innerHTML = '<div class="muted small">Actualizando…</div>'; drawRepertoire(color, await buildRepertoire(color)); };
+  $('#repRebuild').onclick = async () => { inner.innerHTML = '<div class="muted small">Actualizando…</div>'; drawRepertoire(color, await buildRepertoire(color), fam); };
   inner.onclick = (e) => {
     const b = e.target.closest('button'); if (!b) return;
     if (b.dataset.rlearn != null) courseSession([{ co, i: +b.dataset.rlearn }], true, back);
