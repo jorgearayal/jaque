@@ -2130,3 +2130,22 @@ end $function$;
 
 -- Seguridad: revocar el helper interno que quedó ejecutable por usuarios.
 revoke execute on function public._friend_of_me(uuid) from authenticated, anon, public;
+-- Ranking público global de ajedrez clásico (online PvP), por ritmo.
+-- Solo lista a quienes ya jugaron al menos 1 partida valorada en ese ritmo.
+create or replace function public.public_ranking(p_cat text, p_limit integer default 200)
+ returns table(rank integer, username text, avatar_url text, rating integer, games integer, is_me boolean)
+ language sql stable security definer set search_path to 'public'
+as $function$
+  select (row_number() over (order by rt desc, gm desc, lower(username)))::int as rank,
+         username, avatar_url, rt as rating, gm as games, id = auth.uid() as is_me
+  from (
+    select p.id, p.username, p.avatar_url,
+      case p_cat when 'bala' then p.r_bala when 'blitz' then p.r_blitz when 'rapidas' then p.r_rapidas when 'corr' then p.r_corr end as rt,
+      case p_cat when 'bala' then p.g_bala when 'blitz' then p.g_blitz when 'rapidas' then p.g_rapidas when 'corr' then p.g_corr end as gm
+    from profiles p
+  ) s
+  where p_cat in ('bala','blitz','rapidas','corr') and rt is not null and gm >= 1
+  order by rank
+  limit least(greatest(coalesce(p_limit,200),1), 500)
+$function$;
+grant execute on function public.public_ranking(text,integer) to authenticated, anon;

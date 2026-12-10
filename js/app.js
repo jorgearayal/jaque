@@ -2599,25 +2599,41 @@ bindSeg($('#friendsSeg'), 'list', (v) => {
 });
 let RANK_ROWS = null;
 state.lastSetup.rankCat ||= 'blitz';
+state.lastSetup.rankScope ||= 'global';
+const RK_CATS = CATS.map((c) => ({ id: c.id, l: catShort(c.id) }));  // bala, blitz, rápidas, corresp. (clásico)
 async function renderRanking() {
+  let scope = state.lastSetup.rankScope; if (scope !== 'amigos') scope = state.lastSetup.rankScope = 'global';
+  let cat = state.lastSetup.rankCat; if (!RK_CATS.some((c) => c.id === cat)) cat = state.lastSetup.rankCat = 'blitz';
+  const host = $('#friendsRank');
+  host.innerHTML = `<div class="seg" id="rankScope"><button data-v="global">Global</button><button data-v="amigos">Amigos</button></div>
+    <div class="seg" id="rankCat">${RK_CATS.map((c) => `<button data-v="${c.id}">${c.l}</button>`).join('')}</div>
+    <div id="rankBody" class="muted small" style="margin-top:10px">Cargando…</div>`;
+  bindSeg($('#rankScope'), scope, (v) => { state.lastSetup.rankScope = v; save(); renderRanking(); });
+  bindSeg($('#rankCat'), cat, (v) => { state.lastSetup.rankCat = v; save(); renderRanking(); });
   try {
-    RANK_ROWS = await rpc('friends_ranking_v2').catch(() => rpc('friends_ranking'));
-    drawRanking();
-  } catch (e) { $('#friendsRank').innerHTML = `<div class="empty">${esc(errMsg(e))}</div>`; }
+    let rows;
+    if (scope === 'global') {
+      rows = (await rpc('public_ranking', { p_cat: cat, p_limit: 200 }))
+        .map((r) => ({ pos: r.rank, username: r.username, rating: r.rating, games: r.games, is_me: r.is_me }));
+    } else {
+      const fr = await rpc('friends_ranking_v2').catch(() => rpc('friends_ranking'));
+      rows = [...fr].sort((x, y) => y['r_' + cat] - x['r_' + cat])
+        .map((r, i) => ({ pos: i + 1, username: r.username, rating: r['r_' + cat], games: r['g_' + cat], is_me: r.is_me }));
+    }
+    drawRankBody(rows, scope);
+  } catch (e) { const el = $('#rankBody'); if (el) el.innerHTML = `<div class="empty">${esc(errMsg(e))}</div>`; }
 }
-function drawRanking() {
-  const RCATS = [...CATS.map((c) => ({ id: c.id, l: catShort(c.id) })), ...(RANK_ROWS[0] && 'r_960' in RANK_ROWS[0] ? [{ id: '960', l: '960' }] : [])];
-  let cat = state.lastSetup.rankCat; if (!RCATS.some((c) => c.id === cat)) cat = state.lastSetup.rankCat = 'blitz';
-  const rk = (r) => r['r_' + cat], gk = (r) => r['g_' + cat];
-  const rows = [...RANK_ROWS].sort((x, y) => rk(y) - rk(x));
-  const sub = (r) => `${gk(r)} partida${gk(r) === 1 ? '' : 's'}${gk(r) < 10 ? ' · provisional' : ''}`;
-  $('#friendsRank').innerHTML = `<div class="seg" id="rankCat">${RCATS.map((c) => `<button data-v="${c.id}">${c.l}</button>`).join('')}</div>
-    <table class="rank">${rows.map((r, i) => `<tr class="${r.is_me ? 'me' : ''}"><td class="n">${i + 1}</td>
-      <td><b>@${esc(r.username)}</b><div class="small muted">${sub(r)}</div></td><td class="r">${rk(r)}</td></tr>`).join('')}</table>
-    <p class="muted small">${cat === '960' ? 'Rating de Chess960 (uno para todos los ritmos). ' : ''}Solo partidas online.</p>`;
-  bindSeg($('#rankCat'), cat, (v) => { state.lastSetup.rankCat = v; save(); drawRanking(); });
+function drawRankBody(rows, scope) {
+  const el = $('#rankBody'); if (!el) return;
+  const sub = (r) => `${r.games} partida${r.games === 1 ? '' : 's'}${r.games < 10 ? ' · provisional' : ''}`;
+  if (!rows.length) {
+    el.innerHTML = `<div class="empty">${scope === 'global' ? 'Aún nadie ha jugado online en este ritmo.' : 'Tus amigos aún no juegan en este ritmo.'}</div>`;
+    return;
+  }
+  el.innerHTML = `<table class="rank">${rows.map((r) => `<tr class="${r.is_me ? 'me' : ''}"><td class="n">${r.pos}</td>
+    <td><b>@${esc(r.username)}</b><div class="small muted">${sub(r)}</div></td><td class="r">${r.rating}</td></tr>`).join('')}</table>
+    <p class="muted small">Ajedrez clásico, solo partidas online${scope === 'global' ? ', entre quienes ya jugaron en este ritmo' : ''}.</p>`;
 }
-
 // ---------------------------------------------------------------- búsqueda de rival
 let SEEK = null;
 state.lastSetup.seekTc ||= '5+0';
