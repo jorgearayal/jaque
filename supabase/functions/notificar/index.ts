@@ -17,7 +17,7 @@ const json = (body: unknown, status = 200) =>
 
 const SERVICE_KEY = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!;
 const admin = createClient(Deno.env.get('SUPABASE_URL')!, SERVICE_KEY, { auth: { persistSession: false, autoRefreshToken: false } });
-const APP = 'https://jorgearayal.github.io/jaque/';
+const APP = 'https://andeschess.cl/';
 
 let keys: { publicKey: string; privateKey: string } | null = null;
 async function vapid() {
@@ -33,7 +33,7 @@ async function vapid() {
     await admin.from('app_secrets').upsert([{ k: 'vapid_public', v: k.publicKey }, { k: 'vapid_private', v: k.privateKey }], { onConflict: 'k', ignoreDuplicates: true });
     keys = await read();
   }
-  webpush.setVapidDetails('mailto:jaque@jorgearayal.github.io', keys!.publicKey, keys!.privateKey);
+  webpush.setVapidDetails('https://andeschess.cl', keys!.publicKey, keys!.privateKey);
   return keys!;
 }
 
