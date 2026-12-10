@@ -9,6 +9,7 @@ import { cloud, initCloud, loggedIn, signInGoogle, signOut, rpc, callFn, deleteA
 import { DRILL_GROUPS, DRILLS, goalText } from './drills.js';
 import { importChesscom, importLichess } from './importer.js';
 import { VChess, VARIANTS, fen960 } from './vchess.js';
+import { ico } from './icons.js';
 
 // partidas importadas (chess.com / Lichess), en su propia clave de localStorage
 const EXT = (() => { const d = getSession('ext'); return d && Array.isArray(d.games) ? d : { games: [], cc: '', li: '', at: 0 }; })();
@@ -599,7 +600,7 @@ function setupGame(o) {
   $('#game').classList.toggle('facetoface', G.mode === 'local' && G.faceToFace);
   $('#board').classList.toggle('blind', G.blind);
   $('#peekBtn').classList.toggle('hidden', !G.blind);
-  $('#peekBtn').textContent = '👁 Mirar';
+  $('#peekBtn').innerHTML = ico('eye') + ' Mirar';
   $('#drillBar').classList.add('hidden');
   $('#drawBtn').classList.toggle('hidden', G.mode === 'bot');
   $('#drawBtn').textContent = G.mode === 'local' ? '½ Tablas' : '½ Tablas';
@@ -831,7 +832,7 @@ function showEnd(myScore, reason, deltaTxt, rec) {
   const bl = $('#endBlock');
   const canBlock = (G.mode === 'online' || G.mode === 'corr') && !G.spectator && G.opp?.id;
   bl.classList.toggle('hidden', !canBlock);
-  if (canBlock) { bl.dataset.block = G.opp.id; bl.dataset.bname = G.opp.name; bl.textContent = `🚫 Bloquear a @${G.opp.name}`; }
+  if (canBlock) { bl.dataset.block = G.opp.id; bl.dataset.bname = G.opp.name; bl.innerHTML = `${ico('ban')} Bloquear a @${esc(G.opp.name)}`; }
   if (G.tournament) $('#endRematch').textContent = 'Volver al torneo';
   G.record = rec;
   setTimeout(() => { if (G && G.over) $('#endModal').classList.remove('hidden'); }, 350);
@@ -916,7 +917,7 @@ function startChat(row, oppId) {
   const bar = $('#chatBar');
   const isFriend = FRIENDS.some((f) => f.id === oppId && f.status === 'accepted');
   bar.classList.remove('hidden');
-  bar.innerHTML = `<button class="chatbtn" id="chatToggle" title="Reacciones">💬</button><div class="chatopts hidden" id="chatOpts">
+  bar.innerHTML = `<button class="chatbtn" id="chatToggle" title="Reacciones" aria-label="Reacciones">${ico('chat')}</button><div class="chatopts hidden" id="chatOpts">
       ${REACTIONS.map((r) => `<button class="chatbtn" data-say="${esc(r)}">${esc(r)}</button>`).join('')}
       ${isFriend ? '<button class="chatbtn" data-say="__free">✎ Escribir</button>' : ''}</div>`;
   $('#chatToggle').onclick = () => $('#chatOpts').classList.toggle('hidden');
@@ -1937,7 +1938,7 @@ async function renderLive() {
   $('#liveCard').classList.toggle('hidden', !rows.length);
   $('#liveList').innerHTML = rows.map((g) => `<div class="livegame"><span class="lm"><b>${esc(g.white_name)} – ${esc(g.black_name)}</b>
       <small>${tcLabel(g.tc)}${g.mode === 'corr' ? '' : ` ${catShort(tcCat(g.tc)).toLowerCase()}`} · jugada ${Math.ceil(g.plies / 2) || 0}</small></span>
-      <button class="btn small" data-watch="${g.id}">👁 Ver</button></div>`).join('');
+      <button class="btn small" data-watch="${g.id}">${ico('eye')} Ver</button></div>`).join('');
 }
 $('#liveList').onclick = (e) => { const b = e.target.closest('[data-watch]'); if (b) openOnlineGame(b.dataset.watch); };
 const _friendsHook = TAB_HOOKS.friends;
@@ -2084,7 +2085,7 @@ function drawTournament() {
       return `<div class="livegame"><span class="lm"><b>${g.white === me ? '♔' : '♚'} vs ${esc(name(opp))}</b><small>${res} · jugada ${Math.ceil(g.plies / 2) || 0}</small></span>
         <button class="btn small" data-tgame="${g.id}">${g.status === 'active' ? 'Jugar' : 'Ver'}</button></div>`; }).join('')}</div>` : ''}
     ${t.kind === 'arena' && games.some((g) => g.status === 'active' && me !== g.white && me !== g.black) ? `<div class="card"><h3>En juego ahora</h3>${games.filter((g) => g.status === 'active' && me !== g.white && me !== g.black).map((g) =>
-      `<div class="livegame"><span class="lm"><b>${esc(name(g.white))} – ${esc(name(g.black))}</b><small>jugada ${Math.ceil(g.plies / 2) || 0}</small></span><button class="btn small" data-tgame="${g.id}">👁 Ver</button></div>`).join('')}</div>` : ''}
+      `<div class="livegame"><span class="lm"><b>${esc(name(g.white))} – ${esc(name(g.black))}</b><small>jugada ${Math.ceil(g.plies / 2) || 0}</small></span><button class="btn small" data-tgame="${g.id}">${ico('eye')} Ver</button></div>`).join('')}</div>` : ''}
     <p class="muted small">${t.kind === 'arena' ? 'Arena: victoria 2, tablas 1, derrota 0; con 2 victorias seguidas (🔥) cada resultado vale doble. Las partidas anuladas no cuentan.' : 'Liga: victoria 1, tablas ½. Termina cuando se juegan todas las partidas.'}</p>`;
   paintTourClock();
   $('#tJoin') && ($('#tJoin').onclick = async () => { try { await rpc('join_tournament', { p_tid: t.id, p_join: true }); tourLoop(); } catch (e) { toast(errMsg(e)); } });
@@ -2275,7 +2276,7 @@ $('#peekBtn').onclick = () => {
   if (!G) return;
   G.peeks++;
   $('#board').classList.remove('blind');
-  $('#peekBtn').textContent = `👁 ${G.peeks}`;
+  $('#peekBtn').innerHTML = `${ico('eye')} ${G.peeks}`;
   clearTimeout(G.peekT);
   G.peekT = setTimeout(() => { if (G && G.blind && !G.over) $('#board').classList.add('blind'); }, 2000);
 };
@@ -2349,7 +2350,7 @@ function renderChallenges(chs) {
   const inc = chs.filter((c) => c.incoming), out = chs.filter((c) => !c.incoming);
   $('#incomingCh').innerHTML = inc.length ? '<div class="list-title">Desafíos recibidos</div>' + inc.map((c) => `
     <div class="litem turn"><div class="grow"><b>@${esc(c.from_username)} te desafía${c.variant === '960' ? ' a Chess960' : ''}</b><div class="small muted">${tcLabel(c.tc)} · ${c.color === 'r' ? 'color aleatorio' : c.color === 'w' ? 'tú con negras' : 'tú con blancas'}</div></div>
-    <button class="btn small primary" data-acc="${c.id}">Aceptar</button><button class="btn small ghost" data-dec="${c.id}">✕</button><button class="btn small ghost" data-block="${c.from_id}" data-bname="${esc(c.from_username)}" title="Bloquear">🚫</button></div>`).join('') : '';
+    <button class="btn small primary" data-acc="${c.id}">Aceptar</button><button class="btn small ghost" data-dec="${c.id}" aria-label="Rechazar">${ico('x')}</button><button class="btn small ghost" data-block="${c.from_id}" data-bname="${esc(c.from_username)}" title="Bloquear" aria-label="Bloquear">${ico('ban')}</button></div>`).join('') : '';
   $('#outgoingCh').innerHTML = out.length ? '<div class="list-title">Desafíos enviados</div>' + out.map((c) => `
     <div class="litem"><div class="grow"><b>${c.to_username ? 'Esperando a @' + esc(c.to_username) : 'Link abierto · ' + c.code}</b><div class="small muted">${tcLabel(c.tc)}${c.variant === '960' ? ' · Chess960' : ''}</div></div>
     ${c.code ? `<button class="btn small" data-share="${c.code}">Compartir</button>` : ''}<button class="btn small ghost" data-dec="${c.id}">Cancelar</button></div>`).join('') : '';
@@ -2398,9 +2399,9 @@ function renderFriends(list) {
   const inc = list.filter((f) => f.incoming), pend = list.filter((f) => f.status === 'pending' && !f.incoming), acc = list.filter((f) => f.status === 'accepted');
   let h = '';
   if (inc.length) h += '<div class="list-title">Solicitudes</div>' + inc.map((f) => `<div class="litem turn"><div class="grow"><b>@${esc(f.username)}</b><div class="small muted">${friendRatings(f)}</div></div>
-    <button class="btn small primary" data-facc="${f.id}">Aceptar</button><button class="btn small ghost" data-fdec="${f.id}">✕</button><button class="btn small ghost" data-block="${f.id}" data-bname="${esc(f.username)}" title="Bloquear">🚫</button></div>`).join('');
+    <button class="btn small primary" data-facc="${f.id}">Aceptar</button><button class="btn small ghost" data-fdec="${f.id}" aria-label="Rechazar">${ico('x')}</button><button class="btn small ghost" data-block="${f.id}" data-bname="${esc(f.username)}" title="Bloquear" aria-label="Bloquear">${ico('ban')}</button></div>`).join('');
   h += '<div class="list-title">Amigos</div>' + (acc.length ? acc.map((f) => `<div class="litem"><div class="grow"><b>@${esc(f.username)}</b><div class="small muted">${friendRatings(f)} · ${f.on_games} partidas</div></div>
-    <button class="btn small primary" data-chal="${esc(f.username)}">Desafiar</button><button class="btn small ghost fremx" data-frem="${f.id}" data-fname="${esc(f.username)}" title="Eliminar amigo" aria-label="Eliminar a @${esc(f.username)} de tus amigos">⋯</button></div>`).join('') : '<div class="empty">Agrega a tus amigos por su nombre de usuario.</div>');
+    <button class="btn small primary" data-chal="${esc(f.username)}">Desafiar</button><button class="btn small ghost fremx" data-frem="${f.id}" data-fname="${esc(f.username)}" title="Eliminar amigo" aria-label="Eliminar a @${esc(f.username)} de tus amigos">${ico('userminus')}</button></div>`).join('') : '<div class="empty">Agrega a tus amigos por su nombre de usuario.</div>');
   if (pend.length) h += '<div class="list-title">Enviadas</div>' + pend.map((f) => `<div class="litem"><div class="grow"><b>@${esc(f.username)}</b><div class="small muted">pendiente</div></div><button class="btn small ghost" data-frem="${f.id}">Cancelar</button></div>`).join('');
   $('#friendItems').innerHTML = h + '<div id="blockList"></div>';
   renderChallengeTargets();

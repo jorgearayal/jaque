@@ -1,8 +1,8 @@
 // Cache para jugar contra el bot sin conexión.
-const CACHE = 'jaque-v27';
+const CACHE = 'jaque-v28';
 const ASSETS = [
   './', 'index.html', 'style.css', 'manifest.webmanifest',
-  'js/app.js', 'js/engine.js', 'js/analysis.js', 'js/cloud.js', 'js/config.js', 'js/openings.js', 'js/book.js', 'js/store.js', 'js/drills.js', 'js/importer.js', 'js/vchess.js', 'vendor/chessops.js', 'vendor/puzzles.json', 'vendor/courses.json',
+  'js/app.js', 'js/engine.js', 'js/analysis.js', 'js/cloud.js', 'js/config.js', 'js/openings.js', 'js/book.js', 'js/store.js', 'js/drills.js', 'js/importer.js', 'js/vchess.js', 'js/icons.js', 'vendor/chessops.js', 'vendor/puzzles.json', 'vendor/courses.json',
   'vendor/chess.js', 'vendor/chessground.min.js', 'vendor/chessground.base.css', 'vendor/chessground.cburnett.css', 'vendor/supabase.js', 'vendor/sentry.min.js', 'js/monitor.js', 'vendor/openings.json', 'vendor/opening-lines.json',
   'engine/stockfish-19-lite-single.js', 'engine/stockfish-19-lite-single.wasm',
   'icons/icon.svg', 'icons/icon-192.png', 'icons/icon-512.png',
