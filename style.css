@@ -366,3 +366,4 @@ select { width: 100%; background: var(--surface2); border: 1px solid var(--line)
 .setrow input[type=checkbox] { width: 22px; height: 22px; accent-color: var(--accent); }
 .setrow select { width: auto; } .setrow input[type=range] { width: 50%; accent-color: var(--accent); }
 .mesub button { padding: 8px 0; }
+.importcard{margin-bottom:10px}

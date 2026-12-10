@@ -7,6 +7,11 @@ import { loadBook, esName as bookEs, linesFor, bookMove, mainLine } from './book
 import { CHESS_LEARNING_URL } from './config.js';
 import { cloud, initCloud, loggedIn, signInGoogle, signOut, rpc, callFn, deleteAccount, pushSupported, pushState, enablePush, disablePush, notify, refreshProfile, syncTime, serverToLocal, watchGame, watchChat, watchInbox, onAuthChange } from './cloud.js';
 import { DRILL_GROUPS, DRILLS, goalText } from './drills.js';
+import { importChesscom, importLichess } from './importer.js';
+
+// partidas importadas (chess.com / Lichess), en su propia clave de localStorage
+const EXT = (() => { const d = getSession('ext'); return d && Array.isArray(d.games) ? d : { games: [], cc: '', li: '', at: 0 }; })();
+const EXT_MAX = 600;
 import { state, save, applyElo, botCat, addGame, setSession, getSession } from './store.js';
 
 const $ = (s) => document.querySelector(s);
@@ -1433,6 +1438,7 @@ async function myGamesForMistakes() {
       games = [...cloudRecs, ...games.filter((g) => !g.cloudId || !ids.has(g.cloudId))];
     } catch {}
   }
+  games = games.concat(EXT.games.filter((g) => g.sans.length >= 10));
   return games.sort((x, y) => y.date - x.date);
 }
 function mistakesFrom(games) {
@@ -2226,6 +2232,67 @@ function rowToRec(row) {
 }
 let HISTORY = null;
 function resultCode(g) { return g.myScore === 1 ? 'W' : g.myScore === 0 ? 'L' : 'D'; }
+
+// ---------- Importar partidas de chess.com / Lichess ----------
+function saveExt() {
+  EXT.games.sort((a, b) => b.date - a.date);
+  if (EXT.games.length > EXT_MAX) EXT.games.length = EXT_MAX;
+  try { localStorage.setItem('jaque.ext', JSON.stringify(EXT)); }
+  catch { // sin espacio: soltar los análisis más antiguos y reintentar
+    EXT.games.slice(EXT.games.length >> 1).forEach((g) => { delete g.analysis; });
+    setSession('ext', EXT);
+  }
+}
+function openImport() {
+  const months = state.lastSetup.extMonths || 3;
+  openSheet(`<div class="sheethead"><b>Importar partidas</b><button class="btn ghost small" data-close>✕</button></div>
+    <p class="muted small" style="margin-top:0">Solo tu nombre de usuario: no pide contraseña. Se guardan en este teléfono y aparecen en el historial, el informe y Mis errores (no cambian tu rating en Jaque).</p>
+    <label class="lbl">Usuario de chess.com</label><input id="imCC" maxlength="30" autocomplete="off" autocapitalize="off" spellcheck="false" value="${esc(EXT.cc || '')}" placeholder="opcional">
+    <label class="lbl">Usuario de Lichess</label><input id="imLI" maxlength="30" autocomplete="off" autocapitalize="off" spellcheck="false" value="${esc(EXT.li || '')}" placeholder="opcional">
+    <label class="lbl">Desde hace</label><div class="seg" id="imMonths"><button data-v="1">1 mes</button><button data-v="3">3 meses</button><button data-v="6">6 meses</button><button data-v="12">1 año</button></div>
+    <button class="btn big primary" id="imGo" style="margin-top:14px">Importar</button>
+    <div class="muted small center" id="imLog" style="margin-top:8px"></div>
+    ${EXT.games.length ? `<button class="btn ghost small" id="imClear" style="margin-top:10px">Quitar las ${EXT.games.length} partidas importadas</button>` : ''}`, (m) => {
+    let mo = months;
+    bindSeg(m.querySelector('#imMonths'), String(mo), (v) => { mo = +v; });
+    const log = (t) => { m.querySelector('#imLog').textContent = t; };
+    const ok = (u) => !u || /^[A-Za-z0-9_-]{2,30}$/.test(u);
+    m.querySelector('#imGo').onclick = async () => {
+      const cc = m.querySelector('#imCC').value.trim(), li = m.querySelector('#imLI').value.trim();
+      if (!cc && !li) { log('Escribe al menos un usuario.'); return; }
+      if (!ok(cc) || !ok(li)) { log('El usuario solo puede tener letras, números, guion y guion bajo.'); return; }
+      const btn = m.querySelector('#imGo'); btn.disabled = true;
+      state.lastSetup.extMonths = mo; save();
+      const found = []; const errs = [];
+      if (cc) try { found.push(...await importChesscom(cc, mo, log)); } catch (e) { errs.push(e.message || 'No pude conectar con chess.com.'); }
+      if (li) try { found.push(...await importLichess(li, mo, log)); } catch (e) { errs.push(e.message || 'No pude conectar con Lichess.'); }
+      const have = new Map(EXT.games.map((g) => [g.id, g]));
+      let nuevas = 0;
+      for (const g of found) {
+        if (have.has(g.id)) continue;
+        const c = new Chess(); g.sans.forEach((x) => c.move(x));
+        c.header('Event', g.src, 'Site', g.url, 'Date', new Date(g.date).toISOString().slice(0, 10).replace(/-/g, '.'),
+          'White', g.myColor === 'w' ? (g.src === 'Lichess' ? li : cc) : g.opp.name, 'Black', g.myColor === 'b' ? (g.src === 'Lichess' ? li : cc) : g.opp.name, 'Result', g.result);
+        g.pgn = c.pgn();
+        const op = await classify(g.sans).catch(() => null);
+        if (op) { g.opening = op.name; g.eco = op.eco; }
+        EXT.games.push(g); nuevas++;
+        if (nuevas % 50 === 0) { log(`Ordenando aperturas… ${nuevas}`); await new Promise((r) => setTimeout(r)); }
+      }
+      EXT.cc = cc; EXT.li = li; EXT.at = Date.now();
+      saveExt();
+      btn.disabled = false;
+      log([nuevas ? `${nuevas} partidas nuevas importadas.` : found.length ? 'No había partidas nuevas.' : 'No encontré partidas en ese período.', ...errs].join(' '));
+      if (nuevas) { toast(`${nuevas} partidas importadas`); renderHistory(); }
+    };
+    const clr = m.querySelector('#imClear');
+    if (clr) clr.onclick = () => {
+      if (clr.dataset.sure !== '1') { clr.dataset.sure = '1'; clr.textContent = 'Toca otra vez para confirmar'; return; }
+      EXT.games = []; EXT.at = 0; saveExt(); closeSheet(); toast('Partidas importadas quitadas'); renderHistory();
+    };
+  });
+}
+
 async function renderHistory() {
   const el = $('#historyList');
   let games;
@@ -2239,6 +2306,7 @@ async function renderHistory() {
       games = [...games, ...practice].sort((a, b) => b.date - a.date);
     } catch (e) { games = state.games; toast('Sin conexión: mostrando partidas de este teléfono'); }
   } else games = state.games;
+  if (EXT.games.length) games = [...games, ...EXT.games].sort((a, b) => b.date - a.date);
   HISTORY_ALL = games;
   drawHistory(pendingUpload);
 }
@@ -2250,8 +2318,9 @@ function drawHistory(pendingUpload = []) {
   const games = cat === 'all' ? HISTORY_ALL : HISTORY_ALL.filter((g) => tcCat(g.tc) === cat);
   HISTORY = games;
   let h = `<div class="seg" id="histCat">${STAT_CATS.map((c) => `<button data-v="${c.id}">${c.label}</button>`).join('')}</div>`;
+  h += `<div class="card importcard"><div class="row between"><div><b>Partidas de chess.com y Lichess</b><div class="muted small">${EXT.games.length ? `${EXT.games.length} importadas${EXT.at ? ' · ' + new Date(EXT.at).toLocaleDateString('es-CL', { day: '2-digit', month: 'short' }) : ''}` : 'Tráelas para analizarlas y ver tus errores'}</div></div><button class="btn small primary" id="openImport">${EXT.games.length ? 'Actualizar' : 'Importar'}</button></div></div>`;
   if (loggedIn() && pendingUpload.length) h += `<div class="card"><b>${pendingUpload.length} partidas de este teléfono</b><div class="muted small">Súbelas a tu cuenta para verlas en cualquier lado y en Chess Learning (no cambian tu rating).</div><button class="btn primary" id="uploadLocal" style="margin-top:10px">Subir a mi cuenta</button></div>`;
-  const done = () => { bindUpload(pendingUpload); bindSeg($('#histCat'), cat, (v) => { state.lastSetup.histCat = v; save(); drawHistory(pendingUpload); }); };
+  const done = () => { bindUpload(pendingUpload); $('#openImport').onclick = openImport; bindSeg($('#histCat'), cat, (v) => { state.lastSetup.histCat = v; save(); drawHistory(pendingUpload); }); };
   if (!games.length) {
     el.innerHTML = h + (HISTORY_ALL.length ? '<div class="empty">No hay partidas en esta categoría.</div>' : '<div class="empty">Aún no hay partidas.<br>¡Juega la primera!</div>');
     done(); return;
@@ -2262,7 +2331,7 @@ function drawHistory(pendingUpload = []) {
     const when = d.toLocaleDateString('es-CL', { day: '2-digit', month: 'short' }) + ' ' + d.toLocaleTimeString('es-CL', { hour: '2-digit', minute: '2-digit' });
     const col = g.myColor === 'w' ? '♔' : '♚';
     const delta = g.rated ? `<span class="hdelta ${g.delta >= 0 ? 'up' : 'down'}">${g.delta >= 0 ? '+' : ''}${g.delta}</span>` : '';
-    const tags = [g.mode === 'local' ? 'Dos jugadores' : g.practice ? 'Práctica' : g.mode === 'corr' ? 'Correspondencia' : g.mode === 'online' ? 'Online' : '', g.botOpening ? 'Bot con ' + g.botOpening : '', g.opening || ''].filter(Boolean).join(' · ');
+    const tags = [g.mode === 'ext' ? g.src : g.mode === 'local' ? 'Dos jugadores' : g.practice ? 'Práctica' : g.mode === 'corr' ? 'Correspondencia' : g.mode === 'online' ? 'Online' : '', g.botOpening ? 'Bot con ' + g.botOpening : '', g.opening || ''].filter(Boolean).join(' · ');
     const badge = g.mode === 'local' ? `<div class="hres D" style="font-size:11px">${g.result === '1/2-1/2' ? '½–½' : g.result.replace('-', '–')}</div>` : `<div class="hres ${rc}">${{ W: 'G', L: 'P', D: '½' }[rc]}</div>`;
     return `<div class="hitem" data-i="${i}">${badge}
       <div class="hmain"><b>${g.mode === 'local' ? `${esc(g.names.w)} – ${esc(g.names.b)}` : `${col} vs ${esc(g.opp.name)} ${g.opp.rating ? '(' + g.opp.rating + ')' : ''}`}</b>
@@ -2350,6 +2419,7 @@ async function analyzeRec(rec, onProgress, engine = getAnaEngine()) {
   }
   const stored = state.games.find((g) => g.id === rec.id || g.cloudId === rec.id);
   if (stored) { stored.analysis = compact; stored.acc = rec.acc; save(); }
+  if (rec.mode === 'ext') saveExt();
   if (loggedIn()) {
     const cid = rec.cloud ? rec.id : rec.cloudId;
     if (cid) rpc('save_analysis', { p_game: cid, p_analysis: compact }).catch(() => {});
