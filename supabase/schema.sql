@@ -1224,3 +1224,418 @@ do $$ begin
 end $$;
 revoke all on function public._is_friend(uuid, uuid) from public, anon;
 grant execute on function public._is_friend(uuid, uuid) to authenticated;
+
+-- ================================================================ endurecimiento de seguridad (dic-2026)
+-- 1) Privacidad: el nombre completo y la foto de Google solo los ven el dueño y sus amigos.
+--    La lista de perfiles muestra a cualquiera solo usuario y ratings.
+revoke select on public.profiles from authenticated;
+grant select (id, username, created_at, bot_games, bot_w, bot_d, bot_l, on_games, on_w, on_d, on_l,
+              r_bala, r_blitz, r_rapidas, r_corr, g_bala, g_blitz, g_rapidas, g_corr, pz_r, pz_g, pz_ok, pz_best_run)
+  on public.profiles to authenticated;
+
+-- amistad del usuario actual con otro (no permite preguntar por amistades ajenas)
+create or replace function public._friend_of_me(p_other uuid) returns boolean
+language sql stable security definer set search_path = public as $$
+  select exists (select 1 from friendships where status = 'accepted'
+                  and a = least(auth.uid(), p_other) and b = greatest(auth.uid(), p_other))
+$$;
+alter policy games_watch on public.games
+  using (status = 'active' and mode in ('online', 'corr') and (_friend_of_me(white) or _friend_of_me(black)));
+revoke all on function public._is_friend(uuid, uuid) from public, anon, authenticated;
+revoke all on function public._friend_of_me(uuid) from public, anon;
+grant execute on function public._friend_of_me(uuid) to authenticated;
+
+create or replace function public.get_profiles(p_ids uuid[])
+returns table (id uuid, username text, display_name text, avatar_url text, r_bala int, r_blitz int, r_rapidas int, r_corr int)
+language sql stable security definer set search_path = public as $$
+  select id, username,
+         case when id = auth.uid() or _is_friend(auth.uid(), id) then display_name end,
+         case when id = auth.uid() or _is_friend(auth.uid(), id) then avatar_url end,
+         r_bala, r_blitz, r_rapidas, r_corr
+    from profiles where id = any(p_ids[1:200])
+$$;
+
+-- 2a) Problemas: el rating sale de la lista oficial guardada en el servidor; ids inventados se rechazan
+create table if not exists public.puzzles (id text primary key, rating int not null);
+alter table public.puzzles enable row level security;
+grant select, insert, update, delete on public.puzzles to service_role;
+insert into public.puzzles (id, rating) values
+('7145e917', 750),
+('aed10e81', 770),
+('d44c2669', 770),
+('859eb0e3', 770),
+('5a1c717d', 770),
+('8cad6edb', 770),
+('291f4001', 770),
+('0786aa32', 770),
+('de9b645d', 770),
+('1e9d7f41', 770),
+('002799d0', 770),
+('c7855392', 850),
+('85f72e61', 850),
+('79b3453b', 880),
+('ee117b50', 880),
+('ae9a0907', 880),
+('a608d41a', 880),
+('a228d526', 880),
+('77ffd8d2', 880),
+('fab18aba', 880),
+('09a97849', 880),
+('c0a9c725', 880),
+('2fd38cc6', 880),
+('0b719fdd', 880),
+('9fccc873', 880),
+('03602a36', 880),
+('794f5ca9', 880),
+('e45b2d72', 880),
+('46c8b10a', 880),
+('1dfe9edb', 880),
+('9428b49d', 880),
+('82469964', 880),
+('c2ebf3e8', 880),
+('e3c17901', 880),
+('ae3d98b7', 880),
+('884cae5e', 880),
+('063aadb3', 880),
+('6704fcbb', 880),
+('22bf95e9', 880),
+('cd91c7bf', 880),
+('dccefe1e', 880),
+('c1ba1202', 880),
+('51f1bb1a', 880),
+('831779bf', 880),
+('6b93afd3', 940),
+('a52d70cb', 940),
+('7d4a3ac0', 940),
+('77823f24', 940),
+('38000905', 940),
+('2505db5f', 940),
+('a727c19c', 940),
+('03fe64d3', 940),
+('ab06e193', 940),
+('79caf26f', 940),
+('0d6f3db6', 940),
+('ae37df51', 940),
+('15bc23b5', 940),
+('9fd84f08', 940),
+('bbd38062', 940),
+('b541684f', 940),
+('30faf1d8', 940),
+('e96b33da', 940),
+('a0bf90b9', 940),
+('0384f03e', 940),
+('0d9e96ef', 940),
+('30d74bfc', 940),
+('aed2a4e7', 960),
+('7ac91f0c', 960),
+('7c032c0c', 960),
+('42498baf', 960),
+('01a78eb4', 960),
+('1c04922d', 1030),
+('3cb04827', 1030),
+('95b90c69', 1030),
+('91f46836', 1030),
+('f13e5443', 1030),
+('3568a018', 1140),
+('035853ae', 1140),
+('ed5a23d9', 1140),
+('5163683f', 1140),
+('b4015a38', 1140),
+('cfda1b9c', 1140),
+('e31639d4', 1140),
+('e6348bff', 1200),
+('00c41a57', 1200),
+('c43985c2', 1200),
+('c9fec87b', 1200),
+('1287f077', 1200),
+('65d81258', 1200),
+('e2daef5f', 1200),
+('0f4bb446', 1200),
+('dd56c24b', 1200),
+('a796250e', 1220),
+('3da8c21a', 1220),
+('7bd9b02c', 1220),
+('65fb0f13', 1230),
+('634f1c76', 1270),
+('29c8488a', 1270),
+('85deb905', 1270),
+('ee3fa8d4', 1270),
+('93e8dde3', 1270),
+('0bfd4e1a', 1270),
+('b9caaf67', 1270),
+('ae002a0f', 1270),
+('15652200', 1270),
+('a29d34fd', 1270),
+('70e8d737', 1270),
+('504f2bbd', 1270),
+('ce930fb5', 1270),
+('0827d03a', 1270),
+('18899e8c', 1270),
+('e220afb7', 1270),
+('cd995b49', 1270),
+('2d7819c3', 1270),
+('1d15e579', 1270),
+('5e2fdb09', 1270),
+('5336e2b2', 1270),
+('39cefeb2', 1270),
+('27f4ed5c', 1270),
+('08307be9', 1270),
+('b00bdc5a', 1270),
+('d595a649', 1270),
+('fa308ebf', 1270),
+('11310b8a', 1270),
+('7d9c7971', 1270),
+('0e509847', 1270),
+('42f3fdcf', 1270),
+('a30441fa', 1270),
+('9dd9b811', 1270),
+('9f33c49e', 1270),
+('56e2424f', 1270),
+('4578c9b5', 1270),
+('b5196dc8', 1270),
+('8bd1b6db', 1270),
+('089079b9', 1270),
+('033eb40b', 1270),
+('dd68cc0c', 1270),
+('c09efdb6', 1270),
+('1df126e9', 1270),
+('958aaa4b', 1270),
+('f7bfb7fb', 1270),
+('874db6ef', 1270),
+('3f9e3419', 1270),
+('dddcda8f', 1270),
+('3842eacc', 1270),
+('56214d0d', 1270),
+('95bd51eb', 1270),
+('ddd83f33', 1270),
+('b7742332', 1270),
+('c4175dd2', 1270),
+('422a2562', 1270),
+('6fa80606', 1270),
+('d4a959a8', 1270),
+('d634809c', 1270),
+('2bb7c11b', 1270),
+('1d038388', 1270),
+('8ec2387b', 1270),
+('88268dc9', 1270),
+('2810cff7', 1270),
+('27cc0ad0', 1270),
+('57b7dfbf', 1270),
+('be30c7c9', 1270),
+('5b9083a7', 1270),
+('b9c002df', 1270),
+('0918bf0c', 1270),
+('49fe1d17', 1270),
+('11b5c05a', 1270),
+('66428d75', 1290),
+('2c2dfeaa', 1320),
+('2d69f2ac', 1350),
+('a3554f98', 1350),
+('942b5f8b', 1400),
+('7ce3632d', 1400),
+('7336f117', 1400),
+('fd3549c1', 1530),
+('07f8eeaa', 1530),
+('c248ba28', 1530),
+('79ddb215', 1530),
+('3b1c310a', 1530),
+('8afc6026', 1530),
+('ffa1e247', 1530),
+('d1865431', 1530),
+('e62508ea', 1530),
+('ae3729aa', 1530),
+('5678883f', 1530),
+('fc12e487', 1530),
+('fbe36606', 1530),
+('c8a08bc3', 1530),
+('69434070', 1530),
+('462ede07', 1530),
+('926c3539', 1530),
+('fe266839', 1530),
+('66fc7197', 1530),
+('a4336c1d', 1530),
+('d7f89722', 1530),
+('505d9a63', 1550),
+('c82e1d11', 1630),
+('545083a0', 1660),
+('73c2fa2e', 1720),
+('9fc34669', 1740),
+('980a9e45', 1790),
+('21a504bd', 1790),
+('f0c2658d', 1790),
+('f5e90b0f', 1790),
+('9039f698', 1790),
+('04cd93e2', 1790),
+('06a2e600', 1790),
+('3ecf9e8c', 1790),
+('30355b6d', 1790),
+('4015ac58', 1790),
+('1c5d432c', 1870),
+('6c72dfa9', 2050),
+('68a61dd9', 2050)
+on conflict (id) do update set rating = excluded.rating;
+
+create or replace function public.record_puzzle(p_id text, p_rating int, p_ok boolean)
+returns json language plpgsql security definer set search_path = public as $$
+declare me uuid := _require_me(); p public.profiles; d int := 0; n int; pr int;
+begin
+  select rating into pr from puzzles where id = p_id;
+  if pr is null then raise exception 'Problema desconocido' using errcode = 'P0001'; end if;
+  select count(*) into n from puzzle_attempts where user_id = me and created_at > now() - interval '1 hour';
+  if n >= 120 then raise exception 'Demasiados problemas seguidos: descansa un rato' using errcode = 'P0001'; end if;
+  select * into p from profiles where id = me for update;
+  if exists (select 1 from puzzle_attempts where user_id = me and puzzle_id = p_id) then
+    return json_build_object('rating', p.pz_r, 'delta', 0, 'first', false);
+  end if;
+  d := _elo_delta(p.pz_r, pr, case when p_ok then 1 else 0 end, p.pz_g);
+  insert into puzzle_attempts (user_id, puzzle_id, ok, rating_before, delta) values (me, p_id, p_ok, p.pz_r, d);
+  update profiles set pz_r = greatest(100, pz_r + d), pz_g = pz_g + 1, pz_ok = pz_ok + p_ok::int where id = me;
+  return json_build_object('rating', greatest(100, p.pz_r + d), 'delta', d, 'first', true);
+end $$;
+
+create or replace function public.record_puzzle_run(p_score int) returns int
+language sql security definer set search_path = public as $$
+  -- la racha no puede superar los problemas que existen
+  update profiles set pz_best_run = greatest(pz_best_run, least(greatest(p_score, 0), (select count(*) from puzzles)::int))
+   where id = auth.uid() returning pz_best_run
+$$;
+
+-- 2b) Partidas vs bot: validación de tamaños, ritmo y frecuencia
+create or replace function public._check_bot_payload(p_sans text[], p_reason text, p_tc text, p_eco text, p_name text, p_pgn text, p_client_id text, p_level int)
+returns void language plpgsql immutable set search_path = public, pg_temp as $$
+begin
+  if coalesce(array_length(p_sans, 1), 0) > 600 or length(array_to_string(p_sans, ' ')) > 6000 then raise exception 'Partida demasiado larga' using errcode = 'P0001'; end if;
+  if exists (select 1 from unnest(p_sans) s where length(s) > 8) then raise exception 'Jugada inválida' using errcode = 'P0001'; end if;
+  if length(p_reason) > 60 or length(p_eco) > 3 or length(p_name) > 120 or length(p_pgn) > 20000 or length(p_client_id) > 64 then
+    raise exception 'Datos demasiado largos' using errcode = 'P0001'; end if;
+  if p_level not between 1 and 10 then raise exception 'Nivel inválido'; end if;
+  if p_tc <> 'none' and p_tc !~ '^\d{1,2}\+\d{1,2}$' then raise exception 'Ritmo inválido'; end if;
+end $$;
+
+create or replace function public.record_bot_game(
+  p_sans text[], p_result text, p_reason text, p_color text, p_level int, p_level_elo int, p_tc text,
+  p_opening_eco text, p_opening_name text, p_pgn text, p_client_id text default null)
+returns public.games
+language plpgsql security definer set search_path = public as $$
+declare me uuid := _require_me(); p public.profiles; g public.games; score numeric; d int := 0; v_rated boolean;
+        cat text; r int; n int; recent int;
+begin
+  if p_result not in ('1-0', '0-1', '1/2-1/2') or p_color not in ('w', 'b') then raise exception 'Datos inválidos'; end if;
+  if p_level_elo not between 100 and 3500 then raise exception 'Nivel inválido'; end if;
+  perform _check_bot_payload(p_sans, p_reason, p_tc, p_opening_eco, p_opening_name, p_pgn, p_client_id, p_level);
+  if p_client_id is not null then
+    select * into g from games where owner = me and client_id = p_client_id;
+    if found then return g; end if;
+  end if;
+  select count(*) into recent from games where owner = me and mode = 'bot' and created_at > now() - interval '1 day';
+  if recent >= 150 then raise exception 'Límite diario de partidas contra el bot alcanzado' using errcode = 'P0001'; end if;
+  cat := _tc_cat(p_tc);
+  select * into p from profiles where id = me for update;
+  r := case cat when 'bala' then p.b_bala when 'blitz' then p.b_blitz when 'rapidas' then p.b_rapidas else p.b_corr end;
+  n := case cat when 'bala' then p.bg_bala when 'blitz' then p.bg_blitz when 'rapidas' then p.bg_rapidas else p.bg_corr end;
+  score := case when p_result = '1/2-1/2' then 0.5 when (p_result = '1-0') = (p_color = 'w') then 1 else 0 end;
+  -- con rating solo partidas de al menos 10 jugadas (o mate), y como máximo 40 al día
+  v_rated := (coalesce(array_length(p_sans, 1), 0) >= 10 or p_reason = 'Jaque mate')
+             and (select count(*) from games where owner = me and mode = 'bot' and rated and created_at > now() - interval '1 day') < 40;
+  if v_rated then
+    d := _elo_delta(r, p_level_elo, score, n);
+    update profiles set
+      b_bala    = case when cat = 'bala'    then greatest(100, b_bala + d)    else b_bala end,
+      b_blitz   = case when cat = 'blitz'   then greatest(100, b_blitz + d)   else b_blitz end,
+      b_rapidas = case when cat = 'rapidas' then greatest(100, b_rapidas + d) else b_rapidas end,
+      b_corr    = case when cat = 'corr'    then greatest(100, b_corr + d)    else b_corr end,
+      bg_bala = bg_bala + (cat = 'bala')::int, bg_blitz = bg_blitz + (cat = 'blitz')::int,
+      bg_rapidas = bg_rapidas + (cat = 'rapidas')::int, bg_corr = bg_corr + (cat = 'corr')::int,
+      bot_games = bot_games + 1,
+      bot_w = bot_w + (score = 1)::int, bot_d = bot_d + (score = 0.5)::int, bot_l = bot_l + (score = 0)::int
+     where id = me;
+  end if;
+  insert into games (mode, owner, white, black, level, tc, sans, status, result, reason, rated,
+                     white_rating, black_rating, white_delta, black_delta, opening_eco, opening_name, pgn, ended_at, client_id)
+  values ('bot', me, case when p_color = 'w' then me end, case when p_color = 'b' then me end, p_level, p_tc, p_sans,
+          'finished', p_result, p_reason, v_rated,
+          case when p_color = 'w' then r else p_level_elo end,
+          case when p_color = 'b' then r else p_level_elo end,
+          case when p_color = 'w' and v_rated then d end, case when p_color = 'b' and v_rated then d end,
+          p_opening_eco, p_opening_name, p_pgn, now(), p_client_id)
+  returning * into g;
+  return g;
+end $$;
+
+create or replace function public.import_bot_game(
+  p_sans text[], p_result text, p_reason text, p_color text, p_level int, p_tc text,
+  p_opening_eco text, p_opening_name text, p_pgn text, p_client_id text, p_played_at timestamptz)
+returns void
+language plpgsql security definer set search_path = public as $$
+declare me uuid := _require_me();
+begin
+  if p_result not in ('1-0', '0-1', '1/2-1/2') or p_color not in ('w', 'b') then return; end if;
+  perform _check_bot_payload(p_sans, p_reason, p_tc, p_opening_eco, p_opening_name, p_pgn, p_client_id, p_level);
+  if (select count(*) from games where owner = me and mode = 'bot' and created_at > now() - interval '1 day') >= 600 then
+    raise exception 'Límite diario de importación alcanzado' using errcode = 'P0001'; end if;
+  insert into games (mode, owner, white, black, level, tc, sans, status, result, reason, rated,
+                     opening_eco, opening_name, pgn, created_at, ended_at, client_id)
+  values ('bot', me, case when p_color = 'w' then me end, case when p_color = 'b' then me end, p_level, p_tc, p_sans,
+          'finished', p_result, p_reason, false, p_opening_eco, p_opening_name, p_pgn,
+          greatest(least(coalesce(p_played_at, now()), now()), now() - interval '5 years'),
+          greatest(least(coalesce(p_played_at, now()), now()), now() - interval '5 years'), p_client_id)
+  on conflict do nothing;
+end $$;
+
+-- el nombre de apertura que ve el rival: solo letras, números y signos comunes
+create or replace function public.set_opening(p_game uuid, p_eco text, p_name text) returns void
+language plpgsql security definer set search_path = public as $$
+declare me uuid := _require_me();
+begin
+  if p_eco !~ '^[A-E][0-9]{2}$' or p_name !~ '^[[:alnum:][:space:]''’:,.()/-]{1,100}$' then return; end if;
+  update games set opening_eco = p_eco, opening_name = p_name
+   where id = p_game and me in (white, black, owner) and opening_name is null;
+end $$;
+
+-- el ranking de amigos ya no muestra ratings vs bot (no se pueden verificar): se devuelven vacíos
+create or replace function public.friends_ranking()
+returns table (id uuid, username text, display_name text, avatar_url text,
+               r_bala int, r_blitz int, r_rapidas int, r_corr int, g_bala int, g_blitz int, g_rapidas int, g_corr int,
+               b_bala int, b_blitz int, b_rapidas int, b_corr int, bg_bala int, bg_blitz int, bg_rapidas int, bg_corr int,
+               on_games int, on_w int, on_d int, on_l int, is_me boolean)
+language sql stable security definer set search_path = public as $$
+  select p.id, p.username, p.display_name, p.avatar_url, p.r_bala, p.r_blitz, p.r_rapidas, p.r_corr,
+         p.g_bala, p.g_blitz, p.g_rapidas, p.g_corr, null::int, null::int, null::int, null::int, null::int, null::int, null::int, null::int,
+         p.on_games, p.on_w, p.on_d, p.on_l, p.id = auth.uid()
+    from profiles p
+   where p.id = auth.uid()
+      or p.id in (select case when f.a = auth.uid() then f.b else f.a end
+                    from friendships f where auth.uid() in (f.a, f.b) and f.status = 'accepted')
+   order by p.r_blitz desc
+$$;
+
+-- 3) Almacenamiento: solo el archivo de respaldo, en JSON y hasta 10 MB
+update storage.buckets set file_size_limit = 10485760, allowed_mime_types = array['application/json'] where id = 'chess-learning';
+alter policy cl_own_insert on storage.objects
+  with check (bucket_id = 'chess-learning' and name = (auth.uid())::text || '/respaldo.json');
+
+-- 4) Registro de avisos push, para limitar repeticiones (lo usa la función «notificar»)
+create table if not exists public.push_log (
+  sender uuid not null, receiver uuid not null, tag text not null,
+  created_at timestamptz not null default now(),
+  primary key (sender, receiver, tag)
+);
+create index if not exists push_log_pair on public.push_log (sender, receiver, created_at);
+alter table public.push_log enable row level security;
+grant select, insert, update, delete on public.push_log to service_role;
+
+-- 5) Permisos sobrantes
+revoke truncate, trigger, references on all tables in schema public from anon, authenticated;
+alter default privileges in schema public revoke truncate, trigger, references on tables from anon, authenticated;
+
+do $$ declare f record; begin
+  for f in select p.oid::regprocedure as sig from pg_proc p where p.pronamespace = 'public'::regnamespace
+            and p.proname in ('get_profiles', 'record_puzzle', 'record_puzzle_run', 'record_bot_game', 'import_bot_game', 'set_opening', 'friends_ranking') loop
+    execute format('revoke all on function %s from public, anon', f.sig);
+    execute format('grant execute on function %s to authenticated', f.sig);
+  end loop;
+  for f in select p.oid::regprocedure as sig from pg_proc p where p.pronamespace = 'public'::regnamespace
+            and p.proname in ('_check_bot_payload', '_is_friend') loop
+    execute format('revoke all on function %s from public, anon, authenticated', f.sig);
+  end loop;
+end $$;

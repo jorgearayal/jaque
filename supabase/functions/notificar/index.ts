@@ -59,6 +59,17 @@ async function sendTo(userId: string, payload: Record<string, string>) {
   return sent;
 }
 
+// Evita el acoso por avisos: cada aviso (tag) se envía una sola vez por remitente y destinatario,
+// y como máximo 12 avisos por hora entre el mismo par de usuarios.
+async function allowed(sender: string, receiver: string, tag: string) {
+  const since = new Date(Date.now() - 3600 * 1000).toISOString();
+  const { count } = await admin.from('push_log').select('tag', { count: 'exact', head: true })
+    .eq('sender', sender).eq('receiver', receiver).gte('created_at', since);
+  if ((count ?? 0) >= 12) return false;
+  const { data, error } = await admin.from('push_log').upsert({ sender, receiver, tag }, { onConflict: 'sender,receiver,tag', ignoreDuplicates: true }).select('tag');
+  return !error && (data?.length ?? 0) > 0;
+}
+
 Deno.serve(async (req) => {
   if (req.method === 'OPTIONS') return new Response('ok', { headers: CORS });
   try {
@@ -82,12 +93,14 @@ Deno.serve(async (req) => {
     if (body.type === 'challenge') {
       const { data: c } = await admin.from('challenges').select('from_id, to_id, tc, status').eq('id', body.id).single();
       if (!c || c.from_id !== me || !c.to_id || c.status !== 'open') return json({ sent: 0 });
+      if (!(await allowed(me, c.to_id, 'challenge-' + body.id))) return json({ sent: 0 });
       return json({ sent: await sendTo(c.to_id, { title: 'Nuevo desafío', body: `${who} te desafía (${tcLabel(c.tc)})`, url: APP + '?tab=online', tag: 'challenge-' + body.id }) });
     }
     if (body.type === 'start') {
       const { data: g } = await admin.from('games').select('white, black, tc, status, created_at').eq('id', body.id).single();
       if (!g || (g.white !== me && g.black !== me) || g.status !== 'active') return json({ sent: 0 });
       const other = g.white === me ? g.black : g.white;
+      if (!(await allowed(me, other, 'start-' + body.id))) return json({ sent: 0 });
       return json({ sent: await sendTo(other, { title: '¡Partida lista!', body: `${who} aceptó tu desafío (${tcLabel(g.tc)})`, url: APP + '?game=' + body.id, tag: 'game-' + body.id }) });
     }
     if (body.type === 'friend') {
@@ -98,6 +111,7 @@ Deno.serve(async (req) => {
       const [a, b] = me < other ? [me, other] : [other, me];
       const { data: f } = await admin.from('friendships').select('status, requested_by').eq('a', a).eq('b', b).single();
       if (!f || f.requested_by !== me || f.status !== 'pending') return json({ sent: 0 });
+      if (!(await allowed(me, other, 'friend'))) return json({ sent: 0 });
       return json({ sent: await sendTo(other, { title: 'Solicitud de amistad', body: `${who} quiere ser tu amigo en Jaque`, url: APP + '?tab=friends', tag: 'friend-' + me }) });
     }
     if (body.type === 'tournament') {
@@ -108,6 +122,7 @@ Deno.serve(async (req) => {
       const when = mins <= 1 ? 'empieza ya' : mins < 120 ? `empieza en ${mins} min` : `empieza el ${new Date(t.starts_at).toLocaleString('es-CL', { timeZone: 'America/Santiago', weekday: 'short', hour: '2-digit', minute: '2-digit' })}`;
       let sent = 0;
       for (const p of ps || []) {
+        if (!(await allowed(me, p.user_id, 'tour-' + t.id))) continue;
         sent += await sendTo(p.user_id, { title: `Torneo: ${t.name}`, body: `${who} te invita (${t.kind === 'arena' ? 'arena ' + t.tc : 'liga, ' + tcLabel(t.tc)}), ${when}`, url: APP + '?tour=' + t.id, tag: 'tour-' + t.id });
       }
       return json({ sent });

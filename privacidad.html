@@ -2,6 +2,8 @@
 <html lang="es">
 <head>
 <meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self' blob:; connect-src 'self' https://lxblxsjipcfsuzufhcqd.supabase.co wss://lxblxsjipcfsuzufhcqd.supabase.co https://*.ingest.us.sentry.io http://127.0.0.1:54321; img-src 'self' data: blob: https://*.googleusercontent.com; style-src 'self' 'unsafe-inline'; font-src 'self' data:; object-src 'none'; base-uri 'self'; form-action 'self'; manifest-src 'self'">
+<meta name="referrer" content="strict-origin-when-cross-origin">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Jaque · Privacidad</title>
 <style>
@@ -24,7 +26,7 @@
 <p>Solo para que la app funcione: iniciar sesión, jugar con tus amigos, mostrar tu historial y tu rating, y respaldar tu progreso de Chess Learning si lo activas. No se venden ni se comparten con terceros y no se usan para publicidad.</p>
 
 <h2>Quién puede verlos</h2>
-<p>Otros usuarios ven tu nombre de usuario, tu foto y tus ratings. Tus partidas solo las ven tú y tu rival. Los datos se alojan en Supabase (región São Paulo).</p>
+<p>Cualquier usuario puede ver tu nombre de usuario y tus ratings online. Tu nombre completo y tu foto solo los ven tus amigos. Tus partidas las ven tú y tu rival; tus amigos pueden mirar en vivo tus partidas online en curso. Tu rating contra el computador y tus problemas son privados. Los datos se alojan en Supabase (región São Paulo).</p>
 
 <h2>Registro de errores</h2>
 <p>Cuando la app falla, envía un informe técnico a Sentry (servidores en Estados Unidos) con el mensaje de error, la pantalla, el navegador y el sistema operativo. No incluye tu nombre, tu correo, tu IP ni tus partidas. Sirve solo para corregir fallas.</p>

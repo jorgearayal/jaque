@@ -2064,18 +2064,15 @@ async function renderRanking() {
     drawRanking();
   } catch (e) { $('#friendsRank').innerHTML = `<div class="empty">${esc(errMsg(e))}</div>`; }
 }
-state.lastSetup.rankPool ||= 'online';
 function drawRanking() {
-  let cat = state.lastSetup.rankCat; if (cat === 'bot') cat = state.lastSetup.rankCat = 'blitz';
-  const pool = state.lastSetup.rankPool;
-  const rk = (r) => r[(pool === 'bot' ? 'b_' : 'r_') + cat], gk = (r) => r[(pool === 'bot' ? 'bg_' : 'g_') + cat];
+  let cat = state.lastSetup.rankCat; if (!CATS.some((c) => c.id === cat)) cat = state.lastSetup.rankCat = 'blitz';
+  const rk = (r) => r['r_' + cat], gk = (r) => r['g_' + cat];
   const rows = [...RANK_ROWS].sort((x, y) => rk(y) - rk(x));
   const sub = (r) => `${gk(r)} partida${gk(r) === 1 ? '' : 's'}${gk(r) < 10 ? ' · provisional' : ''}`;
-  $('#friendsRank').innerHTML = `<div class="seg" id="rankPool"><button data-v="online">Online</button><button data-v="bot">Vs computador</button></div>
-    <div class="seg" id="rankCat">${CATS.map((c) => `<button data-v="${c.id}">${catShort(c.id)}</button>`).join('')}</div>
+  $('#friendsRank').innerHTML = `<div class="seg" id="rankCat">${CATS.map((c) => `<button data-v="${c.id}">${catShort(c.id)}</button>`).join('')}</div>
     <table class="rank">${rows.map((r, i) => `<tr class="${r.is_me ? 'me' : ''}"><td class="n">${i + 1}</td>
-      <td><b>@${esc(r.username)}</b><div class="small muted">${sub(r)}</div></td><td class="r">${rk(r)}</td></tr>`).join('')}</table>`;
-  bindSeg($('#rankPool'), pool, (v) => { state.lastSetup.rankPool = v; save(); drawRanking(); });
+      <td><b>@${esc(r.username)}</b><div class="small muted">${sub(r)}</div></td><td class="r">${rk(r)}</td></tr>`).join('')}</table>
+    <p class="muted small">Ranking con ratings online, que valida el servidor. Tu rating contra el computador es personal y lo ves en tu perfil.</p>`;
   bindSeg($('#rankCat'), cat, (v) => { state.lastSetup.rankCat = v; save(); drawRanking(); });
 }
 
