@@ -57,7 +57,7 @@ export class Engine {
   }
 
   // Devuelve { best, score: {cp|mate} desde el lado que mueve, pv, multi[] }
-  search(fen, goCmd, multipv = 1) {
+  search(fen, goCmd, multipv = 1, onInfo) {
     return this.run(async () => {
       this.send(`setoption name MultiPV value ${multipv}`);
       this.send(`position fen ${fen}`);
@@ -70,6 +70,7 @@ export class Engine {
         const depth = +(l.match(/ depth (\d+)/) || [0, 0])[1];
         const pv = l.split(' pv ')[1].trim().split(' ');
         lines[mpv] = { depth, score: mate ? { mate: +mate[1] } : { cp: +(cp ? cp[1] : 0) }, pv };
+        if (mpv === 1 && onInfo) onInfo(lines[1]);
       });
       this.send(goCmd);
       const bm = await done;

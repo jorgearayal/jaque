@@ -3254,6 +3254,7 @@ function gotoPly(ply) {
   anaCg.set({ fen: c.fen(), lastMove: last ? [last.from, last.to] : undefined, check: c.isCheck() ? colorName(c.turn()) : false });
   anaCg.setAutoShapes(shapes);
   $$('#anaMoves .m').forEach((el) => el.classList.toggle('cur', +el.dataset.ply === ply));
+  liveEvalPosition(c.fen(), c.turn(), c.isGameOver());
 }
 function setEvalBar(ev) {
   const pct = winPct(Math.max(-1500, Math.min(1500, ev.cpW)));
@@ -3262,6 +3263,26 @@ function setEvalBar(ev) {
   $('#evalFill').style.background = wb ? '#f3ece0' : '#222';
   $('#evalBar').style.background = wb ? '#222' : '#f3ece0';
   $('#evalTxt').textContent = fmtEval(ev.cpW, ev.mate);
+}
+// evaluación del motor en vivo de la posición actual (siempre visible, se actualiza por profundidad)
+let liveEngine = null, liveTok = null;
+function stopLive() { liveTok = null; if (liveEngine) liveEngine.stop(); }
+function liveEvalPosition(fen, turn, over) {
+  const el = $('#anaLive'); if (!el) return;
+  if (over) { stopLive(); el.innerHTML = '<span class="muted">Fin de la partida.</span>'; return; }
+  const tok = liveTok = {};
+  if (!liveEngine) liveEngine = new Engine();
+  liveEngine.stop();
+  el.innerHTML = '<span class="muted">Motor pensando…</span>';
+  liveEngine.search(fen, 'go depth 22', 1, (info) => {
+    if (liveTok !== tok) return;
+    const s = info.score;
+    const mateW = s.mate != null ? (turn === 'w' ? s.mate : -s.mate) : null;
+    const cpW = s.mate != null ? (mateW > 0 ? 10000 : -10000) : (turn === 'w' ? s.cp : -s.cp);
+    setEvalBar({ cpW, mate: mateW });
+    let best = ''; try { if (info.pv && info.pv[0]) best = fig(uciToSan(fen, info.pv[0])); } catch {}
+    el.innerHTML = `<b>Motor</b> ${fmtEval(cpW, mateW)} <span class="muted">· profundidad ${info.depth}${best ? ` · mejor <b>${best}</b>` : ''}</span>`;
+  }).catch(() => {});
 }
 $$('.ana-nav .btn').forEach((b) => b.onclick = () => gotoPly({ first: 0, prev: A.ply - 1, next: A.ply + 1, last: A.rec.sans.length }[b.dataset.nav]));
 document.addEventListener('keydown', (e) => {
@@ -3288,6 +3309,7 @@ document.addEventListener('keydown', (e) => {
 $('#anaBack').onclick = () => {
   if (A) A.token = null;
   if (anaEngine) { anaEngine.terminate(); anaEngine = null; }
+  stopLive(); if (liveEngine) { liveEngine.terminate(); liveEngine = null; }
   if (A && A.from === 'game' && G) { show('game'); $('#endModal').classList.remove('hidden'); }
   else if (A && A.from === 'famous') { show('home'); goTab('masters'); }
   else if (A && A.from === 'mistakes') { show('home'); goTab('mistakes'); }
