@@ -2780,7 +2780,7 @@ function drawHistory(pendingUpload = []) {
     const rc = resultCode(g);
     const d = new Date(g.date);
     const when = d.toLocaleDateString('es-CL', { day: 'numeric', month: 'short' }).replace('.', '');
-    const col = g.myColor === 'w' ? '♔' : '♚';
+    const col = cdot(g.myColor);
     const delta = g.rated ? `<span class="hdelta ${g.delta >= 0 ? 'up' : 'down'}">${g.delta >= 0 ? '+' : ''}${g.delta}</span>` : '';
     const tags = [g.variant ? VARIANTS[g.variant]?.name + (g.mode === 'local' ? ' · dos jugadores' : '') : g.mode === 'ext' ? g.src : g.mode === 'local' ? 'Dos jugadores' : g.practice ? 'Práctica' : g.mode === 'corr' ? 'Correspondencia' : g.mode === 'online' ? 'Online' : '', g.botOpening ? 'Bot con ' + g.botOpening : '', g.opening || ''].filter(Boolean).join(', ');
     const badge = g.mode === 'local' ? `<div class="hres D" style="font-size:11px">${g.result === '1/2-1/2' ? '½–½' : g.result.replace('-', '–')}</div>` : `<div class="hres ${rc}">${{ W: 'G', L: 'P', D: '½' }[rc]}</div>`;
