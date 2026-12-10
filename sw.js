@@ -1,11 +1,11 @@
 // Cache para jugar contra el bot sin conexión.
-const CACHE = 'jaque-v29';
+const CACHE = 'jaque-v31';
 const ASSETS = [
   './', 'index.html', 'style.css', 'manifest.webmanifest',
   'js/app.js', 'js/engine.js', 'js/analysis.js', 'js/cloud.js', 'js/config.js', 'js/openings.js', 'js/book.js', 'js/store.js', 'js/drills.js', 'js/importer.js', 'js/vchess.js', 'js/icons.js', 'vendor/chessops.js', 'vendor/puzzles.json', 'vendor/courses.json',
   'vendor/chess.js', 'vendor/chessground.min.js', 'vendor/chessground.base.css', 'vendor/chessground.cburnett.css', 'vendor/supabase.js', 'vendor/sentry.min.js', 'js/monitor.js', 'vendor/openings.json', 'vendor/opening-lines.json',
   'engine/stockfish-19-lite-single.js', 'engine/stockfish-19-lite-single.wasm',
-  'icons/icon.svg', 'icons/icon-192.png', 'icons/icon-512.png', 'icons/apple-touch-icon.png', 'icons/badge-96.png',
+  'icons/icon.svg', 'icons/icon-192.png', 'icons/icon-512.png', 'icons/apple-touch-icon.png', 'icons/badge-96.png', 'fonts/archivo-latin-wdth-normal.woff2', 'fonts/archivo-latin-ext-wdth-normal.woff2',
 ];
 self.addEventListener('install', (e) => {
   e.waitUntil(caches.open(CACHE).then((c) => c.addAll(ASSETS)).then(() => self.skipWaiting()));
@@ -31,7 +31,7 @@ self.addEventListener('push', (e) => {
   let d = {};
   try { d = e.data ? e.data.json() : {}; } catch { d = { body: e.data && e.data.text() }; }
   e.waitUntil(self.registration.showNotification(d.title || 'Jaque', {
-    body: d.body || '', icon: 'icons/icon-192.png', badge: 'icons/badge-96.png', tag: d.tag, renotify: !!d.tag,
+    body: d.body || '', icon: 'icons/icon-192.png', badge: 'icons/badge-96.png', 'fonts/archivo-latin-wdth-normal.woff2', 'fonts/archivo-latin-ext-wdth-normal.woff2', tag: d.tag, renotify: !!d.tag,
     data: { url: d.url || './' },
   }));
 });

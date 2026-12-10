@@ -429,3 +429,56 @@ select { appearance: none; -webkit-appearance: none; padding-right: 36px; cursor
 @media (prefers-reduced-motion: reduce) { .setrow input[type=checkbox], .setrow input[type=checkbox]::after { transition: none; } }
 .logo { display: inline-flex; }
 .logo-ic { width: 22px; height: 30px; }
+
+/* ================= identidad: tipografía de torneo y menos cajas ================= */
+@font-face { font-family: 'Archivo'; font-style: normal; font-display: swap; font-weight: 100 900; font-stretch: 62% 125%;
+  src: url(fonts/archivo-latin-wdth-normal.woff2) format('woff2-variations');
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD; }
+@font-face { font-family: 'Archivo'; font-style: normal; font-display: swap; font-weight: 100 900; font-stretch: 62% 125%;
+  src: url(fonts/archivo-latin-ext-wdth-normal.woff2) format('woff2-variations');
+  unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+1E00-1E9F, U+2020, U+20A0-20AB, U+20AD-20C0, U+2113, U+2C60-2C7F, U+A720-A7FF; }
+html, body { font-family: 'Archivo', -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
+button, input, select { font-family: inherit; }
+h2 { font-stretch: 72%; font-weight: 800; font-size: 30px; line-height: 1.02; letter-spacing: -.005em; margin: 6px 0 14px; }
+h3 { font-stretch: 85%; font-weight: 750; font-size: 19px; }
+.brand { font-stretch: 72%; font-weight: 800; font-size: 25px; letter-spacing: 0; display: flex; align-items: center; gap: 4px; }
+/* etiquetas en minúscula normal, sin espaciado */
+.lbl, .list-title, .opsec, .tcg-l, .grouph { text-transform: none; letter-spacing: 0; font-size: 13px; font-weight: 600; color: var(--muted); }
+.tcg-l { font-size: 14px; }
+/* cifras: estilo marcador */
+.clock { font: 800 30px/1 'Archivo', sans-serif; font-stretch: 75%; font-variant-numeric: tabular-nums; letter-spacing: .01em; padding: 6px 12px; min-width: 104px; }
+.levels button b { font-stretch: 80%; font-weight: 800; font-size: 20px; }
+.levels button span, .stat .big, .catr b, .rank td.r, .pzstats b, .enddelta, .chip, .hdelta, #pzInfo { font-variant-numeric: tabular-nums; }
+.stat .big, .catr b, .rank td.r, .pzstats b { font-stretch: 78%; }
+.endtitle { font-stretch: 72%; font-size: 34px; }
+.btn.big { font-stretch: 88%; font-weight: 750; font-size: 19px; letter-spacing: .005em; }
+/* secciones sin caja: solo una línea de separación */
+.card.plain { background: none; border: 0; border-top: 1px solid var(--line); border-radius: 0; padding: 18px 0 4px; margin-bottom: 8px; }
+/* Entrenar como índice, no como mosaico de tarjetas */
+.trainlist { display: flex; flex-direction: column; margin-top: -4px; }
+.trow { display: grid; grid-template-columns: 30px 1fr auto; align-items: center; gap: 14px; min-height: 64px; padding: 10px 2px;
+  background: none; border: 0; border-bottom: 1px solid var(--line); color: var(--text); font: inherit; text-align: left; cursor: pointer; }
+.trow:last-child { border-bottom: 0; }
+.trow .ic { width: 26px; height: 26px; color: var(--accent); }
+.trow .tt { font-stretch: 78%; font-weight: 750; font-size: 22px; line-height: 1.1; }
+.trow .ts { color: var(--muted); font-size: 14px; white-space: nowrap; }
+.trow .ts.hot { color: var(--accent-ink); background: var(--accent); padding: 3px 9px; border-radius: 99px; font-weight: 700; }
+.trow:active { background: var(--surface); }
+/* créditos plegados */
+details.credits { margin-top: 18px; }
+details.credits summary { cursor: pointer; padding: 10px 0; min-height: 44px; display: flex; align-items: center; }
+.plink { color: var(--accent); display: inline-block; padding: 10px 0; }
+.hside { display: flex; flex-direction: column; align-items: flex-end; gap: 2px; margin-left: auto; text-align: right; flex-shrink: 0; }
+.rtrio { display: inline-flex; gap: 12px; flex-wrap: wrap; }
+.rtrio b { color: var(--text); font-variant-numeric: tabular-nums; }
+/* listas como filas, no como tarjetas apiladas */
+.hitem, .litem { background: none; border: 0; border-bottom: 1px solid var(--line); border-radius: 0; margin-bottom: 0; padding: 12px 2px; }
+.litem.turn { box-shadow: inset 3px 0 0 var(--accent); padding-left: 12px; }
+.hmain b { font-size: 16px; }
+/* partida */
+#flipBtn, #resignBtn, #exitBtn, #drawBtn { display: inline-flex; align-items: center; justify-content: center; gap: 6px; }
+#flipBtn .ic, #resignBtn .ic, #exitBtn .ic { width: 18px; height: 18px; }
+.pname { font-stretch: 85%; font-weight: 750; font-size: 18px; }
+.pname small { font-variant-numeric: tabular-nums; font-size: 14px; }
+#moveStrip { font-size: 16px; font-variant-numeric: tabular-nums; }
+.card h3 { font-size: 20px; margin: 0 0 12px; }

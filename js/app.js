@@ -218,7 +218,7 @@ function renderHome() {
   lv.innerHTML = LEVELS.map((l) => `<button data-id="${l.id}" class="${l.id === s.level ? 'on' : ''}"><b>${l.id}</b><span>${l.elo}</span></button>`).join('');
   let name = lv.nextElementSibling;
   if (!name || !name.classList.contains('lvname')) { name = document.createElement('div'); name.className = 'lvname'; lv.after(name); }
-  const setName = () => { const l = LEVELS.find((x) => x.id === state.lastSetup.level); name.textContent = `${l.name} · Elo aprox. ${l.elo}`; };
+  const setName = () => { const l = LEVELS.find((x) => x.id === state.lastSetup.level); name.textContent = `${l.name}, Elo aproximado ${l.elo}`; };
   setName();
   lv.onclick = (e) => {
     const b = e.target.closest('button'); if (!b) return;
@@ -303,7 +303,7 @@ function statBody(s, extra = '', showBest = true) {
 
 function stat960(p) {
   const g = p.g_960 || 0;
-  return `<div class="stat wide"><div class="muted small">Chess960 · online</div><div class="big">${p.r_960 ?? 1200}${g < 10 ? '<i title="Provisional: menos de 10 partidas">?</i>' : ''}</div>
+  return `<div class="stat wide"><div class="muted small">Chess960 online</div><div class="big">${p.r_960 ?? 1200}${g < 10 ? '<i title="Provisional: menos de 10 partidas">?</i>' : ''}</div>
     <div class="small muted">${g ? `${g} partida${g === 1 ? "" : "s"} · ${p.w_960} G · ${p.d_960} T · ${p.l_960} P` : 'Aún sin partidas: desafía a un amigo a Chess960'}</div></div>`;
 }
 async function renderStats(refetch = true) {
@@ -327,8 +327,8 @@ async function renderStats(refetch = true) {
 
   el.innerHTML = `
     <div class="seg" id="statCat">${STAT_CATS.map((c) => `<button data-v="${c.id}">${c.label}</button>`).join('')}</div>
-    <div class="stat wide"><div class="muted small">Online · ${catName}</div>${online}</div>
-    <div class="stat wide"><div class="muted small">Vs computador · ${catName}</div>${bot}</div>
+    <div class="stat wide"><div class="muted small">Online</div>${online}</div>
+    <div class="stat wide"><div class="muted small">Contra el computador</div>${bot}</div>
     ${logged && cloud.profile ? stat960(cloud.profile) : ''}`;
   bindSeg($('#statCat'), cat, (v) => { state.lastSetup.statCat = v; save(); renderStats(false); });
 
@@ -507,7 +507,7 @@ function renderMoves() {
     h += `<span class="${i === sans.length - 1 ? 'cur' : ''}">${fig(s)}</span>`;
   });
   const el = $('#moveStrip');
-  el.innerHTML = h || `<span class="n">${G.practice ? 'Práctica de apertura' : G.openingLabel ? 'El bot juega: ' + esc(G.openingLabel) : 'Partida nueva'}</span>`;
+  el.innerHTML = h || (G.practice ? '<span class="n">Práctica de apertura</span>' : G.openingLabel ? `<span class="n">El bot juega ${esc(G.openingLabel)}</span>` : '');
   el.scrollLeft = el.scrollWidth;
 }
 
@@ -608,7 +608,7 @@ function setupGame(o) {
   $('#claimBar').classList.add('hidden');
   $('#endModal').classList.add('hidden');
   $('#resignBtn').disabled = false;
-  $('#resignBtn').textContent = '⚑ Rendirse';
+  $('#resignBtn').innerHTML = ico('flag') + '<span>Rendirse</span>';
   syncBoard(); renderPlayers(); renderMoves();
   startTicker();
 }
@@ -973,7 +973,7 @@ function applyRow(row) {
   // tablas / revancha
   const me = cloud.user.id;
   $('#drawOffer').classList.toggle('hidden', !(row.status === 'active' && row.draw_offer && row.draw_offer !== me));
-  $('#resignBtn').textContent = srv.length < 2 && row.status === 'active' ? '✕ Anular' : '⚑ Rendirse';
+  $('#resignBtn').innerHTML = srv.length < 2 && row.status === 'active' ? ico('x') + '<span>Anular</span>' : ico('flag') + '<span>Rendirse</span>';
   if (row.status === 'finished') {
     if (!G.over) endFromRow(row);
     const info = $('#endRematchInfo');
@@ -1398,11 +1398,11 @@ async function renderCourses() {
   el.innerHTML = `<h2>Cursos de aperturas</h2>
     <div class="pzstats"><div><b>${learned}</b><span>líneas aprendidas</span></div><div><b>${due}</b><span>para repasar</span></div><div><b>${total}</b><span>líneas en total</span></div></div>
     ${due ? `<button class="btn big primary" id="crsDueAll">Repasar las ${due} pendientes</button>` : ''}
-    <p class="muted small">Primero aprendes cada línea jugándola con flechas de ayuda. Después la repasas sin ayuda: si la recuerdas, vuelve en más días; si fallas, vuelve enseguida.</p>
+    <p class="muted small">Aprende cada línea con flechas y después repásala de memoria.</p>
     ${['w', 'b'].map((col) => `<h3 class="lbl">${col === 'w' ? 'Con blancas' : 'Con negras'}</h3>` + list.filter((c) => c.color === col).map((co) => {
       const st = courseStats(co);
       return `<button class="ccard" data-c="${co.id}"><div class="row between"><b>${esc(co.name)}</b>${st.due ? `<span class="pill">${st.due} por repasar</span>` : ''}</div>
-        <div class="muted small">${st.learned}/${st.total} líneas${st.mastered ? ` · ${st.mastered} dominadas` : ''}</div>
+        <div class="muted small">${st.learned} de ${st.total} líneas${st.mastered ? `, ${st.mastered} dominadas` : ''}</div>
         <div class="cbar"><i style="width:${Math.round((st.learned / st.total) * 100)}%"></i></div></button>`;
     }).join('')).join('')}`;
   el.onclick = (e) => {
@@ -1413,9 +1413,17 @@ async function renderCourses() {
 }
 TAB_HOOKS.courses = renderCourses;
 TAB_HOOKS.train = async () => {
+  const set = (id, txt, hot) => { const el = $('#' + id); if (el) { el.textContent = txt; el.classList.toggle('hot', !!hot); } };
+  const streak = pzStreak(), today = state.pz.days.includes(todayKey());
+  set('hubPuzzle', today ? (streak > 1 ? `Racha de ${streak} días` : 'Hecho hoy') : 'Problema del día', !today);
+  set('hubEndgames', `${DRILLS.filter((d) => state.drills[d.id]?.done).length} de ${DRILLS.length}`);
+  set('hubVision', state.vision.find ? `Récord ${state.vision.find}` : '');
+  const now = Date.now();
+  const mist = mistakesFrom(state.games.filter((g) => g.analysis && !g.variant)).filter((x) => { const st = state.mist?.[x.key]; return !st || !st.ok || (st.due && st.due <= now); }).length;
+  set('hubMistakes', mist ? `${mist} por repasar` : '', mist);
   const list = await loadCourses().catch(() => null); if (!list) return;
   let due = 0, learned = 0; for (const co of list) { const st = courseStats(co); due += st.due; learned += st.learned; }
-  $('#hubCourses').textContent = due ? `${due} líneas para repasar hoy` : learned ? `${learned} líneas aprendidas · nada pendiente hoy` : 'Aprende líneas jugándolas y repásalas a tiempo';
+  set('hubCourses', due ? `${due} por repasar` : learned ? `${learned} aprendidas` : '', due);
 };
 function openCourse(co) {
   const el = $('#coursesBody');
@@ -1582,7 +1590,7 @@ function drawPzMenu(list) {
       <button class="hubcard" data-pz="rated"><span class="hi">📈</span><b>Con rating</b><small>Problemas a tu nivel; sube o baja tu rating</small></button>
       <button class="hubcard" data-pz="run"><span class="hi">⚡</span><b>Racha</b><small>Cada vez más difíciles; un error y se acaba</small></button>
     </div>
-    <p class="muted small">${list.length} problemas sacados de partidas reales de maestros (clásicos y torneos chilenos), verificados con Stockfish. La racha de días cuenta cualquier problema resuelto.</p>
+    <p class="muted small">${list.length} problemas de partidas de maestros.</p>
   </div>`;
   $('#puzzlesBody').onclick = (e) => { const b = e.target.closest('[data-pz]'); if (b) pzSession(b.dataset.pz, list); };
 }
@@ -1698,7 +1706,7 @@ function drawMistakes() {
       <div><b>${due.length}</b><span>para repasar</span></div>
       <div><b>${fixed}</b><span>corregidos</span></div>
     </div>
-    <p class="muted small">Cada error grave o error tuyo en partidas analizadas se vuelve un ejercicio: la posición justo antes, para que encuentres la jugada buena. Lo que aciertas vuelve en unos días; lo que fallas, enseguida.</p>
+    <p class="muted small">Los errores de tus partidas analizadas, para que encuentres la jugada buena.</p>
     ${due.length ? `<button class="btn primary big" id="mistGo">Repasar ${Math.min(due.length, 10)} ${fresh.length ? `(${fresh.length} nuevos)` : ''}</button>` : `<div class="empty">${all.length ? 'Nada pendiente por hoy. ¡Bien!' : 'Aún no hay errores: analiza partidas para encontrarlos.'}</div>`}
     ${pending.length ? `<button class="btn big" id="mistAnalyze" style="margin-top:10px">Analizar mis ${pending.length} últimas partidas sin análisis</button><div class="muted small center" id="mistProg"></div>` : ''}`;
   $('#mistGo') && ($('#mistGo').onclick = () => mistakesSession(due.sort((x, y) => (state.mist[x.key] ? 1 : 0) - (state.mist[y.key] ? 1 : 0) || y.date - x.date).slice(0, 10)));
@@ -1960,7 +1968,7 @@ async function renderTourList() {
     const badge = t.status === 'running' ? '<span class="tbadge run">en curso</span>' : t.status === 'scheduled'
       ? `<span class="tbadge soon">${mins <= 0 ? 'por empezar' : mins < 120 ? `en ${mins} min` : new Date(t.starts_at).toLocaleString('es-CL', { weekday: 'short', hour: '2-digit', minute: '2-digit' })}</span>` : '<span class="tbadge">terminado</span>';
     return `<div class="tourrow" data-tour="${t.id}"><span class="lm"><b>${esc(t.name)}</b>
-      <small>${t.kind === 'arena' ? `Arena ${t.tc}` : `Liga · ${tcLabel(t.tc)}`} · ${t.players} jugador${t.players === 1 ? '' : 'es'} · de @${esc(t.created_by_name)}${t.joined ? '' : ' · <b style="color:var(--accent)">te invitaron</b>'}</small></span>${badge}</div>`;
+      <small>${t.kind === 'arena' ? `Arena ${t.tc}` : `Liga ${tcLabel(t.tc)}`}, ${t.players} jugador${t.players === 1 ? '' : 'es'}, de @${esc(t.created_by_name)}${t.joined ? '' : '. <b style="color:var(--accent)">Te invitaron</b>'}</small></span>${badge}</div>`;
   }).join('') + (done.length ? `<button class="linkbtn" id="toggleDoneTours">${showDone ? 'Ocultar terminados' : `Ver terminados (${done.length})`}</button>` : '');
   const tg = $('#toggleDoneTours'); if (tg) tg.onclick = (e) => { e.stopPropagation(); state.lastSetup.showDoneTours = !showDone; save(); renderTourList(); };
 }
@@ -2249,7 +2257,7 @@ function openVariantReplay(rec, from) {
     <div class="row" style="margin-top:8px;gap:6px"><button class="btn" data-g="0">⏮</button><button class="btn" data-g="-1">◀</button><button class="btn" data-g="1">▶</button><button class="btn" data-g="9999">⏭</button></div>
     <div class="vrmoves small" id="vrMoves"></div>
     <button class="btn small" id="vrPgn" style="margin-top:8px">Copiar PGN</button>
-    <p class="muted small">El análisis con Stockfish de variantes todavía no está disponible.</p>`, (box) => {
+    <p class="muted small">Sin análisis de motor para variantes.</p>`, (box) => {
     vcg = Chessground(box.querySelector('#vrBoard'), { viewOnly: true, animation: { duration: 150 }, orientation: colorName(rec.myColor || 'w'),
       highlight: { lastMove: true, custom: rec.variant === 'koth' ? KOTH_HL : undefined } });
     const draw = () => {
@@ -2338,10 +2346,10 @@ function renderActive(games) {
     const op = PROFILES[myColor === 'w' ? g.black : g.white] || { username: '?' };
     const n = (g.sans || []).length;
     const myTurn = (n % 2 === 0 ? 'w' : 'b') === myColor;
-    let extra = tcLabel(g.tc) + (g.variant === '960' ? ' · Chess960' : '');
-    if (g.corr_days) extra += ' · ' + fmtLeft(serverToLocal(g.last_move_at) + g.corr_days * DAY - Date.now());
+    let extra = (g.variant === '960' ? 'Chess960 ' : '') + tcLabel(g.tc);
+    if (g.corr_days) extra += ', ' + fmtLeft(serverToLocal(g.last_move_at) + g.corr_days * DAY - Date.now());
     return `<div class="litem ${myTurn ? 'turn' : ''}" data-game="${g.id}"><div class="grow"><b>${myColor === 'w' ? '♔' : '♚'} vs ${esc(op.username)}</b>
-      <div class="small muted">${extra} · ${Math.ceil(n / 2)} jug.</div></div><span class="pill ${myTurn ? 'go' : ''}">${myTurn ? 'Tu turno' : 'Esperando'}</span></div>`;
+      <div class="small muted">${extra}, jugada ${Math.ceil(n / 2) || 1}</div></div><span class="pill ${myTurn ? 'go' : ''}">${myTurn ? 'Tu turno' : 'Esperando'}</span></div>`;
   }).join('') : '';
 }
 $('#activeGames').onclick = (e) => { const it = e.target.closest('[data-game]'); if (it) openOnlineGame(it.dataset.game); };
@@ -2394,13 +2402,13 @@ async function joinCode(code) {
 }
 $('#joinBtn').onclick = () => joinCode($('#joinCode').value);
 
-function friendRatings(f) { return ['bala', 'blitz', 'rapidas'].map((c) => `${catShort(c)} ${f['r_' + c]}`).join(' · '); }
+function friendRatings(f) { return `<span class="rtrio">${['bala', 'blitz', 'rapidas'].map((c) => `<span>${catShort(c)} <b>${f['r_' + c]}</b></span>`).join('')}</span>`; }
 function renderFriends(list) {
   const inc = list.filter((f) => f.incoming), pend = list.filter((f) => f.status === 'pending' && !f.incoming), acc = list.filter((f) => f.status === 'accepted');
   let h = '';
   if (inc.length) h += '<div class="list-title">Solicitudes</div>' + inc.map((f) => `<div class="litem turn"><div class="grow"><b>@${esc(f.username)}</b><div class="small muted">${friendRatings(f)}</div></div>
     <button class="btn small primary" data-facc="${f.id}">Aceptar</button><button class="btn small ghost" data-fdec="${f.id}" aria-label="Rechazar">${ico('x')}</button><button class="btn small ghost" data-block="${f.id}" data-bname="${esc(f.username)}" title="Bloquear" aria-label="Bloquear">${ico('ban')}</button></div>`).join('');
-  h += '<div class="list-title">Amigos</div>' + (acc.length ? acc.map((f) => `<div class="litem"><div class="grow"><b>@${esc(f.username)}</b><div class="small muted">${friendRatings(f)} · ${f.on_games} partidas</div></div>
+  h += '<div class="list-title">Amigos</div>' + (acc.length ? acc.map((f) => `<div class="litem"><div class="grow"><b>@${esc(f.username)}</b><div class="small muted">${friendRatings(f)}</div></div>
     <button class="btn small primary" data-chal="${esc(f.username)}">Desafiar</button><button class="btn small ghost fremx" data-frem="${f.id}" data-fname="${esc(f.username)}" title="Eliminar amigo" aria-label="Eliminar a @${esc(f.username)} de tus amigos">${ico('userminus')}</button></div>`).join('') : '<div class="empty">Agrega a tus amigos por su nombre de usuario.</div>');
   if (pend.length) h += '<div class="list-title">Enviadas</div>' + pend.map((f) => `<div class="litem"><div class="grow"><b>@${esc(f.username)}</b><div class="small muted">pendiente</div></div><button class="btn small ghost" data-frem="${f.id}">Cancelar</button></div>`).join('');
   $('#friendItems').innerHTML = h + '<div id="blockList"></div>';
@@ -2465,7 +2473,7 @@ function drawRanking() {
   $('#friendsRank').innerHTML = `<div class="seg" id="rankCat">${RCATS.map((c) => `<button data-v="${c.id}">${c.l}</button>`).join('')}</div>
     <table class="rank">${rows.map((r, i) => `<tr class="${r.is_me ? 'me' : ''}"><td class="n">${i + 1}</td>
       <td><b>@${esc(r.username)}</b><div class="small muted">${sub(r)}</div></td><td class="r">${rk(r)}</td></tr>`).join('')}</table>
-    <p class="muted small">${cat === '960' ? 'Rating de Chess960 (uno para todos los ritmos). ' : ''}Ranking con ratings online, que valida el servidor. Tu rating contra el computador es personal y lo ves en tu perfil.</p>`;
+    <p class="muted small">${cat === '960' ? 'Rating de Chess960 (uno para todos los ritmos). ' : ''}Solo partidas online.</p>`;
   bindSeg($('#rankCat'), cat, (v) => { state.lastSetup.rankCat = v; save(); drawRanking(); });
 }
 
@@ -2630,15 +2638,16 @@ function drawHistory(pendingUpload = []) {
   h += games.map((g, i) => {
     const rc = resultCode(g);
     const d = new Date(g.date);
-    const when = d.toLocaleDateString('es-CL', { day: '2-digit', month: 'short' }) + ' ' + d.toLocaleTimeString('es-CL', { hour: '2-digit', minute: '2-digit' });
+    const when = d.toLocaleDateString('es-CL', { day: 'numeric', month: 'short' }).replace('.', '');
     const col = g.myColor === 'w' ? '♔' : '♚';
     const delta = g.rated ? `<span class="hdelta ${g.delta >= 0 ? 'up' : 'down'}">${g.delta >= 0 ? '+' : ''}${g.delta}</span>` : '';
-    const tags = [g.variant ? VARIANTS[g.variant]?.name + (g.mode === 'local' ? ' · dos jugadores' : '') : g.mode === 'ext' ? g.src : g.mode === 'local' ? 'Dos jugadores' : g.practice ? 'Práctica' : g.mode === 'corr' ? 'Correspondencia' : g.mode === 'online' ? 'Online' : '', g.botOpening ? 'Bot con ' + g.botOpening : '', g.opening || ''].filter(Boolean).join(' · ');
+    const tags = [g.variant ? VARIANTS[g.variant]?.name + (g.mode === 'local' ? ' · dos jugadores' : '') : g.mode === 'ext' ? g.src : g.mode === 'local' ? 'Dos jugadores' : g.practice ? 'Práctica' : g.mode === 'corr' ? 'Correspondencia' : g.mode === 'online' ? 'Online' : '', g.botOpening ? 'Bot con ' + g.botOpening : '', g.opening || ''].filter(Boolean).join(', ');
     const badge = g.mode === 'local' ? `<div class="hres D" style="font-size:11px">${g.result === '1/2-1/2' ? '½–½' : g.result.replace('-', '–')}</div>` : `<div class="hres ${rc}">${{ W: 'G', L: 'P', D: '½' }[rc]}</div>`;
     return `<div class="hitem" data-i="${i}">${badge}
       <div class="hmain"><b>${g.mode === 'local' ? `${esc(g.names.w)} – ${esc(g.names.b)}` : `${col} vs ${esc(g.opp.name)} ${g.opp.rating ? '(' + g.opp.rating + ')' : ''}`}</b>
       ${tags ? `<div class="tagline">${esc(tags)}</div>` : ''}
-      <div class="small muted">${when} · ${tcLabel(g.tc)}${tcCat(g.tc) !== 'corr' ? ' ' + catShort(tcCat(g.tc)).toLowerCase() : ''} · ${Math.ceil(g.sans.length / 2)} jug. · ${esc(g.reason)}${g.acc != null ? ` · precisión ${g.acc}%` : ''}</div></div>${delta}</div>`;
+      <div class="small muted">${esc(g.reason)} en la jugada ${Math.ceil(g.sans.length / 2)}${g.acc != null ? `, ${g.acc}% de precisión` : ''}</div></div>
+      <div class="hside">${delta}<span class="small muted">${when}</span><span class="small muted">${tcLabel(g.tc)}</span></div></div>`;
   }).join('');
   el.innerHTML = h;
   done();

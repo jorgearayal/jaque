@@ -73,7 +73,7 @@
           <div class="muted small" id="seekInfo" style="margin-top:8px"></div>
           <button class="btn primary big" id="seekBtn">Buscar partida</button>
         </div>
-        <div class="card">
+        <div class="card plain">
           <h3>Nuevo desafío</h3>
           <label class="lbl" for="chTo">Rival</label>
           <select id="chTo"></select>
@@ -89,11 +89,11 @@
           <button class="btn primary big" id="createCh">Desafiar</button>
         </div>
         <div id="outgoingCh"></div>
-        <div class="card">
+        <div class="card plain">
           <h3>Unirme con código</h3>
           <div class="row"><input id="joinCode" aria-label="Código del desafío" maxlength="6" placeholder="Código (6 letras)" autocapitalize="characters" autocomplete="off"><button class="btn" id="joinBtn">Unirme</button></div>
         </div>
-        <div class="card" id="tourCard">
+        <div class="card plain" id="tourCard">
           <div class="row between"><h3 style="margin:0">Torneos entre amigos</h3><button class="btn small primary" id="newTour">+ Crear</button></div>
           <div id="tourList" class="muted small" style="margin-top:8px">Cargando…</div>
         </div>
@@ -122,13 +122,13 @@
     <!-- Entrenar -->
     <div class="tab" id="tab-train" data-parent="train">
       <h2>Entrenar</h2>
-      <div class="hub" id="trainHub">
-        <button class="hubcard" data-open="puzzles"><span class="hi"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M15.39 4.39a1 1 0 0 0 1.68-.474 2.5 2.5 0 1 1 3.014 3.015 1 1 0 0 0-.474 1.68l1.683 1.682a2.414 2.414 0 0 1 0 3.414L19.61 15.39a1 1 0 0 1-1.68-.474 2.5 2.5 0 1 0-3.014 3.015 1 1 0 0 1 .474 1.68l-1.683 1.682a2.414 2.414 0 0 1-3.414 0L8.61 19.61a1 1 0 0 0-1.68.474 2.5 2.5 0 1 1-3.014-3.015 1 1 0 0 0 .474-1.68l-1.683-1.682a2.414 2.414 0 0 1 0-3.414L4.39 8.61a1 1 0 0 1 1.68.474 2.5 2.5 0 1 0 3.014-3.015 1 1 0 0 1-.474-1.68l1.683-1.682a2.414 2.414 0 0 1 3.414 0z" /></svg></span><b>Problemas</b><small id="hubPuzzle">Problema del día y racha</small></button>
-        <button class="hubcard" data-open="mistakes"><span class="hi"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><circle cx="12" cy="12" r="10" /> <line x1="22" x2="18" y1="12" y2="12" /> <line x1="6" x2="2" y1="12" y2="12" /> <line x1="12" x2="12" y1="6" y2="2" /> <line x1="12" x2="12" y1="22" y2="18" /></svg></span><b>Mis errores</b><small id="hubMistakes">Tus jugadas malas, como ejercicios</small></button>
-        <button class="hubcard" data-open="endgames"><span class="hi"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M4 20a2 2 0 0 1 2-2h12a2 2 0 0 1 2 2v1a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1z" /> <path d="m6.7 18-1-1C4.35 15.682 3 14.09 3 12a5 5 0 0 1 4.95-5c1.584 0 2.7.455 4.05 1.818C13.35 7.455 14.466 7 16.05 7A5 5 0 0 1 21 12c0 2.082-1.359 3.673-2.7 5l-1 1" /> <path d="M10 4h4" /> <path d="M12 2v6.818" /></svg></span><b>Finales</b><small>Gana o defiende posiciones clave</small></button>
-        <button class="hubcard" data-open="vision"><span class="hi"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M2.062 12.348a1 1 0 0 1 0-.696 10.75 10.75 0 0 1 19.876 0 1 1 0 0 1 0 .696 10.75 10.75 0 0 1-19.876 0" /> <circle cx="12" cy="12" r="3" /></svg></span><b>Visión</b><small>Coordenadas y a ciegas</small></button>
-        <button class="hubcard wide" data-open="courses"><span class="hi"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M12 5v16" /> <path d="M20.001 19A2 2 0 0 0 22 17V5a2 2 0 0 0-1.999-2L16 3.002A5 5 0 0 0 12 5a5 5 0 0 0-4-2H4a2 2 0 0 0-2 2v12a2 2 0 0 0 1.999 2H8a5 5 0 0 1 4 2 5 5 0 0 1 4-2z" /></svg></span><b>Cursos de aperturas</b><small id="hubCourses">Aprende líneas jugándolas y repásalas a tiempo</small></button>
-        <button class="hubcard wide" data-open="masters"><span class="hi"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M11.562 3.266a.5.5 0 0 1 .876 0L15.39 8.87a1 1 0 0 0 1.516.294L21.183 5.5a.5.5 0 0 1 .798.519l-2.834 10.246a1 1 0 0 1-.956.734H5.81a1 1 0 0 1-.957-.734L2.02 6.02a.5.5 0 0 1 .798-.519l4.276 3.664a1 1 0 0 0 1.516-.294z" /> <path d="M5 21h14" /></svg></span><b>Partidas de maestros</b><small>Analiza, adivina la jugada o sigue tú desde cualquier momento</small></button>
+      <div class="trainlist" id="trainHub">
+        <button class="trow" data-open="puzzles"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M15.39 4.39a1 1 0 0 0 1.68-.474 2.5 2.5 0 1 1 3.014 3.015 1 1 0 0 0-.474 1.68l1.683 1.682a2.414 2.414 0 0 1 0 3.414L19.61 15.39a1 1 0 0 1-1.68-.474 2.5 2.5 0 1 0-3.014 3.015 1 1 0 0 1 .474 1.68l-1.683 1.682a2.414 2.414 0 0 1-3.414 0L8.61 19.61a1 1 0 0 0-1.68.474 2.5 2.5 0 1 1-3.014-3.015 1 1 0 0 0 .474-1.68l-1.683-1.682a2.414 2.414 0 0 1 0-3.414L4.39 8.61a1 1 0 0 1 1.68.474 2.5 2.5 0 1 0 3.014-3.015 1 1 0 0 1-.474-1.68l1.683-1.682a2.414 2.414 0 0 1 3.414 0z" /></svg><span class="tt">Problemas</span><span class="ts" id="hubPuzzle"></span></button>
+        <button class="trow" data-open="courses"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M12 5v16" /> <path d="M20.001 19A2 2 0 0 0 22 17V5a2 2 0 0 0-1.999-2L16 3.002A5 5 0 0 0 12 5a5 5 0 0 0-4-2H4a2 2 0 0 0-2 2v12a2 2 0 0 0 1.999 2H8a5 5 0 0 1 4 2 5 5 0 0 1 4-2z" /></svg><span class="tt">Cursos de aperturas</span><span class="ts" id="hubCourses"></span></button>
+        <button class="trow" data-open="mistakes"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><circle cx="12" cy="12" r="10" /> <line x1="22" x2="18" y1="12" y2="12" /> <line x1="6" x2="2" y1="12" y2="12" /> <line x1="12" x2="12" y1="6" y2="2" /> <line x1="12" x2="12" y1="22" y2="18" /></svg><span class="tt">Mis errores</span><span class="ts" id="hubMistakes"></span></button>
+        <button class="trow" data-open="endgames"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M4 20a2 2 0 0 1 2-2h12a2 2 0 0 1 2 2v1a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1z" /> <path d="m6.7 18-1-1C4.35 15.682 3 14.09 3 12a5 5 0 0 1 4.95-5c1.584 0 2.7.455 4.05 1.818C13.35 7.455 14.466 7 16.05 7A5 5 0 0 1 21 12c0 2.082-1.359 3.673-2.7 5l-1 1" /> <path d="M10 4h4" /> <path d="M12 2v6.818" /></svg><span class="tt">Finales</span><span class="ts" id="hubEndgames"></span></button>
+        <button class="trow" data-open="vision"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M2.062 12.348a1 1 0 0 1 0-.696 10.75 10.75 0 0 1 19.876 0 1 1 0 0 1 0 .696 10.75 10.75 0 0 1-19.876 0" /> <circle cx="12" cy="12" r="3" /></svg><span class="tt">Visión</span><span class="ts" id="hubVision"></span></button>
+        <button class="trow" data-open="masters"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M11.562 3.266a.5.5 0 0 1 .876 0L15.39 8.87a1 1 0 0 0 1.516.294L21.183 5.5a.5.5 0 0 1 .798.519l-2.834 10.246a1 1 0 0 1-.956.734H5.81a1 1 0 0 1-.957-.734L2.02 6.02a.5.5 0 0 1 .798-.519l4.276 3.664a1 1 0 0 0 1.516-.294z" /> <path d="M5 21h14" /></svg><span class="tt">Partidas de maestros</span><span class="ts" id="hubMasters"></span></button>
       </div>
     </div>
     <div class="tab" id="tab-puzzles" data-parent="train"><button class="btn ghost small back" data-open="train">‹ Entrenar</button><div id="puzzlesBody"></div></div>
@@ -179,7 +179,8 @@
       <input id="nameInput" maxlength="20"></div>
       <div class="stats" id="stats"></div>
       <button class="btn ghost danger" id="resetData">Borrar datos de este teléfono</button>
-      <p class="muted small credits">Motor: Stockfish 19 (GPLv3, vía stockfish.js). Tablero: chessground de lichess (GPLv3) y piezas cburnett (CC BY-SA 3.0). Reglas: chess.js. Nombres de aperturas: lichess chess-openings (CC0). Partidas de torneos modernos: transmisiones de lichess.org (CC BY-SA 4.0); partidas clásicas de dominio público. Nube: Supabase. <a href="privacidad.html" style="color:var(--accent)">Privacidad</a>.</p>
+      <details class="credits muted small"><summary>Créditos y licencias</summary><p>Motor: Stockfish 19 (GPLv3, vía stockfish.js). Tablero: chessground de lichess (GPLv3) y piezas cburnett (CC BY-SA 3.0). Reglas: chess.js. Nombres de aperturas: lichess chess-openings (CC0). Partidas de torneos modernos: transmisiones de lichess.org (CC BY-SA 4.0); partidas clásicas de dominio público. Nube: Supabase. Tipografía: Archivo (SIL OFL). Íconos: Lucide (ISC).</p></details>
+      <p class="small"><a href="privacidad.html" class="plink">Privacidad</a></p>
     </div>
   </div>
 
@@ -221,10 +222,10 @@
   <div class="chatbar hidden" id="chatBar"></div>
   <div class="actions">
     <button class="btn hidden" id="peekBtn" title="Mirar las piezas">👁 Mirar</button>
-    <button class="btn" id="flipBtn" title="Girar">⟲ Girar</button>
+    <button class="btn" id="flipBtn" title="Girar tablero"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="m3 16 4 4 4-4" /> <path d="M7 20V4" /> <path d="m21 8-4-4-4 4" /> <path d="M17 4v16" /></svg><span>Girar</span></button>
     <button class="btn" id="drawBtn">½ Tablas</button>
-    <button class="btn" id="resignBtn">⚑ Rendirse</button>
-    <button class="btn" id="exitBtn">✕ Salir</button>
+    <button class="btn" id="resignBtn"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M4 22V4a1 1 0 0 1 .4-.8A6 6 0 0 1 8 2c3 0 5 2 7.333 2q2 0 3.067-.8A1 1 0 0 1 20 4v10a1 1 0 0 1-.4.8A6 6 0 0 1 16 16c-3 0-5-2-8-2a6 6 0 0 0-4 1.528" /></svg><span>Rendirse</span></button>
+    <button class="btn" id="exitBtn"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="m16 17 5-5-5-5" /> <path d="M21 12H9" /> <path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4" /></svg><span>Salir</span></button>
   </div>
 </section>
 
