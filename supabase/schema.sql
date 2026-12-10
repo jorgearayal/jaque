@@ -2298,3 +2298,170 @@ do $$ declare f record; begin
     where n.nspname='public' and p.proname in ('create_post','create_comment','list_posts','list_comments','delete_post','delete_comment','report_content','list_reports')
   loop execute format('revoke all on function %s from public, anon', f.sig); execute format('grant execute on function %s to authenticated', f.sig); end loop;
 end $$;
+
+-- ===================== Comunidad · Fase 3: Foros (dic-2026) =====================
+-- ============ Comunidad Fase 3: Foros por temas ============
+create table if not exists public.forum_categories (
+  id text primary key, name text not null, description text, sort int not null default 0, enabled boolean not null default true
+);
+insert into public.forum_categories (id, name, description, sort) values
+  ('general','General','Charla libre sobre ajedrez',1),
+  ('aperturas','Aperturas','Lineas, repertorios y teoria',2),
+  ('tactica','Tactica y estrategia','Combinaciones, planes y finales',3),
+  ('torneos','Torneos y partidas','Comenta torneos y tus partidas',4),
+  ('ayuda','Ayuda y sugerencias','Dudas de la app e ideas',5)
+on conflict (id) do nothing;
+
+create table if not exists public.forum_threads (
+  id uuid primary key default gen_random_uuid(),
+  category text not null references public.forum_categories(id),
+  author uuid not null references public.profiles(id) on delete cascade,
+  title text not null, body text not null,
+  created_at timestamptz not null default now(), last_at timestamptz not null default now(),
+  reply_count int not null default 0, hidden boolean not null default false
+);
+create index if not exists forum_threads_cat_idx on public.forum_threads (category, last_at desc) where not hidden;
+
+create table if not exists public.forum_replies (
+  id uuid primary key default gen_random_uuid(),
+  thread uuid not null references public.forum_threads(id) on delete cascade,
+  author uuid not null references public.profiles(id) on delete cascade,
+  body text not null, created_at timestamptz not null default now(), hidden boolean not null default false
+);
+create index if not exists forum_replies_thread_idx on public.forum_replies (thread, created_at);
+
+alter table public.forum_categories enable row level security;
+alter table public.forum_threads enable row level security;
+alter table public.forum_replies enable row level security;
+revoke insert, update, delete on public.forum_categories, public.forum_threads, public.forum_replies from anon, authenticated;
+revoke select on public.forum_categories, public.forum_threads, public.forum_replies from anon, authenticated;
+
+alter table public.content_reports drop constraint if exists content_reports_kind_check;
+alter table public.content_reports add constraint content_reports_kind_check check (kind in ('post','comment','thread','reply'));
+
+create or replace function public.list_categories()
+returns table(id text, name text, description text, threads bigint, last_at timestamptz)
+language sql stable security definer set search_path = public as $$
+  select c.id, c.name, c.description,
+    (select count(*) from public.forum_threads t where t.category = c.id and not t.hidden) as threads,
+    (select max(t.last_at) from public.forum_threads t where t.category = c.id and not t.hidden) as last_at
+  from public.forum_categories c where c.enabled order by c.sort;
+$$;
+
+create or replace function public.create_thread(p_category text, p_title text, p_body text)
+returns uuid language plpgsql security definer set search_path = public as $$
+declare me uuid := auth.uid(); t text := btrim(p_title); b text := btrim(p_body); nid uuid; recent int;
+begin
+  if me is null then raise exception 'No autenticado' using errcode='28000'; end if;
+  if not exists (select 1 from public.forum_categories where id = p_category and enabled) then raise exception 'Categoria invalida' using errcode='P0001'; end if;
+  if length(t) < 3 then raise exception 'El titulo es muy corto' using errcode='P0001'; end if;
+  if length(t) > 120 then raise exception 'Maximo 120 caracteres en el titulo' using errcode='P0001'; end if;
+  if length(b) < 2 then raise exception 'Escribe un poco mas' using errcode='P0001'; end if;
+  if length(b) > 2000 then raise exception 'Maximo 2000 caracteres' using errcode='P0001'; end if;
+  select count(*) into recent from public.forum_threads where author = me and created_at > now() - interval '1 hour';
+  if recent >= 10 then raise exception 'Demasiados temas en la ultima hora. Espera un poco.' using errcode='P0001'; end if;
+  insert into public.forum_threads(category, author, title, body) values (p_category, me, t, b) returning id into nid;
+  return nid;
+end $$;
+
+create or replace function public.list_threads(p_category text, p_limit int default 40, p_before timestamptz default null)
+returns table(id uuid, title text, username text, created_at timestamptz, last_at timestamptz, reply_count int, mine boolean, can_del boolean)
+language sql stable security definer set search_path = public as $$
+  select t.id, t.title, pr.username, t.created_at, t.last_at, t.reply_count,
+         (t.author = auth.uid()) as mine, (t.author = auth.uid() or public.is_admin()) as can_del
+  from public.forum_threads t join public.profiles pr on pr.id = t.author
+  where t.category = p_category and not t.hidden and (p_before is null or t.last_at < p_before)
+  order by t.last_at desc limit least(coalesce(p_limit,40), 50);
+$$;
+
+create or replace function public.get_thread(p_id uuid)
+returns table(id uuid, category text, title text, body text, username text, created_at timestamptz, reply_count int, mine boolean, can_del boolean)
+language sql stable security definer set search_path = public as $$
+  select t.id, t.category, t.title, t.body, pr.username, t.created_at, t.reply_count,
+         (t.author = auth.uid()) as mine, (t.author = auth.uid() or public.is_admin()) as can_del
+  from public.forum_threads t join public.profiles pr on pr.id = t.author
+  where t.id = p_id and not t.hidden;
+$$;
+
+create or replace function public.list_replies(p_thread uuid)
+returns table(id uuid, username text, body text, created_at timestamptz, mine boolean, can_del boolean)
+language sql stable security definer set search_path = public as $$
+  select r.id, pr.username, r.body, r.created_at,
+         (r.author = auth.uid()) as mine, (r.author = auth.uid() or public.is_admin()) as can_del
+  from public.forum_replies r join public.profiles pr on pr.id = r.author
+  where r.thread = p_thread and not r.hidden order by r.created_at asc;
+$$;
+
+create or replace function public.create_reply(p_thread uuid, p_body text)
+returns uuid language plpgsql security definer set search_path = public as $$
+declare me uuid := auth.uid(); b text := btrim(p_body); nid uuid; recent int;
+begin
+  if me is null then raise exception 'No autenticado' using errcode='28000'; end if;
+  if not exists (select 1 from public.forum_threads where id = p_thread and not hidden) then raise exception 'Ese tema no existe' using errcode='P0001'; end if;
+  if length(b) < 1 then raise exception 'Escribe una respuesta' using errcode='P0001'; end if;
+  if length(b) > 2000 then raise exception 'Maximo 2000 caracteres' using errcode='P0001'; end if;
+  select count(*) into recent from public.forum_replies where author = me and created_at > now() - interval '1 hour';
+  if recent >= 40 then raise exception 'Demasiadas respuestas en la ultima hora. Espera un poco.' using errcode='P0001'; end if;
+  insert into public.forum_replies(thread, author, body) values (p_thread, me, b) returning id into nid;
+  update public.forum_threads set reply_count = reply_count + 1, last_at = now() where id = p_thread;
+  return nid;
+end $$;
+
+create or replace function public.delete_thread(p_id uuid)
+returns void language plpgsql security definer set search_path = public as $$
+declare me uuid := auth.uid();
+begin
+  if me is null then raise exception 'No autenticado' using errcode='28000'; end if;
+  if not exists (select 1 from public.forum_threads where id = p_id and (author = me or public.is_admin())) then raise exception 'No puedes borrar esto' using errcode='P0001'; end if;
+  update public.forum_threads set hidden = true where id = p_id;
+  update public.forum_replies set hidden = true where thread = p_id;
+end $$;
+
+create or replace function public.delete_reply(p_id uuid)
+returns void language plpgsql security definer set search_path = public as $$
+declare me uuid := auth.uid(); th uuid;
+begin
+  if me is null then raise exception 'No autenticado' using errcode='28000'; end if;
+  select thread into th from public.forum_replies where id = p_id and not hidden and (author = me or public.is_admin());
+  if th is null then raise exception 'No puedes borrar esto' using errcode='P0001'; end if;
+  update public.forum_replies set hidden = true where id = p_id;
+  update public.forum_threads set reply_count = greatest(reply_count - 1, 0) where id = th;
+end $$;
+
+create or replace function public.report_content(p_kind text, p_id uuid, p_reason text default null)
+returns void language plpgsql security definer set search_path = public as $$
+declare me uuid := auth.uid(); recent int;
+begin
+  if me is null then raise exception 'No autenticado' using errcode='28000'; end if;
+  if p_kind not in ('post','comment','thread','reply') then raise exception 'Tipo invalido'; end if;
+  select count(*) into recent from public.content_reports where reporter = me and created_at > now() - interval '1 hour';
+  if recent >= 30 then raise exception 'Demasiados reportes. Espera un poco.' using errcode='P0001'; end if;
+  insert into public.content_reports(kind, target, reporter, reason)
+  values (p_kind, p_id, me, left(coalesce(p_reason,''), 300)) on conflict (kind, target, reporter) do nothing;
+end $$;
+
+create or replace function public.list_reports(p_limit int default 50)
+returns table(kind text, target uuid, reports bigint, body text, username text, last_at timestamptz)
+language sql stable security definer set search_path = public as $$
+  select r.kind, r.target, count(*) as reports,
+    case r.kind
+      when 'post' then (select body from public.posts where id=r.target)
+      when 'comment' then (select body from public.post_comments where id=r.target)
+      when 'thread' then (select title || ' — ' || left(body,120) from public.forum_threads where id=r.target)
+      else (select body from public.forum_replies where id=r.target) end as body,
+    case r.kind
+      when 'post' then (select pr.username from public.posts p join public.profiles pr on pr.id=p.author where p.id=r.target)
+      when 'comment' then (select pr.username from public.post_comments c join public.profiles pr on pr.id=c.author where c.id=r.target)
+      when 'thread' then (select pr.username from public.forum_threads t join public.profiles pr on pr.id=t.author where t.id=r.target)
+      else (select pr.username from public.forum_replies x join public.profiles pr on pr.id=x.author where x.id=r.target) end as username,
+    max(r.created_at) as last_at
+  from public.content_reports r where public.is_admin()
+  group by r.kind, r.target order by max(r.created_at) desc limit least(coalesce(p_limit,50),100);
+$$;
+
+do $$ declare f record; begin
+  for f in select p.oid::regprocedure as sig from pg_proc p join pg_namespace n on n.oid=p.pronamespace
+    where n.nspname='public' and p.proname in ('list_categories','create_thread','list_threads','get_thread','list_replies','create_reply','delete_thread','delete_reply','report_content','list_reports')
+  loop execute format('revoke all on function %s from public, anon', f.sig); execute format('grant execute on function %s to authenticated', f.sig); end loop;
+end $$;
+revoke all on function public.is_admin() from public, anon, authenticated;

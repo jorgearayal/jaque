@@ -2529,7 +2529,8 @@ function renderCommunity() {
   const show = (v) => {
     $('#commNews').classList.toggle('hidden', v !== 'news');
     $('#commWall').classList.toggle('hidden', v !== 'wall');
-    if (v === 'news') renderNews(); else renderWall();
+    $('#commForum').classList.toggle('hidden', v !== 'forum');
+    if (v === 'news') renderNews(); else if (v === 'wall') renderWall(); else renderForum();
   };
   bindSeg(seg, state.lastSetup.commView, (v) => { state.lastSetup.commView = v; save(); show(v); });
   show(state.lastSetup.commView);
@@ -2571,7 +2572,8 @@ function bindCompose(root, kind, postId) {
     btn.disabled = true;
     try {
       if (kind === 'post') { await rpc('create_post', { p_body: t }); box.value = ''; cnt.textContent = `0/${max}`; WALL = null; renderWall(); }
-      else { await rpc('create_comment', { p_post: postId, p_body: t }); box.value = ''; cnt.textContent = `0/${max}`; renderThread($('#commWall'), postId); }
+      else if (kind === 'comment') { await rpc('create_comment', { p_post: postId, p_body: t }); box.value = ''; cnt.textContent = `0/${max}`; renderThread($('#commWall'), postId); }
+      else { await rpc('create_reply', { p_thread: postId, p_body: t }); box.value = ''; cnt.textContent = `0/${max}`; renderForumThread($('#commForum'), postId); }
     } catch (e) { toast(e.message || 'No se pudo publicar'); btn.disabled = false; }
   };
 }
@@ -2642,6 +2644,78 @@ async function deleteContent(kind, id) {
     else renderThread($('#commWall'), WALL_THREAD);
   } catch (e) { toast(e.message || 'No se pudo borrar'); }
 }
+// ---- Foros por temas ----
+let FORUM_CAT = null, FORUM_THREAD = null, CATS_CACHE = null;
+async function renderForum() {
+  const el = $('#commForum'); if (!el) return;
+  if (!cloud.enabled || !loggedIn()) {
+    el.innerHTML = '<div class="empty">Entra para ver y participar en los foros.</div><button class="btn primary big loginBtn" style="margin-top:10px">Entrar o crear cuenta</button>';
+    return;
+  }
+  if (FORUM_THREAD) return renderForumThread(el, FORUM_THREAD);
+  if (FORUM_CAT) return renderForumCat(el, FORUM_CAT);
+  el.innerHTML = '<div class="muted small" style="padding:10px 0">Cargando foros…</div>';
+  try {
+    const cats = await rpc('list_categories'); CATS_CACHE = cats;
+    el.innerHTML = cats.map((c) => `<button class="trow mini noic" data-cat="${esc(c.id)}"><span class="tbody"><span class="tt2">${esc(c.name)}</span><span class="tsub">${esc(c.description || '')}</span></span><span class="ts">${c.threads || 0} tema${c.threads === 1 ? '' : 's'}</span></button>`).join('');
+  } catch (e) { el.innerHTML = '<div class="empty">No pude cargar los foros.</div>'; }
+}
+async function renderForumCat(el, cat) {
+  const c = (CATS_CACHE || []).find((x) => x.id === cat);
+  el.innerHTML = `<button class="btn ghost small back" id="forumBack">‹ Foros</button>
+    <div class="row between" style="align-items:center"><div class="hub-h" style="margin:4px 0">${esc(c ? c.name : 'Tema')}</div><button class="btn small primary" id="newThread">Nuevo tema</button></div>
+    <div id="threadsList" class="muted small" style="padding:8px 0">Cargando…</div>`;
+  $('#forumBack').onclick = () => { FORUM_CAT = null; renderForum(); };
+  $('#newThread').onclick = () => openNewThread(cat);
+  try {
+    const ts = await rpc('list_threads', { p_category: cat, p_limit: 40 });
+    $('#threadsList').innerHTML = ts.length ? ts.map((t) => `<button class="trow mini noic" data-thread="${t.id}"><span class="tbody"><span class="tt2">${esc(t.title)}</span><span class="tsub">@${esc(t.username)} · ${t.reply_count} respuesta${t.reply_count === 1 ? '' : 's'} · ${fmtWhen(Date.parse(t.last_at))}</span></span><span class="ts chev" aria-hidden="true">›</span></button>`).join('') : '<div class="empty">Sin temas todavía. ¡Crea el primero!</div>';
+  } catch (e) { $('#threadsList').innerHTML = '<div class="empty">No pude cargar los temas.</div>'; }
+}
+function openNewThread(cat) {
+  openSheet(`<div class="sheethead"><b>Nuevo tema</b><button class="btn ghost small" data-close aria-label="Cerrar">✕</button></div>
+    <input id="ntTitle" maxlength="120" placeholder="Título del tema">
+    <textarea id="ntBody" rows="5" maxlength="2000" placeholder="Escribe tu mensaje…" style="margin-top:8px;width:100%;resize:vertical"></textarea>
+    <button class="btn big primary" id="ntGo" style="margin-top:12px">Publicar tema</button>`, (box) => {
+    box.querySelector('#ntGo').onclick = async () => {
+      const title = box.querySelector('#ntTitle').value.trim(), body = box.querySelector('#ntBody').value.trim();
+      try { const id = await rpc('create_thread', { p_category: cat, p_title: title, p_body: body }); closeSheet(); FORUM_THREAD = id; renderForum(); }
+      catch (e) { toast(e.message || 'No se pudo publicar'); }
+    };
+  });
+}
+async function renderForumThread(el, tid) {
+  el.innerHTML = `<button class="btn ghost small back" id="ftBack">‹ Volver</button>
+    <div id="ftHead" class="muted small" style="padding:6px 0">Cargando…</div>
+    <div class="hub-h">Respuestas</div><div id="ftReplies" class="muted small" style="padding:6px 0"></div>
+    ${composeHtml('Escribe una respuesta…', 2000, 'Responder')}`;
+  $('#ftBack').onclick = () => { FORUM_THREAD = null; renderForum(); };
+  bindCompose(el, 'reply', tid);
+  try {
+    const rows = await rpc('get_thread', { p_id: tid }); const t = rows[0];
+    if (!t) { $('#ftHead').innerHTML = '<div class="empty">Este tema ya no está.</div>'; return; }
+    $('#ftHead').innerHTML = `<div class="post"><div class="ftitle">${esc(t.title)}</div>${postHead(t)}<div class="postbody">${esc(t.body)}</div>
+      <div class="postfoot"><button class="linklike" data-report="thread" data-rid="${t.id}">Reportar</button>${t.can_del ? `<button class="linklike danger" data-del="thread" data-rid="${t.id}">Borrar</button>` : ''}</div></div>`;
+    const cs = await rpc('list_replies', { p_thread: tid });
+    $('#ftReplies').innerHTML = cs.length ? cs.map((c) => `<div class="cmt">${postHead(c)}<div class="postbody">${esc(c.body)}</div>
+      <div class="postfoot"><button class="linklike" data-report="reply" data-rid="${c.id}">Reportar</button>${c.can_del ? `<button class="linklike danger" data-del="reply" data-rid="${c.id}">Borrar</button>` : ''}</div></div>`).join('') : '<div class="empty">Sé el primero en responder.</div>';
+  } catch (e) { $('#ftHead').innerHTML = '<div class="empty">No pude cargar el tema.</div>'; }
+}
+$('#commForum').onclick = (e) => {
+  const cat = e.target.closest('[data-cat]'); if (cat) { FORUM_CAT = cat.dataset.cat; renderForum(); return; }
+  const th = e.target.closest('[data-thread]'); if (th) { FORUM_THREAD = th.dataset.thread; renderForum(); return; }
+  const rep = e.target.closest('[data-report]'); if (rep) return reportContent(rep.dataset.report, rep.dataset.rid);
+  const del = e.target.closest('[data-del]'); if (del) return deleteForumContent(del.dataset.del, del.dataset.rid);
+};
+async function deleteForumContent(kind, id) {
+  if (!confirm(kind === 'thread' ? '¿Borrar este tema y sus respuestas?' : '¿Borrar esta respuesta?')) return;
+  try {
+    await rpc(kind === 'thread' ? 'delete_thread' : 'delete_reply', { p_id: id });
+    toast('Borrado');
+    if (kind === 'thread') { FORUM_THREAD = null; renderForum(); }
+    else renderForumThread($('#commForum'), FORUM_THREAD);
+  } catch (e) { toast(e.message || 'No se pudo borrar'); }
+}
 async function openModeration() {
   openSheet('<div class="sheethead"><b>Moderación</b><button class="btn ghost small" data-close aria-label="Cerrar">✕</button></div><div id="modList" class="muted small">Cargando…</div>', async (box) => {
     try {
@@ -2650,7 +2724,8 @@ async function openModeration() {
       el.innerHTML = rows.length ? rows.map((r) => `<div class="modrow"><div><b>@${esc(r.username || '—')}</b> <span class="muted small">· ${r.reports} reporte${r.reports === 1 ? '' : 's'} · ${r.kind === 'post' ? 'publicación' : 'comentario'}</span><div class="postbody">${esc(r.body || '(ya borrado)')}</div></div><button class="btn small danger" data-mdel="${r.kind}" data-mid="${r.target}">Borrar</button></div>`).join('') : '<div class="empty">No hay reportes pendientes.</div>';
       el.onclick = async (e) => {
         const b = e.target.closest('[data-mdel]'); if (!b) return;
-        try { await rpc(b.dataset.mdel === 'post' ? 'delete_post' : 'delete_comment', { p_id: b.dataset.mid }); b.closest('.modrow').remove(); WALL = null; toast('Borrado'); }
+        const DEL = { post: 'delete_post', comment: 'delete_comment', thread: 'delete_thread', reply: 'delete_reply' };
+        try { await rpc(DEL[b.dataset.mdel], { p_id: b.dataset.mid }); b.closest('.modrow').remove(); WALL = null; toast('Borrado'); }
         catch (err) { toast(err.message || 'No se pudo borrar'); }
       };
     } catch (e) { box.querySelector('#modList').innerHTML = '<div class="empty">No pude cargar los reportes.</div>'; }
