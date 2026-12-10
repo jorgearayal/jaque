@@ -3269,3 +3269,25 @@ boot();
 
 if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(() => {});
 
+
+// iOS 26 Safari: al cerrar el teclado el visor queda corrido y la barra inferior se esconde tras la barra del navegador.
+// Se recalcula la posición con visualViewport y la barra se oculta mientras se escribe.
+(() => {
+  const vv = window.visualViewport; if (!vv) return;
+  const root = document.documentElement;
+  const typingEl = (el) => el && (el.tagName === 'TEXTAREA' || (el.tagName === 'INPUT' && !/^(checkbox|radio|range|button|submit|color|file)$/.test(el.type)));
+  const fix = () => {
+    const typing = typingEl(document.activeElement);
+    document.body.classList.toggle('typing', typing);
+    const gap = typing ? 0 : Math.round(window.innerHeight - vv.height - vv.offsetTop);
+    root.style.setProperty('--vv-gap', (gap > 0 && gap < 200 ? gap : 0) + 'px');
+  };
+  vv.addEventListener('resize', fix); vv.addEventListener('scroll', fix);
+  document.addEventListener('focusin', fix);
+  document.addEventListener('focusout', () => setTimeout(() => {
+    if (!typingEl(document.activeElement)) window.scrollTo(window.scrollX, window.scrollY);
+    fix(); setTimeout(fix, 350);
+  }, 60));
+  window.addEventListener('pageshow', fix);
+  fix();
+})();

@@ -549,3 +549,6 @@ details.credits summary { cursor: pointer; padding: 10px 0; min-height: 44px; di
 .lgerr { color: var(--bad-text); min-height: 18px; margin: 6px 0; text-align: left; }
 .codein { font-size: 28px; letter-spacing: .35em; text-align: center; font-variant-numeric: tabular-nums; font-stretch: 85%; }
 #sheetBox input[type=email] { font-size: 16px; }
+/* iOS 26: barra inferior tras cerrar el teclado */
+.bottomnav { bottom: var(--vv-gap, 0px); }
+@media not all and (min-width: 1000px) and (min-height: 560px) { body.typing .bottomnav { display: none; } }
