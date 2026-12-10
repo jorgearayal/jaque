@@ -136,9 +136,37 @@ function beep(freq, dur = 0.07, type = 'triangle', vol = 0.18) {
   } catch {}
 }
 function moveSound(m, chess) {
+  announceMove(m);
   if (chess.isCheck()) { beep(880, 0.1, 'square', 0.08); return; }
   if (m.captured) beep(260, 0.09, 'triangle', 0.25); else beep(520, 0.05, 'triangle', 0.18);
 }
+// ventanas emergentes: llevar el foco adentro al abrir y devolverlo al cerrar
+const MODAL_PREV = new Map();
+document.querySelectorAll('.modal').forEach((m) => new MutationObserver(() => {
+  const open = !m.classList.contains('hidden');
+  if (open && !MODAL_PREV.has(m)) {
+    MODAL_PREV.set(m, document.activeElement);
+    setTimeout(() => m.querySelector('.btn.primary:not(.hidden), button:not(.hidden), input, select')?.focus({ preventScroll: true }), 50);
+  } else if (!open && MODAL_PREV.has(m)) { const prev = MODAL_PREV.get(m); MODAL_PREV.delete(m); prev?.focus?.({ preventScroll: true }); }
+}).observe(m, { attributes: true, attributeFilter: ['class'] }));
+document.addEventListener('keydown', (e) => {
+  if (e.key !== 'Escape') return;
+  for (const id of ['sheetModal', 'openingSheet']) { const m = document.getElementById(id); if (m && !m.classList.contains('hidden')) { m.classList.add('hidden'); return; } }
+});
+// lector de pantalla: anuncia cada jugada («Negras: caballo f6, jaque»)
+const PIECE_ES = { K: 'rey', Q: 'dama', R: 'torre', B: 'alfil', N: 'caballo' };
+function sanToSpeech(san, color) {
+  let t;
+  if (san.startsWith('O-O-O')) t = 'enroque largo'; else if (san.startsWith('O-O')) t = 'enroque corto';
+  else {
+    const m = san.match(/^([KQRBN])?([a-h]?[1-8]?)(x)?([a-h][1-8])(=([QRBN]))?/);
+    if (!m) t = san;
+    else t = `${m[1] ? PIECE_ES[m[1]] : 'peón'}${m[3] ? ' captura en' : ''} ${m[4]}${m[6] ? ', corona ' + PIECE_ES[m[6]] : ''}`;
+  }
+  if (san.includes('#')) t += ', jaque mate'; else if (san.includes('+')) t += ', jaque';
+  return `${color === 'w' ? 'Blancas' : 'Negras'}: ${t}`;
+}
+function announceMove(m) { const el = $('#srMove'); if (el && m && m.san) el.textContent = sanToSpeech(m.san, m.color); }
 function vibrate(p) { if (!P.vibrate) return; try { navigator.vibrate && navigator.vibrate(p); } catch {} }
 
 function myName() { return loggedIn() && cloud.profile ? cloud.profile.username : state.name; }
@@ -159,9 +187,9 @@ function ratings() {
 function renderChips() {
   const r = ratings();
   const bc = tcCat(state.lastSetup.tc || '10+0');
-  $('#chipBot').textContent = `Bot ${catShort(bc).toLowerCase()} ${r.bot[bc].r}`;
+  $('#chipBot').textContent = `Vs bot ${catShort(bc).toLowerCase()} ${r.bot[bc].r}`;
   const c = tcCat(state.lastSetup.seekTc || '5+0');
-  $('#chipOnline').textContent = loggedIn() && r.online[c] ? `${catShort(c)} ${r.online[c].r}` : 'Sin cuenta';
+  $('#chipOnline').textContent = loggedIn() && r.online[c] ? `Online ${catShort(c).toLowerCase()} ${r.online[c].r}` : 'Sin cuenta';
 }
 
 function segment(el, options, current, onPick) {
@@ -217,6 +245,7 @@ function renderHome() {
   } else rc.classList.add('hidden');
 
   $('#nameInput').value = state.name;
+  $('#localName').classList.toggle('hidden', loggedIn());
   const li = loggedIn();
   $$('.needlogin').forEach((e) => e.classList.toggle('hidden', li || !cloud.enabled));
   $$('.whenlogin').forEach((e) => e.classList.toggle('hidden', !li));
@@ -378,6 +407,9 @@ function goTab(name) {
   $$('.tab').forEach((t) => t.classList.toggle('active', t === tab));
   $$('.mesub button').forEach((x) => x.classList.toggle('on', x.dataset.open === name));
   document.querySelector('.tabs-body')?.scrollTo?.(0, 0);
+  const onlineCtx = parent === 'online' || parent === 'friends';
+  $('#chipBot').classList.toggle('hidden', onlineCtx);
+  $('#chipOnline').classList.toggle('hidden', !onlineCtx);
   TAB_HOOKS[name]?.();
 }
 $$('.bottomnav button').forEach((b) => b.onclick = () => {
@@ -1592,7 +1624,7 @@ function pzSession(kind, list) {
         return;
       }
       const d = await recordPuzzle(p, ok);
-      $('#pzInfo').innerHTML = `Problema ${p.r} · tu rating ${pzRating().r} ${d ? `<b style="color:${d > 0 ? 'var(--good)' : 'var(--bad)'}">${d > 0 ? '+' : ''}${d}</b>` : ''}`;
+      $('#pzInfo').innerHTML = `Problema ${p.r} · tu rating ${pzRating().r} ${d ? `<b style="color:${d > 0 ? 'var(--good)' : 'var(--bad-text)'}">${d > 0 ? '+' : ''}${d}</b>` : ''}`;
     });
     PZ.renderBar = () => {
       const bar = $('#pzBar'); if (!bar) return;
@@ -1919,13 +1951,17 @@ async function renderTourList() {
   try { rows = await rpc('my_tournaments'); } catch (e) { $('#tourList').textContent = errMsg(e); return; }
   const off = rows[0] ? Date.parse(rows[0].server_now) - Date.now() : 0;
   if (!rows.length) { $('#tourList').innerHTML = 'Crea una arena en vivo o una liga por correspondencia e invita a tus amigos.'; return; }
-  $('#tourList').innerHTML = rows.map((t) => {
+  const live = rows.filter((t) => t.status !== 'finished'), done = rows.filter((t) => t.status === 'finished');
+  const showDone = !!state.lastSetup.showDoneTours;
+  const list = showDone ? rows : live;
+  $('#tourList').innerHTML = (list.length ? '' : '<div>No hay torneos activos. Crea uno e invita a tus amigos.</div>') + list.map((t) => {
     const mins = Math.round((Date.parse(t.starts_at) - Date.now() - off) / 60000);
     const badge = t.status === 'running' ? '<span class="tbadge run">en curso</span>' : t.status === 'scheduled'
       ? `<span class="tbadge soon">${mins <= 0 ? 'por empezar' : mins < 120 ? `en ${mins} min` : new Date(t.starts_at).toLocaleString('es-CL', { weekday: 'short', hour: '2-digit', minute: '2-digit' })}</span>` : '<span class="tbadge">terminado</span>';
     return `<div class="tourrow" data-tour="${t.id}"><span class="lm"><b>${esc(t.name)}</b>
       <small>${t.kind === 'arena' ? `Arena ${t.tc}` : `Liga · ${tcLabel(t.tc)}`} · ${t.players} jugador${t.players === 1 ? '' : 'es'} · de @${esc(t.created_by_name)}${t.joined ? '' : ' · <b style="color:var(--accent)">te invitaron</b>'}</small></span>${badge}</div>`;
-  }).join('');
+  }).join('') + (done.length ? `<button class="linkbtn" id="toggleDoneTours">${showDone ? 'Ocultar terminados' : `Ver terminados (${done.length})`}</button>` : '');
+  const tg = $('#toggleDoneTours'); if (tg) tg.onclick = (e) => { e.stopPropagation(); state.lastSetup.showDoneTours = !showDone; save(); renderTourList(); };
 }
 $('#tourList').onclick = (e) => { const r = e.target.closest('[data-tour]'); if (r) openTournament(r.dataset.tour); };
 const _onlineHook = TAB_HOOKS.online;
@@ -2364,7 +2400,7 @@ function renderFriends(list) {
   if (inc.length) h += '<div class="list-title">Solicitudes</div>' + inc.map((f) => `<div class="litem turn"><div class="grow"><b>@${esc(f.username)}</b><div class="small muted">${friendRatings(f)}</div></div>
     <button class="btn small primary" data-facc="${f.id}">Aceptar</button><button class="btn small ghost" data-fdec="${f.id}">✕</button><button class="btn small ghost" data-block="${f.id}" data-bname="${esc(f.username)}" title="Bloquear">🚫</button></div>`).join('');
   h += '<div class="list-title">Amigos</div>' + (acc.length ? acc.map((f) => `<div class="litem"><div class="grow"><b>@${esc(f.username)}</b><div class="small muted">${friendRatings(f)} · ${f.on_games} partidas</div></div>
-    <button class="btn small primary" data-chal="${esc(f.username)}">Desafiar</button><button class="btn small ghost" data-frem="${f.id}" title="Eliminar">✕</button></div>`).join('') : '<div class="empty">Agrega a tus amigos por su nombre de usuario.</div>');
+    <button class="btn small primary" data-chal="${esc(f.username)}">Desafiar</button><button class="btn small ghost fremx" data-frem="${f.id}" data-fname="${esc(f.username)}" title="Eliminar amigo" aria-label="Eliminar a @${esc(f.username)} de tus amigos">⋯</button></div>`).join('') : '<div class="empty">Agrega a tus amigos por su nombre de usuario.</div>');
   if (pend.length) h += '<div class="list-title">Enviadas</div>' + pend.map((f) => `<div class="litem"><div class="grow"><b>@${esc(f.username)}</b><div class="small muted">pendiente</div></div><button class="btn small ghost" data-frem="${f.id}">Cancelar</button></div>`).join('');
   $('#friendItems').innerHTML = h + '<div id="blockList"></div>';
   renderChallengeTargets();
@@ -2391,7 +2427,7 @@ $('#friendItems').onclick = async (e) => {
   try {
     if (a) await rpc('respond_friend_request', { p_other: a.dataset.facc, p_accept: true });
     if (d) await rpc('respond_friend_request', { p_other: d.dataset.fdec, p_accept: false });
-    if (r) { if (!confirm('¿Eliminar de tus amigos?')) return; await rpc('remove_friend', { p_other: r.dataset.frem }); }
+    if (r) { if (!confirm(r.dataset.fname ? `¿Eliminar a @${r.dataset.fname} de tus amigos? Tendrán que volver a enviarse solicitud.` : '¿Cancelar la solicitud?')) return; await rpc('remove_friend', { p_other: r.dataset.frem }); }
     if (c) { goTab('online'); renderChallengeTargets(c.dataset.chal); $('#createCh').scrollIntoView({ block: 'center' }); return; }
     refreshInbox();
   } catch (err) { toast(errMsg(err)); }

@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self' blob:; connect-src 'self' https://lxblxsjipcfsuzufhcqd.supabase.co wss://lxblxsjipcfsuzufhcqd.supabase.co https://*.ingest.us.sentry.io https://api.chess.com https://lichess.org http://127.0.0.1:54321; img-src 'self' data: blob: https://*.googleusercontent.com; style-src 'self' 'unsafe-inline'; font-src 'self' data:; object-src 'none'; base-uri 'self'; form-action 'self'; manifest-src 'self'">
 <meta name="referrer" content="strict-origin-when-cross-origin">
-<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Jaque</title>
 <meta name="theme-color" content="#1b1714">
 <meta name="apple-mobile-web-app-capable" content="yes">
@@ -33,6 +33,11 @@
         <div><b>Partida en curso</b><div class="muted" id="resumeInfo"></div></div>
         <button class="btn primary" id="resumeBtn">Continuar</button>
       </div>
+      <div class="modes">
+        <button class="mode" id="twoPlayersBtn"><span class="hi" aria-hidden="true">👥</span><b>Dos jugadores</b></button>
+        <button class="mode" id="variantsBtn"><span class="hi" aria-hidden="true">🎲</span><b>Variantes</b></button>
+        <button class="mode" id="blindBtn"><span class="hi" aria-hidden="true">🙈</span><b>A ciegas</b></button>
+      </div>
       <h2>Contra el computador</h2>
       <label class="lbl">Nivel</label>
       <div class="levels" id="levels"></div>
@@ -46,11 +51,6 @@
       <label class="lbl">Reloj</label>
       <div id="tcSeg"></div>
       <button class="btn primary big" id="startBot">Jugar</button>
-      <div class="hub" style="margin-top:18px">
-        <button class="hubcard" id="twoPlayersBtn"><span class="hi">👥</span><b>Dos jugadores</b><small>Cara a cara en este teléfono</small></button>
-        <button class="hubcard" id="blindBtn"><span class="hi">🙈</span><b>A ciegas</b><small>Contra el bot sin ver las piezas</small></button>
-        <button class="hubcard wide" id="variantsBtn"><span class="hi">🎲</span><b>Variantes</b><small>Chess960, Rey de la colina y Tres jaques</small></button>
-      </div>
     </div>
 
     <!-- Online -->
@@ -59,10 +59,8 @@
         <p class="muted small">Entra con Google para desafiar amigos, jugar por correspondencia y tener tu rating en la nube.</p>
         <button class="btn primary big loginBtn">Entrar con Google</button></div>
       <div class="whenlogin">
-        <div class="card" id="tourCard">
-          <div class="row between"><h3 style="margin:0">Torneos entre amigos</h3><button class="btn small primary" id="newTour">+ Crear</button></div>
-          <div id="tourList" class="muted small" style="margin-top:8px">Cargando…</div>
-        </div>
+        <div id="activeGames"></div>
+        <div id="incomingCh"></div>
         <div class="card" id="seekCard">
           <h3>Buscar rival</h3>
           <div class="seg" id="seekVar" style="margin-bottom:8px"><button data-v="std">Ajedrez normal</button><button data-v="960">Chess960</button></div>
@@ -70,11 +68,9 @@
           <div class="muted small" id="seekInfo" style="margin-top:8px"></div>
           <button class="btn primary big" id="seekBtn">Buscar partida</button>
         </div>
-        <div id="activeGames"></div>
-        <div id="incomingCh"></div>
         <div class="card">
           <h3>Nuevo desafío</h3>
-          <label class="lbl">Rival</label>
+          <label class="lbl" for="chTo">Rival</label>
           <select id="chTo"></select>
           <label class="lbl">Ritmo</label>
           <div id="tcSegOnline"></div>
@@ -90,7 +86,11 @@
         <div id="outgoingCh"></div>
         <div class="card">
           <h3>Unirme con código</h3>
-          <div class="row"><input id="joinCode" maxlength="6" placeholder="Código (6 letras)" autocapitalize="characters" autocomplete="off"><button class="btn" id="joinBtn">Unirme</button></div>
+          <div class="row"><input id="joinCode" aria-label="Código del desafío" maxlength="6" placeholder="Código (6 letras)" autocapitalize="characters" autocomplete="off"><button class="btn" id="joinBtn">Unirme</button></div>
+        </div>
+        <div class="card" id="tourCard">
+          <div class="row between"><h3 style="margin:0">Torneos entre amigos</h3><button class="btn small primary" id="newTour">+ Crear</button></div>
+          <div id="tourList" class="muted small" style="margin-top:8px">Cargando…</div>
         </div>
       </div>
     </div>
@@ -104,7 +104,7 @@
         <div class="card hidden" id="liveCard"><h3 style="margin:0 0 6px">🔴 En vivo ahora</h3><div id="liveList"></div></div>
         <div class="seg" id="friendsSeg"><button data-v="list">Amigos</button><button data-v="rank">Ranking</button></div>
         <div id="friendsList">
-          <div class="row"><input id="addFriend" placeholder="Nombre de usuario" autocomplete="off" autocapitalize="off"><button class="btn" id="addFriendBtn">Agregar</button></div>
+          <div class="row"><input id="addFriend" aria-label="Nombre de usuario del amigo" placeholder="Nombre de usuario" autocomplete="off" autocapitalize="off"><button class="btn" id="addFriendBtn">Agregar</button></div>
           <div id="friendItems"></div>
         </div>
         <div id="friendsRank" class="hidden"></div>
@@ -137,7 +137,7 @@
       <div id="famHome">
         <button class="btn ghost small back" data-open="train">‹ Entrenar</button>
         <h2>Partidas de maestros</h2>
-        <input id="famSearch" placeholder="Buscar jugador, apertura o torneo" autocomplete="off">
+        <input id="famSearch" aria-label="Buscar partidas de maestros" placeholder="Buscar jugador, apertura o torneo" autocomplete="off">
         <div id="famResults"></div>
         <div id="famCols"></div>
       </div>
@@ -153,25 +153,25 @@
 
     <!-- Yo: historial -->
     <div class="tab" id="tab-history" data-parent="me">
-      <div class="seg mesub"><button data-open="profile">Perfil</button><button data-open="history">Historial</button><button data-open="report">Informe</button><button data-open="achievements">Logros</button><button data-open="settings" title="Ajustes">⚙</button></div>
+      <div class="seg mesub"><button data-open="profile">Perfil</button><button data-open="history">Historial</button><button data-open="report">Informe</button><button data-open="achievements">Logros</button><button data-open="settings" title="Ajustes" aria-label="Ajustes">⚙</button></div>
       <div class="row between"><h2>Historial</h2><button class="btn small" id="exportAll">Exportar PGN</button></div>
       <div id="historyList"></div>
     </div>
 
     <!-- Yo: informe y logros -->
-    <div class="tab" id="tab-report" data-parent="me"><div class="seg mesub"><button data-open="profile">Perfil</button><button data-open="history">Historial</button><button data-open="report">Informe</button><button data-open="achievements">Logros</button><button data-open="settings" title="Ajustes">⚙</button></div><div id="reportBody"></div></div>
-    <div class="tab" id="tab-achievements" data-parent="me"><div class="seg mesub"><button data-open="profile">Perfil</button><button data-open="history">Historial</button><button data-open="report">Informe</button><button data-open="achievements">Logros</button><button data-open="settings" title="Ajustes">⚙</button></div><div id="achBody"></div></div>
+    <div class="tab" id="tab-report" data-parent="me"><div class="seg mesub"><button data-open="profile">Perfil</button><button data-open="history">Historial</button><button data-open="report">Informe</button><button data-open="achievements">Logros</button><button data-open="settings" title="Ajustes" aria-label="Ajustes">⚙</button></div><div id="reportBody"></div></div>
+    <div class="tab" id="tab-achievements" data-parent="me"><div class="seg mesub"><button data-open="profile">Perfil</button><button data-open="history">Historial</button><button data-open="report">Informe</button><button data-open="achievements">Logros</button><button data-open="settings" title="Ajustes" aria-label="Ajustes">⚙</button></div><div id="achBody"></div></div>
 
     <!-- Yo: ajustes -->
-    <div class="tab" id="tab-settings" data-parent="me"><div class="seg mesub"><button data-open="profile">Perfil</button><button data-open="history">Historial</button><button data-open="report">Informe</button><button data-open="achievements">Logros</button><button data-open="settings" title="Ajustes">⚙</button></div><h2>Ajustes</h2><div id="settingsBody"></div></div>
+    <div class="tab" id="tab-settings" data-parent="me"><div class="seg mesub"><button data-open="profile">Perfil</button><button data-open="history">Historial</button><button data-open="report">Informe</button><button data-open="achievements">Logros</button><button data-open="settings" title="Ajustes" aria-label="Ajustes">⚙</button></div><h2>Ajustes</h2><div id="settingsBody"></div></div>
 
     <!-- Yo: perfil -->
     <div class="tab" id="tab-profile" data-parent="me">
-      <div class="seg mesub"><button data-open="profile">Perfil</button><button data-open="history">Historial</button><button data-open="report">Informe</button><button data-open="achievements">Logros</button><button data-open="settings" title="Ajustes">⚙</button></div>
+      <div class="seg mesub"><button data-open="profile">Perfil</button><button data-open="history">Historial</button><button data-open="report">Informe</button><button data-open="achievements">Logros</button><button data-open="settings" title="Ajustes" aria-label="Ajustes">⚙</button></div>
       <h2>Perfil</h2>
       <div class="card account" id="accountCard"></div>
-      <label class="lbl">Tu nombre en este teléfono (sin cuenta)</label>
-      <input id="nameInput" maxlength="20">
+      <div id="localName"><label class="lbl" for="nameInput">Tu nombre en este teléfono (sin cuenta)</label>
+      <input id="nameInput" maxlength="20"></div>
       <div class="stats" id="stats"></div>
       <button class="btn ghost danger" id="resetData">Borrar datos de este teléfono</button>
       <p class="muted small credits">Motor: Stockfish 19 (GPLv3, vía stockfish.js). Tablero: chessground de lichess (GPLv3) y piezas cburnett (CC BY-SA 3.0). Reglas: chess.js. Nombres de aperturas: lichess chess-openings (CC0). Partidas de torneos modernos: transmisiones de lichess.org (CC BY-SA 4.0); partidas clásicas de dominio público. Nube: Supabase. <a href="privacidad.html" style="color:var(--accent)">Privacidad</a>.</p>
@@ -283,7 +283,7 @@
 </section>
 
 <!-- Modal fin de partida -->
-<div class="modal hidden" id="endModal">
+<div class="modal hidden" id="endModal" role="dialog" aria-modal="true" aria-labelledby="endTitle">
   <div class="sheet">
     <div class="endtitle" id="endTitle"></div>
     <div class="muted small hidden" id="endRematchInfo"></div>
@@ -299,17 +299,18 @@
   </div>
 </div>
 
-<div class="modal hidden" id="openingSheet">
+<div class="modal hidden" id="openingSheet" role="dialog" aria-modal="true" aria-labelledby="opTitle">
   <div class="sheet tall">
     <div class="sheethead"><button class="btn ghost small" id="opBack">‹</button><b id="opTitle">Apertura del bot</b><button class="btn ghost small" id="opClose">✕</button></div>
-    <input id="opSearch" placeholder="Buscar: siciliana, najdorf, londres, C50…" autocomplete="off">
+    <input id="opSearch" aria-label="Buscar apertura" placeholder="Buscar: siciliana, najdorf, londres, C50…" autocomplete="off">
     <div class="oplist" id="opList"></div>
   </div>
 </div>
 
-<div class="modal hidden" id="sheetModal"><div class="sheet" id="sheetBox" style="text-align:left"></div></div>
+<div class="modal hidden" id="sheetModal" role="dialog" aria-modal="true"><div class="sheet" id="sheetBox" style="text-align:left"></div></div>
 
-<div class="toast hidden" id="toast"></div>
+<div class="toast hidden" id="toast" role="status" aria-live="polite"></div>
+<div class="sr-only" id="srMove" aria-live="polite"></div>
 
 <script src="vendor/sentry.min.js"></script>
 <script src="js/monitor.js"></script>
