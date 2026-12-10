@@ -1525,6 +1525,108 @@ async function renderCourses() {
   if (all) all.onclick = () => courseSession(list.flatMap((co) => co.lines.map((l, i) => ({ co, i })).filter((x) => lineState(co.id, x.i)?.due <= Date.now())), false, renderCourses);
 }
 TAB_HOOKS.courses = renderCourses;
+
+// ================================================================ Mi repertorio
+// Arma tu repertorio de aperturas desde tus propias partidas (importadas + jugadas) y lo entrena con repetición espaciada.
+const REP_DEPTH = 12, REP_MIN = 2, REP_MAX_LINES = 10;
+state.rep ||= {};        // { w:{lines,at}, b:{lines,at} }
+state.repSig ||= {};     // { 'rep-w':[sig…] } firmas del último armado (para conservar la repetición)
+const repScoreOf = (g) => g.result === '1/2-1/2' ? 0.5 : ((g.result === '1-0') === (g.myColor === 'w') ? 1 : 0);
+function repUci(sans) { const c = new Chess(); const u = []; for (const s of sans) { let m; try { m = c.move(s); } catch { break; } u.push(m.from + m.to + (m.promotion || '')); } return u; }
+function repTree(games, color) {
+  const root = { count: 0, ch: new Map(), w: 0, d: 0, l: 0 };
+  for (const g of games) {
+    if (g.myColor !== color || !g.sans || g.sans.length < 5 || g.variant) continue;
+    const sc = repScoreOf(g); root.count++;
+    let node = root;
+    for (let i = 0; i < Math.min(g.sans.length, REP_DEPTH); i++) {
+      let c = node.ch.get(g.sans[i]); if (!c) { c = { count: 0, ch: new Map(), w: 0, d: 0, l: 0, op: {} }; node.ch.set(g.sans[i], c); }
+      c.count++; if (sc === 1) c.w++; else if (sc === 0.5) c.d++; else c.l++;
+      if (g.opening) c.op[g.opening] = (c.op[g.opening] || 0) + 1;
+      node = c;
+    }
+  }
+  return root;
+}
+function repExtract(root, color) {
+  const out = [];
+  const emit = (path, node) => { if (path.length >= 5) out.push({ path: path.slice(), node }); };
+  (function walk(node, path, ply) {
+    if (path.length >= REP_DEPTH || node.ch.size === 0) return emit(path, node);
+    const mover = ply % 2 === 0 ? 'w' : 'b';
+    let kids = [...node.ch.entries()].sort((a, b) => b[1].count - a[1].count);
+    kids = kids.filter(([, c]) => c.count >= Math.max(REP_MIN, node.count * (mover === color ? 0.35 : 0.25))).slice(0, 2);
+    const strong = kids.filter(([, c]) => c.count >= REP_MIN);
+    if (!strong.length) return emit(path, node);
+    for (const [san, c] of strong) walk(c, [...path, san], ply + 1);
+  })(root, [], 0);
+  const seen = new Set();
+  return out
+    .filter((x) => { const s = x.path.join(' '); if (seen.has(s)) return false; seen.add(s); return true; })
+    .sort((a, b) => b.node.count - a.node.count)
+    .slice(0, REP_MAX_LINES);
+}
+async function buildRepertoire(color) {
+  const games = (await myGamesForMistakes()).filter((g) => g.result && g.sans?.length >= 5);
+  const raw = repExtract(repTree(games, color), color);
+  const lines = [];
+  for (const { path, node } of raw) {
+    const op = Object.entries(node.op || {}).sort((a, b) => b[1] - a[1])[0];
+    let name = op ? op[0] : null;
+    if (!name) { const cl = await classify(path).catch(() => null); name = cl ? cl.name : 'Línea propia'; }
+    lines.push({ name, sans: path, moves: repUci(path), notes: path.map(() => ''), sig: path.join(' '),
+      n: node.count, w: node.w, d: node.d, l: node.l });
+  }
+  // conservar la repetición espaciada por firma de línea, aunque cambie el orden
+  const cid = 'rep-' + color, oldSig = state.repSig[cid] || [], oldSrs = state.courses[cid] || {}, newSrs = {};
+  lines.forEach((ln, i) => { const j = oldSig.indexOf(ln.sig); if (j >= 0 && oldSrs[j]) newSrs[i] = oldSrs[j]; });
+  state.courses[cid] = newSrs; state.repSig[cid] = lines.map((l) => l.sig);
+  state.rep[color] = { lines, at: Date.now() }; save();
+  return lines;
+}
+function repCo(color) { return { id: 'rep-' + color, color, name: `Mi repertorio · ${color === 'w' ? 'blancas' : 'negras'}`, lines: state.rep[color]?.lines || [] }; }
+async function renderRepertoire() {
+  const el = $('#repBody');
+  const color = (state.lastSetup.repColor ||= 'w');
+  const seg = `<div class="seg" id="repColor"><button data-v="w">Blancas</button><button data-v="b">Negras</button></div>`;
+  el.innerHTML = `<h2 style="margin-bottom:2px">Mi repertorio</h2><p class="muted small" style="margin-top:0">Armado desde tus partidas importadas y jugadas.</p>${seg}<div id="repInner" class="muted small" style="margin-top:12px">Analizando tus partidas…</div>`;
+  bindSeg($('#repColor'), color, (v) => { state.lastSetup.repColor = v; save(); renderRepertoire(); });
+  let lines = state.rep[color]?.lines;
+  if (!lines || Date.now() - (state.rep[color]?.at || 0) > 6 * 3600e3) { try { lines = await buildRepertoire(color); } catch (e) { lines = lines || []; } }
+  drawRepertoire(color, lines);
+}
+function drawRepertoire(color, lines) {
+  const inner = $('#repInner'); if (!inner) return;
+  const cid = 'rep-' + color, now = Date.now();
+  if (!lines.length) {
+    inner.innerHTML = `<div class="empty">Aún no tengo suficientes partidas tuyas con ${color === 'w' ? 'blancas' : 'negras'} para armar tu repertorio. Importa tus partidas de chess.com o Lichess y vuelve.</div>
+      <button class="btn primary" id="repImport" style="margin-top:12px">Importar partidas</button>`;
+    $('#repImport').onclick = openImport; return;
+  }
+  const due = lines.filter((_, i) => { const s = lineState(cid, i); return s && s.due <= now; }).length;
+  const neue = lines.filter((_, i) => !lineState(cid, i)).length;
+  const scoreBar = (w, d, l) => { const t = w + d + l || 1; return `<div class="repbar"><i style="width:${w / t * 100}%" class="w"></i><i style="width:${d / t * 100}%" class="d"></i><i style="width:${l / t * 100}%" class="l"></i></div>`; };
+  inner.innerHTML = `
+    <div class="row gap" style="margin-bottom:6px">${neue ? `<button class="btn primary" id="repLearnNext">Aprender una línea nueva</button>` : ''}${due ? `<button class="btn${neue ? '' : ' primary'}" id="repReview">Repasar (${due})</button>` : ''}<button class="btn ghost small" id="repRebuild">Actualizar</button></div>
+    <div class="clines">${lines.map((ln, i) => { const st = lineState(cid, i); const t = ln.n || 1;
+      return `<div class="cline" data-i="${i}"><div style="flex:1;min-width:0"><b>${esc(ln.name)}</b>
+        <div class="muted small">${ln.sans.slice(0, 8).map((x, k) => (k % 2 === 0 ? `${k / 2 + 1}.` : '') + fig(x)).join(' ')}${ln.sans.length > 8 ? '…' : ''}</div>
+        <div class="repmeta">${ln.n} partida${ln.n === 1 ? '' : 's'} · ${Math.round(ln.w / t * 100)}%${scoreBar(ln.w, ln.d, ln.l)}</div>${dueLabel(st)}</div>
+        <div class="cbtns"><button class="btn small" data-rlearn="${i}">${st ? 'Ver' : 'Aprender'}</button>${st ? `<button class="btn small" data-rrev="${i}">Repasar</button>` : ''}</div></div>`; }).join('')}</div>
+    <p class="muted small">Tu repertorio son las jugadas que más repites. Practícalas hasta que te salgan de memoria.</p>`;
+  const co = repCo(color), back = () => renderRepertoire();
+  const nextNew = lines.findIndex((_, i) => !lineState(cid, i));
+  $('#repLearnNext') && ($('#repLearnNext').onclick = () => courseSession([{ co, i: nextNew }], true, back));
+  $('#repReview') && ($('#repReview').onclick = () => courseSession(lines.map((_, i) => ({ co, i })).filter((x) => { const s = lineState(cid, x.i); return s && s.due <= now; }), false, back));
+  $('#repRebuild').onclick = async () => { inner.innerHTML = '<div class="muted small">Actualizando…</div>'; drawRepertoire(color, await buildRepertoire(color)); };
+  inner.querySelector('.clines').onclick = (e) => {
+    const b = e.target.closest('button'); if (!b) return;
+    if (b.dataset.rlearn != null) courseSession([{ co, i: +b.dataset.rlearn }], true, back);
+    if (b.dataset.rrev != null) courseSession([{ co, i: +b.dataset.rrev }], false, back);
+  };
+}
+TAB_HOOKS.repertoire = renderRepertoire;
+
 TAB_HOOKS.train = async () => {
   const set = (id, txt, hot) => { const el = $('#' + id); if (el) { el.textContent = txt; el.classList.toggle('hot', !!hot); } };
   const streak = pzStreak(), today = state.pz.days.includes(todayKey());
@@ -1534,6 +1636,9 @@ TAB_HOOKS.train = async () => {
   const now = Date.now();
   const mist = mistakesFrom(state.games.filter((g) => g.analysis && !g.variant)).filter((x) => { const st = state.mist?.[x.key]; return !st || !st.ok || (st.due && st.due <= now); }).length;
   set('hubMistakes', mist ? `${mist} por repasar` : '', mist);
+  let repDue = 0, repN = 0;
+  for (const c of ['w', 'b']) { const r = state.rep[c]; if (!r) continue; repN += r.lines.length; const cid = 'rep-' + c; repDue += r.lines.filter((_, i) => { const s = lineState(cid, i); return s && s.due <= now; }).length; }
+  set('hubRep', repDue ? `${repDue} por repasar` : repN ? `${repN} líneas` : '', repDue);
   const list = await loadCourses().catch(() => null); if (!list) return;
   let due = 0, learned = 0; for (const co of list) { const st = courseStats(co); due += st.due; learned += st.learned; }
   set('hubCourses', due ? `${due} por repasar` : learned ? `${learned} aprendidas` : '', due);
