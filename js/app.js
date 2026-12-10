@@ -281,6 +281,7 @@ function renderHome() {
   renderAccount();
   renderStats();
   renderHistory();
+  renderPlayExtras();
 }
 
 // ---------------------------------------------------------------- estadísticas por ritmo
@@ -3331,6 +3332,7 @@ $('#anaBack').onclick = () => {
   else if (A && A.from === 'famous') { show('home'); goTab('masters'); }
   else if (A && A.from === 'mistakes') { show('home'); goTab('mistakes'); }
   else if (A && A.from === 'analyze') { show('home'); goTab('analyze'); }
+  else if (A && A.from === 'home') { renderHome(); goTab('play'); show('home'); }
   else if (A && A.from === 'tournament') { show('home'); if (LAST_TOUR) openTournament(LAST_TOUR); else goTab('online'); }
   else { renderHome(); goTab('history'); show('home'); }
 };
@@ -3656,7 +3658,48 @@ function renderPlayBoard() {
   requestAnimationFrame(() => { try { playCg.redrawAll(); } catch {} });
 }
 $('#colorSeg').addEventListener('click', () => setTimeout(renderPlayBoard, 0));
-TAB_HOOKS.play = () => { toggleBotSetup(isDesktop());  renderPlayBoard(); };
+function fmtWhen(ts) {
+  const diff = Date.now() - ts;
+  const h = diff / 3.6e6;
+  if (h < 1) return 'hace un rato';
+  if (h < 24) return `hace ${Math.round(h)} h`;
+  const d = Math.round(h / 24);
+  if (d === 1) return 'ayer';
+  if (d < 7) return `hace ${d} días`;
+  return new Date(ts).toLocaleDateString('es-CL', { day: 'numeric', month: 'short' }).replace('.', '');
+}
+// Inicio como hub: contenido real y accionable. No inventa nada: cada sección
+// aparece solo si hay datos (pendientes de hoy / una última partida).
+function renderPlayExtras() {
+  const now = Date.now();
+  const today = $('#playToday'); const last = $('#playLast');
+  if (!today || !last) return;
+  const items = [];
+  if (!state.pz.days.includes(todayKey())) items.push({ ic: 'puzzle', open: 'puzzles', t: 'Problema del día', s: 'Resuélvelo' });
+  const mist = mistakesFrom(state.games.filter((g) => g.analysis && !g.variant)).filter((x) => { const st = state.mist?.[x.key]; return !st || !st.ok || (st.due && st.due <= now); }).length;
+  if (mist) items.push({ ic: 'crosshair', open: 'mistakes', t: 'Mis errores', s: `${mist} por repasar` });
+  let repDue = 0;
+  for (const c of ['w', 'b']) { const r = state.rep[c]; if (!r) continue; const cid = 'rep-' + c; repDue += r.lines.filter((_, i) => { const s = lineState(cid, i); return s && s.due <= now; }).length; }
+  if (repDue) items.push({ ic: 'target', open: 'repertoire', t: 'Mi repertorio', s: `${repDue} por repasar` });
+  if (items.length) {
+    today.classList.remove('hidden');
+    today.innerHTML = '<div class="hub-h">Para hoy</div>' + items.map((it) =>
+      `<button class="trow mini" data-open="${it.open}">${ico(it.ic)}<span class="tbody"><span class="tt2">${it.t}</span></span><span class="ts hot">${it.s}</span></button>`).join('');
+  } else { today.classList.add('hidden'); today.innerHTML = ''; }
+
+  const g = state.games.find((x) => !x.practice && x.date) || null;
+  if (g) {
+    const rc = resultCode(g);
+    const word = { W: 'Ganaste', L: 'Perdiste', D: 'Tablas' }[rc];
+    const who = g.mode === 'local' ? `${esc(g.names.w)} – ${esc(g.names.b)}`
+      : `${word} vs ${esc(g.opp?.name || 'rival')}${g.opp?.rating ? ' (' + g.opp.rating + ')' : ''}`;
+    last.classList.remove('hidden');
+    last.innerHTML = `<div class="hub-h">Tu última partida</div>
+      <button class="trow mini lastgame" id="lastGameRow"><div class="hres ${rc}">${{ W: 'G', L: 'P', D: '½' }[rc]}</div><span class="tbody"><span class="tt2">${who}</span><span class="tsub">${tcLabel(g.tc)} · ${fmtWhen(g.date)}</span></span><span class="ts chev" aria-hidden="true">›</span></button>`;
+    $('#lastGameRow').onclick = () => openAnalysis(g, 'home');
+  } else { last.classList.add('hidden'); last.innerHTML = ''; }
+}
+TAB_HOOKS.play = () => { toggleBotSetup(isDesktop());  renderPlayBoard(); renderPlayExtras(); };
 if (isDesktop()) { toggleBotSetup(true); renderPlayBoard(); }
 matchMedia('(min-width:1000px) and (min-height:560px)').addEventListener?.('change', () => { toggleBotSetup(isDesktop()); renderPlayBoard(); });
 

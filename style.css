@@ -775,3 +775,12 @@ details.credits summary { cursor: pointer; padding: 10px 0; min-height: 44px; di
 .trend.up { color: var(--good); }
 .trend.down { color: var(--bad-text); }
 .stat .big .trend { font-size: 16px; margin-left: 10px; vertical-align: middle; }
+
+/* ================= Inicio como hub: secciones de contenido (Marcador) ================= */
+.hub-h { font-stretch: 80%; font-weight: 800; font-size: 17px; letter-spacing: -.01em; color: var(--text); margin: 18px 0 2px; }
+.hublist { display: flex; flex-direction: column; }
+.trow.mini { min-height: 56px; }
+.trow.mini .tt2 { font-stretch: 80%; font-weight: 750; font-size: 17px; line-height: 1.15; }
+.trow.mini .ic { width: 22px; height: 22px; }
+.trow.lastgame { grid-template-columns: 34px 1fr auto; }
+.trow.lastgame .hres { width: 30px; height: 30px; display: inline-flex; align-items: center; justify-content: center; border-radius: 7px; font-size: 14px; font-weight: 800; }
