@@ -666,3 +666,6 @@ details.credits summary { cursor: pointer; padding: 10px 0; min-height: 44px; di
 .repbar i { display: block; height: 100%; }
 .repbar i.w { background: var(--good); } .repbar i.d { background: var(--muted); } .repbar i.l { background: var(--bad); }
 .cline { align-items: flex-start; }
+/* estadísticas de aperturas */
+.opstats .oprow2 { padding: 11px 0; border-bottom: 1px solid var(--line); }
+.opstats .oprow2:last-child { border-bottom: 0; }

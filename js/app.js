@@ -1600,6 +1600,23 @@ function repDeviations(games, color, main) {
   }
   return [...dev.values()].filter((e) => e.n >= REP_MIN).sort((a, b) => (b.losses - a.losses) || (b.n - a.n)).slice(0, 6);
 }
+// estadísticas de aperturas, calculadas solo con tus propias partidas
+function openingStats(games, color) {
+  const byOp = new Map(); let W = 0, D = 0, L = 0, oppSum = 0, oppN = 0;
+  for (const g of games) {
+    if (g.myColor !== color || !g.sans || g.variant) continue;
+    const sc = repScoreOf(g);
+    if (sc === 1) W++; else if (sc === 0.5) D++; else L++;
+    const opp = g.opp?.rating || (color === 'w' ? g.black_rating : g.white_rating);
+    if (opp) { oppSum += opp; oppN++; }
+    const fam = (g.opening || 'Sin clasificar').split(':')[0].trim();
+    let e = byOp.get(fam); if (!e) { e = { fam, n: 0, w: 0, d: 0, l: 0 }; byOp.set(fam, e); }
+    e.n++; if (sc === 1) e.w++; else if (sc === 0.5) e.d++; else e.l++;
+  }
+  const total = W + D + L;
+  const ops = [...byOp.values()].map((o) => ({ ...o, pct: Math.round((o.w + o.d * 0.5) / o.n * 100) })).sort((a, b) => b.n - a.n);
+  return { total, W, D, L, pct: total ? Math.round((W + D * 0.5) / total * 100) : 0, ops, avgOpp: oppN ? Math.round(oppSum / oppN) : null };
+}
 async function buildRepertoire(color) {
   const games = (await myGamesForMistakes()).filter((g) => g.result && g.sans?.length >= 5);
   const tree = repTree(games, color);
@@ -1615,11 +1632,12 @@ async function buildRepertoire(color) {
   // desviaciones
   const dev = repDeviations(games, color, repMainMap(tree, color));
   for (const e of dev) { const cl = await classify(e.path).catch(() => null); e.name = cl ? cl.name : 'Apertura'; e.topPlayed = Object.entries(e.played).sort((a, b) => b[1] - a[1])[0][0]; }
+  const stats = openingStats(games, color);
   // conservar la repetición espaciada por firma de línea, aunque cambie el orden
   const cid = 'rep-' + color, oldSig = state.repSig[cid] || [], oldSrs = state.courses[cid] || {}, newSrs = {};
   lines.forEach((ln, i) => { const j = oldSig.indexOf(ln.sig); if (j >= 0 && oldSrs[j]) newSrs[i] = oldSrs[j]; });
   state.courses[cid] = newSrs; state.repSig[cid] = lines.map((l) => l.sig);
-  state.rep[color] = { lines, dev, at: Date.now() }; save();
+  state.rep[color] = { lines, dev, stats, at: Date.now() }; save();
   return state.rep[color];
 }
 function repCo(color) { return { id: 'rep-' + color, color, name: `Mi repertorio · ${color === 'w' ? 'blancas' : 'negras'}`, lines: state.rep[color]?.lines || [] }; }
@@ -1640,13 +1658,36 @@ function repModelGames(lines, fam) {
 async function renderRepertoire() {
   const el = $('#repBody');
   const color = (state.lastSetup.repColor ||= 'w');
-  const seg = `<div class="seg" id="repColor"><button data-v="w">Blancas</button><button data-v="b">Negras</button></div>`;
+  const view = (state.lastSetup.repView ||= 'rep');
+  const seg = `<div class="seg" id="repView"><button data-v="rep">Repertorio</button><button data-v="stats">Estadísticas</button></div>
+    <div class="seg" id="repColor"><button data-v="w">Blancas</button><button data-v="b">Negras</button></div>`;
   el.innerHTML = `<h2 style="margin-bottom:2px">Mi repertorio</h2><p class="muted small" style="margin-top:0">Armado desde tus partidas importadas y jugadas.</p>${seg}<div id="repInner" class="muted small" style="margin-top:12px">Analizando tus partidas…</div>`;
+  bindSeg($('#repView'), view, (v) => { state.lastSetup.repView = v; save(); renderRepertoire(); });
   bindSeg($('#repColor'), color, (v) => { state.lastSetup.repColor = v; save(); renderRepertoire(); });
   let rep = state.rep[color];
   if (!rep || Date.now() - (rep.at || 0) > 6 * 3600e3) { try { rep = await buildRepertoire(color); } catch (e) { rep = rep || { lines: [], dev: [] }; } }
   const fam = await loadFamous().catch(() => null);
-  drawRepertoire(color, rep, fam);
+  if (view === 'stats') drawRepStats(color, rep); else drawRepertoire(color, rep, fam);
+}
+function drawRepStats(color, rep) {
+  const inner = $('#repInner'); if (!inner) return;
+  const s = rep.stats || openingStats([], color);
+  if (!s.total) { inner.innerHTML = `<div class="empty">Aún no tengo partidas tuyas con ${color === 'w' ? 'blancas' : 'negras'}. Importa tus partidas para ver tus números.</div><button class="btn primary" id="repImport" style="margin-top:12px">Importar partidas</button>`; $('#repImport').onclick = openImport; return; }
+  const bar = (w, d, l) => { const t = w + d + l || 1; return `<div class="repbar"><i style="width:${w / t * 100}%" class="w"></i><i style="width:${d / t * 100}%" class="d"></i><i style="width:${l / t * 100}%" class="l"></i></div>`; };
+  const enough = s.ops.filter((o) => o.n >= 3);
+  const best = [...enough].sort((a, b) => b.pct - a.pct)[0], worst = [...enough].sort((a, b) => a.pct - b.pct)[0];
+  inner.innerHTML = `
+    <div class="catr" style="border-top:2px solid var(--text);margin-bottom:12px">
+      <div><span>PARTIDAS</span><b>${s.total}</b></div>
+      <div><span>PUNTOS</span><b>${s.pct}%</b></div>
+      <div><span>G / T / P</span><b>${s.W}/${s.D}/${s.L}</b></div>
+      <div><span>RIVAL PROM.</span><b>${s.avgOpp || '–'}</b></div>
+    </div>
+    ${bar(s.W, s.D, s.L)}
+    ${best && worst && best !== worst ? `<p class="muted small" style="margin-top:12px">Tu mejor apertura con ${color === 'w' ? 'blancas' : 'negras'} es <b>${esc(best.fam)}</b> (${best.pct}%). La que más te cuesta: <b>${esc(worst.fam)}</b> (${worst.pct}%).</p>` : ''}
+    <h3 style="margin:16px 0 2px">Tus aperturas en números</h3>
+    <div class="opstats">${s.ops.slice(0, 10).map((o) => `<div class="oprow2"><div style="flex:1;min-width:0"><b>${esc(o.fam)}</b><div class="repmeta">${o.n} partida${o.n === 1 ? '' : 's'} · ${o.pct}% de puntos${bar(o.w, o.d, o.l)}</div></div></div>`).join('')}</div>
+    <p class="muted small">Calculado solo con tus partidas (importadas y jugadas).</p>`;
 }
 function devCo(color, dev) {
   return { id: 'repdev-' + color, color, name: `Corrige tu repertorio · ${color === 'w' ? 'blancas' : 'negras'}`,
