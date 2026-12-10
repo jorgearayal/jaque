@@ -357,7 +357,9 @@ async function renderStats(refetch = true) {
     <div class="seg" id="statCat">${STAT_CATS.map((c) => `<button data-v="${c.id}">${c.label}</button>`).join('')}</div>
     <div class="stat wide"><div class="muted small">Online</div>${online}</div>
     <div class="stat wide"><div class="muted small">Contra el computador</div>${bot}</div>
-    ${logged && cloud.profile ? stat960(cloud.profile) : ''}`;
+    ${logged && cloud.profile ? stat960(cloud.profile) : ''}
+`;
+  if (el.querySelector('.stat i[title^="Provisional"]')) el.insertAdjacentHTML('beforeend', '<p class="provnote"><i>?</i> Rating provisorio: se ajusta más rápido hasta que juegues 10 partidas en ese ritmo.</p>');
   bindSeg($('#statCat'), cat, (v) => { state.lastSetup.statCat = v; save(); renderStats(false); });
 
   if (refetch && logged) {
@@ -365,6 +367,13 @@ async function renderStats(refetch = true) {
   }
 }
 
+function acctSub(p) {
+  const dn = (p.display_name || '').trim();
+  const generic = !dn || dn.toLowerCase() === String(p.username || '').toLowerCase() || /^jugador\d*$/i.test(dn);
+  return generic ? (cloud.user?.email || '') : dn;
+}
+// color de piezas como círculo (en vez de ♔/♚)
+const cdot = (c) => `<i class="cdot ${c === 'w' ? 'w' : 'b'}" aria-label="${c === 'w' ? 'blancas' : 'negras'}" role="img"></i>`;
 function renderAccount() {
   const el = $('#accountCard');
   if (!cloud.enabled) { el.innerHTML = '<div class="muted small">Modo local: el juego online y la nube no están configurados.</div>'; return; }
@@ -374,7 +383,7 @@ function renderAccount() {
   } else {
     const p = cloud.profile || {};
     const av = p.avatar_url ? `<img src="${esc(p.avatar_url)}" alt="" referrerpolicy="no-referrer">` : `<div class="avatar">${esc((p.username || '?')[0].toUpperCase())}</div>`;
-    el.innerHTML = `${av}<div class="grow"><div class="uname">@${esc(p.username || '…')}</div><div class="muted small">${esc(p.display_name || cloud.user.email || '')}</div></div>
+    el.innerHTML = `${av}<div class="grow"><div class="uname">@${esc(p.username || '…')}</div><div class="muted small">${esc(acctSub(p))}</div></div>
       <div><button class="btn small" id="editUser">Cambiar usuario</button><button class="btn small ghost" id="logoutBtn">Salir</button></div>
 `;
     $('#editUser').onclick = async () => {
@@ -615,7 +624,7 @@ function renderMoves() {
   });
   const el = $('#moveStrip');
   el.innerHTML = h || `<span class="n empty">${G.practice ? 'Práctica de apertura' : G.openingLabel ? `El bot juega ${esc(G.openingLabel)}` : 'Las jugadas aparecerán aquí'}</span>`;
-  el.scrollLeft = el.scrollWidth;
+  el.scrollLeft = el.scrollWidth; el.scrollTop = el.scrollHeight;
 }
 
 // ================================================================ reloj
@@ -1292,9 +1301,9 @@ function renderVision() {
   const best = (k) => state.vision[k] ? `Récord: ${state.vision[k]}` : 'Sin récord';
   $('#visionBody').innerHTML = `<h2>Visión del tablero</h2>
     <div class="hub">
-      <button class="hubcard" data-vis="find"><span class="hi">📍</span><b>Encuentra la casilla</b><small>30 segundos · ${best('find')}</small></button>
-      <button class="hubcard" data-vis="name"><span class="hi">🔤</span><b>Nombra la casilla</b><small>30 segundos · ${best('name')}</small></button>
-      <button class="hubcard wide" data-vis="blind"><span class="hi">🙈</span><b>Partida a ciegas</b><small>Contra el bot con tu nivel y reloj de siempre; puedes mirar 2 segundos cuando quieras</small></button>
+      <button class="hubcard" data-vis="find"><span class="hi">${ico('pin')}</span><b>Encuentra la casilla</b><small>30 segundos · ${best('find')}</small></button>
+      <button class="hubcard" data-vis="name"><span class="hi">${ico('type')}</span><b>Nombra la casilla</b><small>30 segundos · ${best('name')}</small></button>
+      <button class="hubcard wide" data-vis="blind"><span class="hi">${ico('eyeoff')}</span><b>Partida a ciegas</b><small>Contra el bot con tu nivel y reloj de siempre; puedes mirar 2 segundos cuando quieras</small></button>
     </div>
     <label class="lbl">Ver el tablero desde</label>
     <div class="seg" id="visSide"><button data-v="w">Blancas</button><button data-v="r">Aleatorio</button><button data-v="b">Negras</button></div>
@@ -1689,13 +1698,13 @@ function drawPzMenu(list) {
     <h2>Problemas</h2>
     <div class="pzstats">
       <div><b>${r}${g < 10 ? '<i>?</i>' : ''}</b><span>rating</span></div>
-      <div><b>🔥 ${streak}</b><span>${streak === 1 ? 'día seguido' : 'días seguidos'}</span></div>
+      <div><b class="streakn">${ico('flame')} ${streak}</b><span>${streak === 1 ? 'día seguido' : 'días seguidos'}</span></div>
       <div><b>${Math.max(state.pz.bestRun || 0, cloud.profile?.pz_best_run || 0)}</b><span>mejor racha</span></div>
     </div>
     <div class="hub">
-      <button class="hubcard wide" data-pz="daily"><span class="hi">📅</span><b>Problema del día ${dailyDone ? '✓' : ''}</b><small>${dailyDone ? 'Ya lo hiciste hoy. Vuelve mañana para mantener la racha.' : 'Resuélvelo para mantener tu racha de días'}</small></button>
-      <button class="hubcard" data-pz="rated"><span class="hi">📈</span><b>Con rating</b><small>Problemas a tu nivel; sube o baja tu rating</small></button>
-      <button class="hubcard" data-pz="run"><span class="hi">⚡</span><b>Racha</b><small>Cada vez más difíciles; un error y se acaba</small></button>
+      <button class="hubcard wide" data-pz="daily"><span class="hi">${ico('calendar')}</span><b>Problema del día ${dailyDone ? '✓' : ''}</b><small>${dailyDone ? 'Ya lo hiciste hoy. Vuelve mañana para mantener la racha.' : 'Resuélvelo para mantener tu racha de días'}</small></button>
+      <button class="hubcard" data-pz="rated"><span class="hi">${ico('trend')}</span><b>Con rating</b><small>Problemas a tu nivel; sube o baja tu rating</small></button>
+      <button class="hubcard" data-pz="run"><span class="hi">${ico('zap')}</span><b>Racha</b><small>Cada vez más difíciles; un error y se acaba</small></button>
     </div>
     <p class="muted small">${list.length} problemas de partidas de maestros.</p>
   </div>`;
@@ -1930,7 +1939,7 @@ async function renderReport() {
   const half = Math.floor(accs.length / 2);
   const phBars = (o) => { const tot = Object.values(o).reduce((s, x) => s + x, 0) || 1;
     return Object.entries(o).map(([k, v]) => `<div class="phrow"><span>${k === 'medio' ? 'medio juego' : k}</span><div class="phbar"><i style="width:${(v / tot) * 100}%"></i></div><b>${v}</b></div>`).join(''); };
-  const opRow = (o) => `<div class="oprow"><span>${o.color === 'w' ? '♔' : '♚'} ${esc(o.fam)}</span><span class="muted">${o.n} part.</span><b class="${o.pct >= 50 ? 'up' : 'down'}">${o.pct}%</b></div>`;
+  const opRow = (o) => `<div class="oprow"><span>${cdot(o.color)} ${esc(o.fam)}</span><span class="muted">${o.n} part.</span><b class="${o.pct >= 50 ? 'up' : 'down'}">${o.pct}%</b></div>`;
   el.innerHTML = `<h2>Informe de mi juego</h2>
     <div class="pzstats">
       <div><b>${games.length}</b><span>partidas</span></div>
@@ -1987,28 +1996,28 @@ function achievementsList(games) {
   const mistFixed = Object.values(state.mist || {}).filter((m) => m.ok).length;
   const L = (id, icon, name, desc, have, need) => ({ id, icon, name, desc, have: Math.min(have, need), need, done: have >= need });
   return [
-    L('first', '♟', 'Primera partida', 'Termina una partida', real.length, 1),
-    L('g50', '📚', 'Constante', 'Juega 50 partidas', real.length, 50),
-    L('g200', '🏛', 'Veterano', 'Juega 200 partidas', real.length, 200),
-    L('w1', '🏆', 'Primera victoria', 'Gana una partida', wins.length, 1),
-    L('mate', '♚', 'Jaque mate', 'Gana dando mate', mates.length, 1),
-    L('qmate', '⚡', 'Mate rápido', 'Da mate en 20 jugadas o menos', quickMate ? 1 : 0, 1),
-    L('run5', '🔥', 'En racha', 'Gana 5 partidas seguidas', bestRun, 5),
-    L('run10', '🌋', 'Imparable', 'Gana 10 partidas seguidas', bestRun, 10),
-    L('lv5', '🤖', 'Rompe-bots', 'Vence al bot Intermedio (nivel 5)', maxLvl >= 5 ? 1 : 0, 1),
-    L('lv8', '🧠', 'Cazamaestros', 'Vence al bot Maestro (nivel 8)', maxLvl >= 8 ? 1 : 0, 1),
-    L('upset', '🎯', 'Batacazo', 'Gana a alguien con 200+ puntos más que tú', bigUpset ? 1 : 0, 1),
-    L('acc90', '💎', 'Precisión quirúrgica', '90% de precisión en una partida de 15+ jugadas', acc90 ? 1 : 0, 1),
-    L('online10', '🌐', 'Social', 'Juega 10 partidas online', online.length, 10),
-    L('days7', '📅', 'Una semana', 'Juega o resuelve problemas 7 días seguidos', pd.best, 7),
-    L('days30', '🗓', 'Un mes', '30 días seguidos', pd.best, 30),
-    L('pz10', '🧩', 'Resolutor', 'Resuelve 10 problemas', pzSolved, 10),
-    L('pz100', '🧠', 'Táctico', 'Resuelve 100 problemas', pzSolved, 100),
-    L('pzrun15', '⚡', 'Racha de 15', 'Resuelve 15 seguidos en modo Racha', pzRun, 15),
-    L('drill5', '♔', 'Finalista', 'Logra 5 finales', drills, 5),
-    L('drillAll', '👑', 'Maestro de finales', `Logra los ${DRILLS.length} finales`, drills, DRILLS.length),
-    L('vis20', '👁', 'Ojo de halcón', '20 aciertos en Encuentra la casilla', state.vision?.find || 0, 20),
-    L('mist10', '🎯', 'Aprende de tus errores', 'Corrige 10 de tus errores', mistFixed, 10),
+    L('first', 'play', 'Primera partida', 'Termina una partida', real.length, 1),
+    L('g50', 'library', 'Constante', 'Juega 50 partidas', real.length, 50),
+    L('g200', 'landmark', 'Veterano', 'Juega 200 partidas', real.length, 200),
+    L('w1', 'trophy', 'Primera victoria', 'Gana una partida', wins.length, 1),
+    L('mate', 'king', 'Jaque mate', 'Gana dando mate', mates.length, 1),
+    L('qmate', 'zap', 'Mate rápido', 'Da mate en 20 jugadas o menos', quickMate ? 1 : 0, 1),
+    L('run5', 'flame', 'En racha', 'Gana 5 partidas seguidas', bestRun, 5),
+    L('run10', 'mountain', 'Imparable', 'Gana 10 partidas seguidas', bestRun, 10),
+    L('lv5', 'bot', 'Rompe-bots', 'Vence al bot Intermedio (nivel 5)', maxLvl >= 5 ? 1 : 0, 1),
+    L('lv8', 'brain', 'Cazamaestros', 'Vence al bot Maestro (nivel 8)', maxLvl >= 8 ? 1 : 0, 1),
+    L('upset', 'crosshair', 'Batacazo', 'Gana a alguien con 200+ puntos más que tú', bigUpset ? 1 : 0, 1),
+    L('acc90', 'gem', 'Precisión quirúrgica', '90% de precisión en una partida de 15+ jugadas', acc90 ? 1 : 0, 1),
+    L('online10', 'globe', 'Social', 'Juega 10 partidas online', online.length, 10),
+    L('days7', 'calendar', 'Una semana', 'Juega o resuelve problemas 7 días seguidos', pd.best, 7),
+    L('days30', 'calendar2', 'Un mes', '30 días seguidos', pd.best, 30),
+    L('pz10', 'puzzle', 'Resolutor', 'Resuelve 10 problemas', pzSolved, 10),
+    L('pz100', 'brain', 'Táctico', 'Resuelve 100 problemas', pzSolved, 100),
+    L('pzrun15', 'zap', 'Racha de 15', 'Resuelve 15 seguidos en modo Racha', pzRun, 15),
+    L('drill5', 'crown', 'Finalista', 'Logra 5 finales', drills, 5),
+    L('drillAll', 'crown', 'Maestro de finales', `Logra los ${DRILLS.length} finales`, drills, DRILLS.length),
+    L('vis20', 'eye', 'Ojo de halcón', '20 aciertos en Encuentra la casilla', state.vision?.find || 0, 20),
+    L('mist10', 'target', 'Aprende de tus errores', 'Corrige 10 de tus errores', mistFixed, 10),
   ];
 }
 let ACH_GAMES = null;
@@ -2022,11 +2031,11 @@ async function renderAchievements() {
   const done = list.filter((x) => x.done).length;
   el.innerHTML = `<h2>Logros</h2>
     <div class="pzstats">
-      <div><b>🔥 ${pd.cur}</b><span>${pd.cur === 1 ? 'día seguido' : 'días seguidos'}</span></div>
+      <div><b class="streakn">${ico('flame')} ${pd.cur}</b><span>${pd.cur === 1 ? 'día seguido' : 'días seguidos'}</span></div>
       <div><b>${pd.best}</b><span>mejor racha de días</span></div>
       <div><b>${done}/${list.length}</b><span>logros</span></div>
     </div>
-    <div class="achs">${list.map((x) => `<div class="ach ${x.done ? 'done' : ''}"><span class="ai">${x.icon}</span><div class="am"><b>${x.name}</b><small>${x.desc}</small>
+    <div class="achs">${list.map((x) => `<div class="ach ${x.done ? 'done' : ''}"><span class="ai">${ico(x.icon)}</span><div class="am"><b>${x.name}</b><small>${x.desc}</small>
       ${x.done ? `<small class="ad">✓ ${state.ach[x.id] ? new Date(state.ach[x.id]).toLocaleDateString('es-CL', { day: '2-digit', month: 'short', year: 'numeric' }) : ''}</small>` : x.need > 1 ? `<div class="aprog"><i style="width:${(x.have / x.need) * 100}%"></i></div><small>${x.have}/${x.need}</small>` : ''}</div></div>`).join('')}</div>`;
 }
 TAB_HOOKS.achievements = renderAchievements;
@@ -2188,20 +2197,20 @@ function drawTournament() {
       <div class="muted small">${t.kind === 'arena' ? `Arena ${t.tc} · ${catLabel(tcCat(t.tc))}` : `Liga todos contra todos · ${tcLabel(t.tc)} por jugada`} · ${joinedP.length} jugador${joinedP.length === 1 ? '' : 'es'}</div>
       <div class="muted small" style="margin-top:8px">${stLabel}</div><div class="tourclock" id="tourClock"></div></div>
     ${action}
-    ${t.status === 'finished' && joinedP.length ? `<div class="center" style="font-size:20px;margin:8px 0">🏆 ${esc(joinedP[0].username)}${joinedP[1] ? ` · 🥈 ${esc(joinedP[1].username)}` : ''}${joinedP[2] ? ` · 🥉 ${esc(joinedP[2].username)}` : ''}</div>` : ''}
+    ${t.status === 'finished' && joinedP.length ? `<div class="podium"><span class="p1">${ico('trophy')} ${esc(joinedP[0].username)}</span>${joinedP[1] ? `<span>2.º ${esc(joinedP[1].username)}</span>` : ''}${joinedP[2] ? `<span>3.º ${esc(joinedP[2].username)}</span>` : ''}</div>` : ''}
     <div class="card" style="margin-top:12px"><table class="standings">${players.map((p, i) => `<tr class="${p.id === me ? 'me' : ''}">
       <td>${p.joined ? i + 1 : ''}</td>
-      <td>${esc(p.username)} ${t.kind === 'arena' && p.streak >= 2 ? '🔥' : ''}${p.playing ? ' ⚔' : ''}${p.paused ? ' <span class="st">pausa</span>' : ''}
+      <td>${esc(p.username)} ${t.kind === 'arena' && p.streak >= 2 ? `<span class="fire" title="En racha: puntos dobles">${ico('flame')}</span>` : ''}${p.playing ? ' <span class="st">jugando</span>' : ''}${p.paused ? ' <span class="st">pausa</span>' : ''}
         <div class="st">${p.joined ? `${p.games} partidas · ${p.wins} G · ${p.draws} T` : 'invitado'}${p.online && !p.playing && t.kind === 'arena' ? ' · en línea' : ''}</div></td>
       <td class="sc">${p.joined ? pts(p.score) : ''}</td></tr>`).join('')}</table></div>
     ${myGames.length ? `<div class="card"><h3>Mis partidas</h3>${myGames.map((g) => {
       const opp = g.white === me ? g.black : g.white;
       const res = g.status === 'active' ? 'en curso' : g.reason === 'abort' ? 'anulada' : g.result === '1/2-1/2' ? '½' : (g.result === '1-0') === (g.white === me) ? 'ganaste' : 'perdiste';
-      return `<div class="livegame"><span class="lm"><b>${g.white === me ? '♔' : '♚'} vs ${esc(name(opp))}</b><small>${res} · jugada ${Math.ceil(g.plies / 2) || 0}</small></span>
+      return `<div class="livegame"><span class="lm"><b>${cdot(g.white === me ? 'w' : 'b')} vs ${esc(name(opp))}</b><small>${res} · jugada ${Math.ceil(g.plies / 2) || 0}</small></span>
         <button class="btn small" data-tgame="${g.id}">${g.status === 'active' ? 'Jugar' : 'Ver'}</button></div>`; }).join('')}</div>` : ''}
     ${t.kind === 'arena' && games.some((g) => g.status === 'active' && me !== g.white && me !== g.black) ? `<div class="card"><h3>En juego ahora</h3>${games.filter((g) => g.status === 'active' && me !== g.white && me !== g.black).map((g) =>
       `<div class="livegame"><span class="lm"><b>${esc(name(g.white))} – ${esc(name(g.black))}</b><small>jugada ${Math.ceil(g.plies / 2) || 0}</small></span><button class="btn small" data-tgame="${g.id}">${ico('eye')} Ver</button></div>`).join('')}</div>` : ''}
-    <p class="muted small">${t.kind === 'arena' ? 'Arena: victoria 2, tablas 1, derrota 0; con 2 victorias seguidas (🔥) cada resultado vale doble. Las partidas anuladas no cuentan.' : 'Liga: victoria 1, tablas ½. Termina cuando se juegan todas las partidas.'}</p>`;
+    <p class="muted small">${t.kind === 'arena' ? 'Arena: victoria 2, tablas 1, derrota 0; con 2 victorias seguidas (llama naranja) cada resultado vale doble. Las partidas anuladas no cuentan.' : 'Liga: victoria 1, tablas ½. Termina cuando se juegan todas las partidas.'}</p>`;
   paintTourClock();
   $('#tJoin') && ($('#tJoin').onclick = async () => { try { await rpc('join_tournament', { p_tid: t.id, p_join: true }); tourLoop(); } catch (e) { toast(errMsg(e)); } });
   $('#tPause') && ($('#tPause').onclick = async () => { try { await rpc('join_tournament', { p_tid: t.id, p_join: false }); tourLoop(); } catch (e) { toast(errMsg(e)); } });
@@ -2472,7 +2481,7 @@ function renderActive(games) {
     const myTurn = (n % 2 === 0 ? 'w' : 'b') === myColor;
     let extra = (g.variant === '960' ? 'Chess960 ' : '') + tcLabel(g.tc);
     if (g.corr_days) extra += ', ' + fmtLeft(serverToLocal(g.last_move_at) + g.corr_days * DAY - Date.now());
-    return `<div class="litem ${myTurn ? 'turn' : ''}" data-game="${g.id}"><div class="grow"><b>${myColor === 'w' ? '♔' : '♚'} vs ${esc(op.username)}</b>
+    return `<div class="litem ${myTurn ? 'turn' : ''}" data-game="${g.id}"><div class="grow"><b>${cdot(myColor)} vs ${esc(op.username)}</b>
       <div class="small muted">${extra}, jugada ${Math.ceil(n / 2) || 1}</div></div><span class="pill ${myTurn ? 'go' : ''}">${myTurn ? 'Tu turno' : 'Esperando'}</span></div>`;
   }).join('') : '';
 }
@@ -2535,7 +2544,15 @@ function renderFriends(list) {
   h += '<div class="list-title">Amigos</div>' + (acc.length ? acc.map((f) => `<div class="litem"><div class="grow"><b>@${esc(f.username)}</b><div class="small muted">${friendRatings(f)}</div></div>
     <button class="btn small primary" data-chal="${esc(f.username)}">Desafiar</button><button class="btn small ghost fremx" data-frem="${f.id}" data-fname="${esc(f.username)}" title="Eliminar amigo" aria-label="Eliminar a @${esc(f.username)} de tus amigos">${ico('userminus')}</button></div>`).join('') : '<div class="empty">Agrega a tus amigos por su nombre de usuario.</div>');
   if (pend.length) h += '<div class="list-title">Enviadas</div>' + pend.map((f) => `<div class="litem"><div class="grow"><b>@${esc(f.username)}</b><div class="small muted">pendiente</div></div><button class="btn small ghost" data-frem="${f.id}">Cancelar</button></div>`).join('');
+  h += `<div class="invite"><div class="grow"><b>¿Tus amigos aún no juegan aquí?</b><div class="small muted">Mándales el link; después los agregas por su usuario.</div></div>
+    <button class="btn small" id="inviteBtn">${ico('share')}<span>Invitar</span></button></div>`;
   $('#friendItems').innerHTML = h + '<div id="blockList"></div>';
+  $('#inviteBtn').onclick = async () => {
+    const me = cloud.profile?.username, url = 'https://andeschess.cl/';
+    const text = me ? `Juguemos ajedrez en AndesChess. Mi usuario es @${me}.` : 'Juguemos ajedrez en AndesChess.';
+    try { if (navigator.share) { await navigator.share({ title: 'AndesChess', text, url }); return; } } catch (e) { if (e && e.name === 'AbortError') return; }
+    try { await navigator.clipboard.writeText(`${text} ${url}`); toast('Link copiado'); } catch { toast(url); }
+  };
   renderChallengeTargets();
   renderBlocks();
 }
@@ -2882,7 +2899,7 @@ function afterAnalysis() { renderAnaMoves(); renderGraph(); renderSummary(); got
 function renderSummary() {
   const s = A.data.summary, rec = A.rec;
   const names = rec.names || { w: rec.myColor === 'w' ? myName() : rec.opp.name, b: rec.myColor === 'b' ? myName() : rec.opp.name };
-  $('#anaSummary').innerHTML = ['w', 'b'].map((c) => `<div class="stat"><div class="small muted">${c === 'w' ? '♔' : '♚'} ${esc(names[c])}</div>
+  $('#anaSummary').innerHTML = ['w', 'b'].map((c) => `<div class="stat"><div class="small muted">${cdot(c)} ${esc(names[c])}</div>
     <div class="big">${s[c].accuracy ?? '–'}%</div><div class="small">precisión</div>
     <div class="small"><span class="tag inaccuracy">${s[c].inaccuracy}</span> imprecisiones · <span class="tag mistake">${s[c].mistake}</span> errores · <span class="tag blunder">${s[c].blunder}</span> graves</div></div>`).join('');
 }
@@ -3146,7 +3163,7 @@ $('#guessBtn').onclick = () => {
   show('guess');
   $('#guessTitle').textContent = `${shortName(rec.names.w)} – ${shortName(rec.names.b)}`;
   const side = $('#guessSide');
-  side.innerHTML = `<button data-v="w">♔ ${esc(shortName(rec.names.w))}</button><button data-v="b">♚ ${esc(shortName(rec.names.b))}</button>`;
+  side.innerHTML = `<button data-v="w">${cdot('w')} ${esc(shortName(rec.names.w))}</button><button data-v="b">${cdot('b')} ${esc(shortName(rec.names.b))}</button>`;
   bindSeg(side, GU.side, (v) => { GU.side = v; });
   bindSeg($('#guessFrom'), String(GU.from), (v) => { GU.from = +v; });
   $('#guessSetup').classList.remove('hidden');
@@ -3312,3 +3329,12 @@ function updPlaySum() {
 $('#tab-play').addEventListener('click', () => setTimeout(updPlaySum, 0));
 new MutationObserver(updPlaySum).observe($('#tab-play'), { subtree: true, attributes: true, attributeFilter: ['class'], childList: true, characterData: true });
 updPlaySum();
+
+// íconos de controles fijos (en vez de símbolos de texto)
+(() => {
+  const nav = { first: ['first', 'Primera jugada'], prev: ['prev', 'Jugada anterior'], next: ['next', 'Jugada siguiente'], last: ['last', 'Última jugada'] };
+  $$('[data-nav]').forEach((b) => { const n = nav[b.dataset.nav]; if (n) { b.innerHTML = ico(n[0]); b.setAttribute('aria-label', n[1]); } });
+  const fh = $('#fromHere'); if (fh) fh.innerHTML = `${ico('tri')}<span>Seguir desde esta posición contra el bot</span>`;
+  const pk = $('#peekBtn'); if (pk) pk.innerHTML = `${ico('eye')}<span>Mirar</span>`;
+  const sb = $('#spectBadge'); if (sb) sb.innerHTML = `${ico('eye')}<span>Estás mirando esta partida en vivo</span>`;
+})();

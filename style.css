@@ -567,3 +567,30 @@ details.credits summary { cursor: pointer; padding: 10px 0; min-height: 44px; di
   #game .movestrip { display: grid; grid-template-columns: 2.6em 1fr 1fr; align-content: start; gap: 2px 6px; }
   #game .movestrip .empty { grid-column: 1 / -1; padding: 8px 6px; }
 }
+/* color de piezas */
+.cdot { display: inline-block; width: .72em; height: .72em; border-radius: 50%; vertical-align: -.02em; margin-right: .2em; border: 1.5px solid var(--muted); }
+.cdot.w { background: #efe9f3; border-color: #efe9f3; } .cdot.b { background: #17141f; }
+/* íconos en lugar de emoji */
+.ach .ai { display: flex; align-items: center; justify-content: center; color: var(--muted); filter: none; }
+.ach .ai .ic { width: 26px; height: 26px; }
+.ach.done .ai { color: var(--accent); }
+.streakn { display: inline-flex; align-items: center; gap: 4px; } .streakn .ic { width: 1em; height: 1em; color: var(--accent); }
+#fromHere, #peekBtn, .spectbadge { display: inline-flex; align-items: center; justify-content: center; gap: 8px; }
+#fromHere .ic, #peekBtn .ic, .spectbadge .ic { width: 18px; height: 18px; flex: none; }
+[data-nav] .ic { width: 20px; height: 20px; }
+/* amigos: invitar */
+.invite { display: flex; align-items: center; gap: 12px; margin-top: 18px; padding: 14px; border: 1px dashed var(--line); border-radius: 12px; }
+.invite .btn { display: inline-flex; align-items: center; gap: 6px; flex: none; } .invite .ic { width: 16px; height: 16px; }
+/* nota de rating provisorio */
+.provnote { font-size: 12px; color: var(--muted); margin: 10px 2px 0; }
+.provnote i { font-style: normal; font-weight: 700; }
+/* partida en celular alto: la lista de jugadas usa el espacio libre */
+@media (max-width: 999px) and (min-height: 700px) {
+  #game .movestrip { flex: 1 1 auto; min-height: 0; display: grid; grid-template-columns: 2.4em 1fr 1fr 2.4em 1fr 1fr; align-content: start; gap: 2px 4px; overflow-y: auto; overflow-x: hidden; padding: 10px 12px; }
+  #game .movestrip .empty { grid-column: 1 / -1; padding: 6px; }
+  #game .actions { margin-top: 0; }
+}
+.podium { display: flex; flex-wrap: wrap; justify-content: center; gap: 6px 16px; margin: 8px 0; font-size: 16px; color: var(--muted); }
+.podium .p1 { display: inline-flex; align-items: center; gap: 6px; font-size: 20px; font-weight: 700; color: var(--text); } .podium .ic { color: var(--accent); width: 22px; height: 22px; }
+.fire .ic { width: 14px; height: 14px; color: var(--accent); vertical-align: -2px; }
+.provnote { grid-column: 1 / -1; }

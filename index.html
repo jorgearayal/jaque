@@ -178,7 +178,6 @@
       <div id="localName"><label class="lbl" for="nameInput">Tu nombre en este teléfono (sin cuenta)</label>
       <input id="nameInput" maxlength="20"></div>
       <div class="stats" id="stats"></div>
-      <button class="btn ghost danger" id="resetData">Borrar datos de este teléfono</button>
       <details class="credits muted small"><summary>Créditos y licencias</summary><p>Motor: Stockfish 19 (GPLv3, vía stockfish.js). Tablero: chessground de lichess (GPLv3) y piezas cburnett (CC BY-SA 3.0). Reglas: chess.js. Nombres de aperturas: lichess chess-openings (CC0). Partidas de torneos modernos: transmisiones de lichess.org (CC BY-SA 4.0); partidas clásicas de dominio público. Nube: Supabase. Tipografía: Archivo (SIL OFL). Íconos: Lucide (ISC).</p></details>
       <p class="small"><a href="privacidad.html" class="plink">Privacidad</a></p>
     </div>
@@ -218,10 +217,10 @@
     <button class="btn small primary" id="claimBtn">Reclamar victoria</button>
   </div>
   <div class="drillbar hidden" id="drillBar"></div>
-  <div class="spectbadge hidden" id="spectBadge">👁 Estás mirando esta partida en vivo</div>
+  <div class="spectbadge hidden" id="spectBadge">Estás mirando esta partida en vivo</div>
   <div class="chatbar hidden" id="chatBar"></div>
   <div class="actions">
-    <button class="btn hidden" id="peekBtn" title="Mirar las piezas">👁 Mirar</button>
+    <button class="btn hidden" id="peekBtn" title="Mirar las piezas">Mirar</button>
     <button class="btn" id="flipBtn" title="Girar tablero"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="m3 16 4 4 4-4" /> <path d="M7 20V4" /> <path d="m21 8-4-4-4 4" /> <path d="M17 4v16" /></svg><span>Girar</span></button>
     <button class="btn" id="drawBtn">½ Tablas</button>
     <button class="btn" id="resignBtn"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M4 22V4a1 1 0 0 1 .4-.8A6 6 0 0 1 8 2c3 0 5 2 7.333 2q2 0 3.067-.8A1 1 0 0 1 20 4v10a1 1 0 0 1-.4.8A6 6 0 0 1 16 16c-3 0-5-2-8-2a6 6 0 0 0-4 1.528" /></svg><span>Rendirse</span></button>
