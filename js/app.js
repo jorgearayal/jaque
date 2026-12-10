@@ -3335,16 +3335,18 @@ if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.se
 })();
 
 // resumen junto al botón Jugar (siempre visible abajo)
-function updPlaySum() {
-  const el = $('#playSum'); if (!el) return;
-  const lv = $('#levels .on'), col = $('#colorSeg .on'), tc = $('#tcSeg .on'), op = $('#openingName');
-  const parts = [lv ? `Nivel ${lv.querySelector('b')?.textContent}` : '', col ? col.textContent : '', tc ? tc.textContent : ''];
-  const o = op && op.textContent.trim(); if (o && !/^Libre/.test(o)) parts.push(o);
-  const t = parts.filter(Boolean).join(' · '); if (el.textContent !== t) el.textContent = t;
+// Primera hoja: elegir modo y luego desplegar «Contra el computador»
+$$('#playHub [data-ic]').forEach((b) => b.insertAdjacentHTML('afterbegin', ico(b.dataset.ic)));
+function toggleBotSetup(open) {
+  const box = $('#botSetup'), btn = $('#pcBtn');
+  const show = open === undefined ? box.classList.contains('hidden') : open;
+  box.classList.toggle('hidden', !show);
+  btn.classList.toggle('on', show); btn.setAttribute('aria-expanded', show);
+  if (show) setTimeout(() => $('#startBot')?.scrollIntoView({ block: 'nearest', behavior: 'smooth' }), 60);
 }
-$('#tab-play').addEventListener('click', () => setTimeout(updPlaySum, 0));
-new MutationObserver(updPlaySum).observe($('#tab-play'), { subtree: true, attributes: true, attributeFilter: ['class'], childList: true, characterData: true });
-updPlaySum();
+$('#pcBtn').onclick = () => toggleBotSetup();
+$('#goOnlineBtn').onclick = () => goTab('online');
+TAB_HOOKS.play = () => toggleBotSetup(false);  // la hoja siempre parte limpia
 
 // íconos de controles fijos (en vez de símbolos de texto)
 (() => {
