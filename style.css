@@ -367,3 +367,17 @@ select { width: 100%; background: var(--surface2); border: 1px solid var(--line)
 .setrow select { width: auto; } .setrow input[type=range] { width: 50%; accent-color: var(--accent); }
 .mesub button { padding: 8px 0; }
 .importcard{margin-bottom:10px}
+/* cursos */
+.ccard { display: block; width: 100%; text-align: left; background: var(--surface); border: 1px solid var(--line); border-radius: 14px; padding: 12px 14px; margin-bottom: 8px; color: inherit; font: inherit; }
+.ccard .pill { font-size: 11px; padding: 2px 8px; border-radius: 99px; background: var(--accent); color: #1b1714; font-weight: 700; }
+.cbar { height: 6px; border-radius: 6px; background: var(--line); margin-top: 8px; overflow: hidden; }
+.cbar i { display: block; height: 100%; background: var(--accent); }
+.clines { margin-top: 12px; }
+.cline { display: flex; justify-content: space-between; align-items: center; gap: 10px; padding: 10px 0; border-bottom: 1px solid var(--line); }
+.cbtns { display: flex; flex-direction: column; gap: 6px; flex-shrink: 0; }
+.cstat { display: inline-block; margin-top: 4px; font-size: 11px; padding: 1px 7px; border-radius: 99px; border: 1px solid var(--line); }
+.cstat.new { color: var(--muted); }
+.cstat.due { color: #1b1714; background: var(--accent); border-color: var(--accent); }
+.cstat.ok { color: #8fc28a; border-color: #4c6b49; }
+.pznote { display: block; font-size: 14px; line-height: 1.35; }
+.row.gap { gap: 8px; justify-content: flex-start; }

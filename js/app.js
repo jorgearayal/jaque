@@ -1214,7 +1214,9 @@ function pzSync(lastUci) {
     check: c.isCheck() ? colorName(c.turn()) : false,
     movable: { color: mine ? colorName(PZ.color) : undefined, dests: mine ? dests(c) : new Map() },
   });
+  if (PZ.p.learn) { const e = PZ.p.moves[PZ.step]; pzCg.set({ drawable: { autoShapes: mine && e ? [{ orig: e.slice(0, 2), dest: e.slice(2, 4), brush: 'green' }] : [] } }); }
 }
+const pzNote = (i) => PZ.p.notes?.[i] ? `<span class="pznote">${esc(PZ.p.notes[i])}</span>` : '';
 function pzPlay(uci) {
   const m = PZ.chess.move({ from: uci.slice(0, 2), to: uci.slice(2, 4), promotion: uci[4] || 'q' });
   moveSound(m, PZ.chess);
@@ -1228,7 +1230,7 @@ function startPuzzle(p, cb) {
   pzBoard().cancelMove?.();
   pzSync();
   pzMsg(`${PZ.color === 'w' ? 'Juegan blancas' : 'Juegan negras'}: ${p.mate ? `mate en ${p.n}` : 'encuentra la mejor jugada'}`);
-  if (p.opp) setTimeout(() => { if (PZ && PZ.p === p) { const u = p.moves[0]; pzPlay(u); PZ.step = 1; PZ.busy = false; pzSync(u); } }, 650);
+  if (p.opp) setTimeout(() => { if (PZ && PZ.p === p) { const u = p.moves[0]; pzPlay(u); PZ.step = 1; PZ.lastUci = u; PZ.busy = false; pzSync(u); const n = pzNote(0); if (n) pzMsg(n); } }, 650);
 }
 function pzMsg(t, cls = '') { const el = $('#pzMsg'); if (el) { el.innerHTML = t; el.className = 'pzmsg ' + cls; } }
 function pzReport(ok) { if (PZ.reported) return; PZ.reported = true; PZ.cb?.(ok); }
@@ -1254,11 +1256,12 @@ function pzUserMove(from, to) {
   pzPlay(uci); PZ.step++; PZ.lastUci = uci;
   if (test.isCheckmate() || PZ.step >= PZ.p.moves.length) return pzSolved();
   PZ.busy = true; pzSync(uci);
-  pzMsg('¡Bien! Sigue…', 'good');
+  pzMsg(pzNote(PZ.step - 1) || '¡Bien! Sigue…', 'good');
   setTimeout(() => {
     if (!PZ || PZ.done) return;
     const r = PZ.p.moves[PZ.step]; pzPlay(r); PZ.step++; PZ.lastUci = r; PZ.busy = false; pzSync(r);
-  }, 450);
+    const n = pzNote(PZ.step - 1); if (n) pzMsg(n);
+  }, PZ.p.notes ? 600 : 450);
 }
 function pzSolved() {
   PZ.done = true; pzSync(PZ.lastUci);
@@ -1286,6 +1289,145 @@ function pzHint() {
   pzReport(false);
 }
 function renderPzBar() { PZ?.renderBar?.(); }
+
+
+// ---------------------------------------------------------------- cursos de aperturas
+// Líneas fijas (verificadas con Stockfish) que se aprenden jugándolas y se repasan con repetición espaciada.
+let COURSES = null;
+const loadCourses = () => (COURSES ||= fetch('vendor/courses.json').then((r) => r.json()));
+const CL_FAM = { italiana: 'Italian Game', espanola: 'Ruy Lopez', londres: 'London System', 'gambito-dama': "Queen's Gambit", 'caro-kann': 'Caro-Kann Defense',
+  escandinava: 'Scandinavian Defense', eslava: 'Slav Defense', 'india-rey': "King's Indian Defense" };
+const SRS_DAYS = [1, 3, 7, 14, 30, 60];
+state.courses ||= {};
+const lineState = (cid, i) => state.courses[cid]?.[i];
+function courseStats(co, now = Date.now()) {
+  let learned = 0, due = 0, mastered = 0;
+  co.lines.forEach((_, i) => { const s = lineState(co.id, i); if (!s) return; learned++; if (s.due <= now) due++; if (s.s >= 3) mastered++; });
+  return { learned, due, mastered, total: co.lines.length };
+}
+function dueLabel(s) {
+  if (!s) return '<span class="cstat new">Nueva</span>';
+  const d = s.due - Date.now();
+  if (d <= 0) return '<span class="cstat due">Para repasar</span>';
+  const days = Math.ceil(d / DAY);
+  return `<span class="cstat ok">${s.s >= 3 ? 'Dominada' : 'Aprendida'} · repaso en ${days} día${days > 1 ? 's' : ''}</span>`;
+}
+async function renderCourses() {
+  const el = $('#coursesBody');
+  $('#coursesBack').classList.remove('hidden');
+  const list = await loadCourses();
+  let due = 0, learned = 0, total = 0;
+  for (const co of list) { const st = courseStats(co); due += st.due; learned += st.learned; total += st.total; }
+  el.innerHTML = `<h2>Cursos de aperturas</h2>
+    <div class="pzstats"><div><b>${learned}</b><span>líneas aprendidas</span></div><div><b>${due}</b><span>para repasar</span></div><div><b>${total}</b><span>líneas en total</span></div></div>
+    ${due ? `<button class="btn big primary" id="crsDueAll">Repasar las ${due} pendientes</button>` : ''}
+    <p class="muted small">Primero aprendes cada línea jugándola con flechas de ayuda. Después la repasas sin ayuda: si la recuerdas, vuelve en más días; si fallas, vuelve enseguida.</p>
+    ${['w', 'b'].map((col) => `<h3 class="lbl">${col === 'w' ? 'Con blancas' : 'Con negras'}</h3>` + list.filter((c) => c.color === col).map((co) => {
+      const st = courseStats(co);
+      return `<button class="ccard" data-c="${co.id}"><div class="row between"><b>${esc(co.name)}</b>${st.due ? `<span class="pill">${st.due} por repasar</span>` : ''}</div>
+        <div class="muted small">${st.learned}/${st.total} líneas${st.mastered ? ` · ${st.mastered} dominadas` : ''}</div>
+        <div class="cbar"><i style="width:${Math.round((st.learned / st.total) * 100)}%"></i></div></button>`;
+    }).join('')).join('')}`;
+  el.onclick = (e) => {
+    const c = e.target.closest('[data-c]'); if (c) return openCourse(list.find((x) => x.id === c.dataset.c));
+  };
+  const all = $('#crsDueAll');
+  if (all) all.onclick = () => courseSession(list.flatMap((co) => co.lines.map((l, i) => ({ co, i })).filter((x) => lineState(co.id, x.i)?.due <= Date.now())), false, renderCourses);
+}
+TAB_HOOKS.courses = renderCourses;
+TAB_HOOKS.train = async () => {
+  const list = await loadCourses().catch(() => null); if (!list) return;
+  let due = 0, learned = 0; for (const co of list) { const st = courseStats(co); due += st.due; learned += st.learned; }
+  $('#hubCourses').textContent = due ? `${due} líneas para repasar hoy` : learned ? `${learned} líneas aprendidas · nada pendiente hoy` : 'Aprende líneas jugándolas y repásalas a tiempo';
+};
+function openCourse(co) {
+  const el = $('#coursesBody');
+  $('#coursesBack').classList.add('hidden');
+  const st = courseStats(co);
+  const next = co.lines.findIndex((_, i) => !lineState(co.id, i));
+  el.innerHTML = `<button class="btn ghost small back" id="crsBack">‹ Cursos</button>
+    <h2 style="margin-bottom:4px">${esc(co.name)}</h2><div class="muted small">${co.color === 'w' ? 'Con blancas' : 'Con negras'} · ${st.learned}/${st.total} líneas aprendidas</div>
+    <p class="small">${esc(co.desc)}</p>
+    <div class="row gap">${next >= 0 ? `<button class="btn primary" id="crsLearn">Aprender: ${esc(co.lines[next].name)}</button>` : ''}${st.due ? `<button class="btn${next < 0 ? ' primary' : ''}" id="crsDue">Repasar (${st.due})</button>` : ''}</div>
+    <div class="clines">${co.lines.map((l, i) => `<div class="cline" data-i="${i}"><div><b>${esc(l.name)}</b><div class="muted small">${l.sans.slice(0, 6).map((x, k) => (k % 2 === 0 ? `${k / 2 + 1}.` : '') + fig(x)).join(' ')}…</div>${dueLabel(lineState(co.id, i))}</div>
+      <div class="cbtns"><button class="btn small" data-learn="${i}">${lineState(co.id, i) ? 'Ver' : 'Aprender'}</button>${lineState(co.id, i) ? `<button class="btn small" data-rev="${i}">Repasar</button>` : ''}</div></div>`).join('')}</div>
+    <div class="card" style="margin-top:12px"><b>Llévala a la práctica</b>
+      <div class="row gap" style="margin-top:8px;flex-wrap:wrap"><button class="btn small" id="crsBot">Jugar contra el bot desde la línea</button><button class="btn small" id="crsCL">Ver mis partidas en Chess Learning</button></div></div>`;
+  $('#crsBack').onclick = renderCourses;
+  const back = () => openCourse(co);
+  $('#crsLearn') && ($('#crsLearn').onclick = () => courseSession([{ co, i: next }], true, back));
+  $('#crsDue') && ($('#crsDue').onclick = () => courseSession(co.lines.map((_, i) => ({ co, i })).filter((x) => lineState(co.id, x.i)?.due <= Date.now()), false, back));
+  el.querySelector('.clines').onclick = (e) => {
+    const b = e.target.closest('button'); if (!b) return;
+    if (b.dataset.learn != null) courseSession([{ co, i: +b.dataset.learn }], true, back);
+    if (b.dataset.rev != null) courseSession([{ co, i: +b.dataset.rev }], false, back);
+  };
+  $('#crsBot').onclick = () => {
+    const pool = co.lines.filter((_, i) => lineState(co.id, i));
+    const l = (pool.length ? pool : co.lines)[Math.floor(Math.random() * (pool.length || co.lines.length))];
+    const n = Math.min(l.sans.length, 12);
+    startBotGame(co.color, state.lastSetup.level, 'none', { practice: true, sans: l.sans.slice(0, n), startSans: l.sans.slice(0, n) });
+    toast(`Práctica: ${co.name} · ${l.name} · nivel ${state.lastSetup.level}`, 3200);
+  };
+  $('#crsCL').onclick = () => {
+    const u = new URL(CHESS_LEARNING_URL, location.href);
+    u.searchParams.set('a', 'entrenar'); u.searchParams.set('o', CL_FAM[co.id] || co.name); u.searchParams.set('c', co.color);
+    location.href = u.toString();
+  };
+}
+// items: [{co, i}]; learn = con flechas y comentarios
+function courseSession(items, learn, onExit) {
+  if (!items.length) { toast('No hay líneas para repasar ahora'); return onExit(); }
+  $('#coursesBack').classList.add('hidden');
+  let k = 0, okN = 0;
+  $('#coursesBody').innerHTML = `<div class="row between"><h2 style="margin:0" id="crsTitle"></h2><span class="muted small" id="pzInfo"></span></div>
+    <div class="pzmsg" id="pzMsg"></div>
+    <div class="boardbox small"><div id="pzBoard" class="board"></div></div>
+    <div class="muted small center" id="pzSrc" style="margin-top:6px"></div>
+    <div class="pzbar" id="pzBar"></div>`;
+  pzCg = null;
+  const next = () => {
+    if (k >= items.length) {
+      PZ = null;
+      $('#pzMsg').innerHTML = learn ? 'Línea aprendida. Ya puedes repasarla sin ayuda.' : `Repaso listo: ${okN} de ${items.length} sin errores.`;
+      $('#pzBar').innerHTML = `${learn ? '<button class="btn primary" id="crsNow">Repasar sin ayuda</button>' : ''}<button class="btn${learn ? '' : ' primary'}" id="crsOut">Volver</button>`;
+      $('#crsOut').onclick = onExit;
+      $('#crsNow') && ($('#crsNow').onclick = () => courseSession(items, false, onExit));
+      return;
+    }
+    const { co, i } = items[k++];
+    const l = co.lines[i];
+    $('#crsTitle').textContent = co.name;
+    $('#pzInfo').textContent = items.length > 1 ? `${k} / ${items.length}` : '';
+    $('#pzSrc').textContent = `${l.name}${learn ? '' : ' · sin ayuda'}`;
+    let res = null, handled = false;
+    startPuzzle({ fen: new Chess().fen(), moves: l.moves, opp: co.color === 'b', learn, notes: learn ? l.notes : null }, (ok) => { res = ok; });
+    pzMsg(learn ? 'Sigue las flechas y lee los comentarios.' : `Juega la línea de memoria (${co.color === 'w' ? 'blancas' : 'negras'}).`);
+    PZ.renderBar = () => {
+      if (PZ.done && !handled) {
+        handled = true;
+        const cs = (state.courses[co.id] ||= {});
+        const s = cs[i];
+        if (learn) { if (!s) cs[i] = { s: 0, due: Date.now(), at: Date.now() }; }
+        else if (res) { okN++; const n = (s?.s || 0) + 1; cs[i] = { s: n, due: Date.now() + SRS_DAYS[Math.min(n, SRS_DAYS.length) - 1] * DAY, at: Date.now() }; }
+        else cs[i] = { s: 0, due: Date.now(), at: Date.now() };
+        save();
+        if (!learn) pzMsg(res ? `¡Bien! La verás de nuevo en ${SRS_DAYS[Math.min(cs[i].s, SRS_DAYS.length) - 1]} día${cs[i].s > 1 ? 's' : ''}.` : 'Con errores: esta línea vuelve hoy.', res ? 'good' : 'bad');
+        else pzMsg('Línea completa.', 'good');
+        window.dispatchEvent(new CustomEvent('jaque:course', { detail: { learn, ok: !!res } }));
+      }
+      $('#pzBar').innerHTML = PZ.done
+        ? `<button class="btn primary" id="crsNext">${k >= items.length ? 'Terminar' : 'Siguiente'}</button>`
+        : `${learn ? '' : '<button class="btn" id="pzHint">Pista</button><button class="btn" id="pzSol">Ver línea</button>'}<button class="btn" id="crsStop">Salir</button>`;
+      $('#crsNext') && ($('#crsNext').onclick = next);
+      $('#pzHint') && ($('#pzHint').onclick = pzHint);
+      $('#pzSol') && ($('#pzSol').onclick = pzShowSolution);
+      $('#crsStop') && ($('#crsStop').onclick = () => { PZ = null; onExit(); });
+    };
+    renderPzBar();
+  };
+  next();
+}
 
 // ---------------------------------------------------------------- problemas
 state.pz ||= { r: 1200, g: 0, ok: 0, ids: {}, days: [], bestRun: 0 };
