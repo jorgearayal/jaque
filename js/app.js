@@ -3618,16 +3618,30 @@ if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.se
 // resumen junto al botón Jugar (siempre visible abajo)
 // Primera hoja: elegir modo y luego desplegar «Contra el computador»
 $$('#playHub [data-ic]').forEach((b) => b.insertAdjacentHTML('afterbegin', ico(b.dataset.ic)));
+const isDesktop = () => matchMedia('(min-width:1000px) and (min-height:560px)').matches;
 function toggleBotSetup(open) {
   const box = $('#botSetup'), btn = $('#pcBtn');
-  const show = open === undefined ? box.classList.contains('hidden') : open;
+  const show = isDesktop() ? true : (open === undefined ? box.classList.contains('hidden') : open);
   box.classList.toggle('hidden', !show);
   btn.classList.toggle('on', show); btn.setAttribute('aria-expanded', show);
-  if (show) setTimeout(() => $('#startBot')?.scrollIntoView({ block: 'nearest', behavior: 'smooth' }), 60);
+  if (show && !isDesktop()) setTimeout(() => $('#startBot')?.scrollIntoView({ block: 'nearest', behavior: 'smooth' }), 60);
 }
-$('#pcBtn').onclick = () => toggleBotSetup();
+$('#pcBtn').onclick = () => { if (!isDesktop()) toggleBotSetup(); };
 $('#goOnlineBtn').onclick = () => goTab('online');
-TAB_HOOKS.play = () => toggleBotSetup(false);  // la hoja siempre parte limpia
+// tablero decorativo de la pantalla Jugar (solo PC), orientado a tu color elegido
+let playCg = null;
+function renderPlayBoard() {
+  if (!isDesktop()) return;
+  const el = $('#playBoard'); if (!el) return;
+  const orient = state.lastSetup.color === 'b' ? 'black' : 'white';
+  if (!playCg) playCg = Chessground(el, { viewOnly: true, coordinates: false, drawable: { enabled: false }, orientation: orient });
+  playCg.set({ fen: 'start', orientation: orient });
+  requestAnimationFrame(() => { try { playCg.redrawAll(); } catch {} });
+}
+$('#colorSeg').addEventListener('click', () => setTimeout(renderPlayBoard, 0));
+TAB_HOOKS.play = () => { toggleBotSetup(isDesktop());  renderPlayBoard(); };
+if (isDesktop()) { toggleBotSetup(true); renderPlayBoard(); }
+matchMedia('(min-width:1000px) and (min-height:560px)').addEventListener?.('change', () => { toggleBotSetup(isDesktop()); renderPlayBoard(); });
 
 // íconos de controles fijos (en vez de símbolos de texto)
 (() => {

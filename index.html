@@ -34,6 +34,8 @@
   <div class="tabs-body">
     <!-- Jugar vs bot -->
     <div class="tab active" id="tab-play" data-parent="play">
+      <div class="play-board" id="playBoard" aria-hidden="true"></div>
+      <div class="play-main">
       <div class="resume card hidden" id="resumeCard">
         <div><b>Partida en curso</b><div class="muted" id="resumeInfo"></div></div>
         <button class="btn primary" id="resumeBtn">Continuar</button>
@@ -58,6 +60,7 @@
         <button class="trow" id="twoPlayersBtn" data-ic="two"><span class="tt">Dos jugadores</span></button>
         <button class="trow" id="variantsBtn" data-ic="variants"><span class="tt">Variantes</span></button>
         <button class="trow" id="blindBtn" data-ic="eyeoff"><span class="tt">A ciegas</span></button>
+      </div>
       </div>
     </div>
 

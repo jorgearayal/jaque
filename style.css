@@ -497,8 +497,18 @@ details.credits summary { cursor: pointer; padding: 10px 0; min-height: 44px; di
   .bottomnav .ic { width: 22px; height: 22px; margin: 0; }
   .tabs-body { padding: 28px 40px 48px; }
   .tab { max-width: 760px; }
-  .tab#tab-play, .tab#tab-settings, .tab#tab-profile { max-width: 640px; }
+  .tab#tab-settings, .tab#tab-profile { max-width: 640px; }
   .boardbox.small { width: min(calc(100dvh - 300px), 560px); }
+
+  /* Jugar en PC: tablero a la izquierda, panel de juego a la derecha */
+  .tab#tab-play { max-width: 1040px; display: grid; grid-template-columns: minmax(320px, 1fr) 440px; gap: 48px; align-items: start; }
+  #tab-play .play-board { display: block; width: 100%; max-width: 540px; aspect-ratio: 1; justify-self: end; position: sticky; top: 24px; border-radius: 6px; overflow: hidden; }
+  #tab-play .play-board .cg-wrap { border-radius: 6px; }
+  #tab-play .play-main { max-width: 440px; }
+  #tab-play #botSetup { display: block !important; }    /* siempre visible en PC */
+  #tab-play .pcrow { cursor: default; }
+  #tab-play .pcrow .chev { display: none; }
+  #tab-play .pcrow.on .tt, #tab-play .pcrow .tt { color: var(--text); }
 
   /* partida: tablero grande y panel lateral */
   #game.active { display: grid; grid-template-columns: var(--bs) minmax(300px, 380px); grid-auto-rows: min-content;
@@ -672,3 +682,4 @@ details.credits summary { cursor: pointer; padding: 10px 0; min-height: 44px; di
 /* evaluación del motor en vivo */
 .ana-live { font-size: 13px; margin: 2px 0 8px; min-height: 18px; font-variant-numeric: tabular-nums; }
 .ana-live b { font-stretch: 85%; }
+.play-board { display: none; }
