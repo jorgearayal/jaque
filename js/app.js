@@ -2835,9 +2835,15 @@ function setEvalBar(ev) {
 }
 $$('.ana-nav .btn').forEach((b) => b.onclick = () => gotoPly({ first: 0, prev: A.ply - 1, next: A.ply + 1, last: A.rec.sans.length }[b.dataset.nav]));
 document.addEventListener('keydown', (e) => {
-  if (!$('#analysis').classList.contains('active')) return;
-  if (e.key === 'ArrowLeft') gotoPly(A.ply - 1);
-  if (e.key === 'ArrowRight') gotoPly(A.ply + 1);
+  if (!$('#analysis').classList.contains('active') || e.target.closest('input, select, textarea')) return;
+  const k = { ArrowLeft: A.ply - 1, ArrowRight: A.ply + 1, Home: 0, End: A.rec.sans.length, ArrowUp: 0, ArrowDown: A.rec.sans.length }[e.key];
+  if (k != null) { e.preventDefault(); gotoPly(k); }
+  if (e.key === 'Escape' && $('#sheetModal').classList.contains('hidden') && $('#openingSheet').classList.contains('hidden')) $('#anaBack').click();
+});
+// atajos en la partida: F gira el tablero
+document.addEventListener('keydown', (e) => {
+  if (e.target.closest('input, select, textarea') || e.ctrlKey || e.metaKey || e.altKey) return;
+  if ((e.key === 'f' || e.key === 'F') && $('#game').classList.contains('active')) $('#flipBtn').click();
 });
 (() => {
   let x0 = null;

@@ -482,3 +482,55 @@ details.credits summary { cursor: pointer; padding: 10px 0; min-height: 44px; di
 .pname small { font-variant-numeric: tabular-nums; font-size: 14px; }
 #moveStrip { font-size: 16px; font-variant-numeric: tabular-nums; }
 .card h3 { font-size: 20px; margin: 0 0 12px; }
+
+/* ================= escritorio (computador) ================= */
+@media (min-width: 1000px) and (min-height: 560px) {
+  :root { --nav-w: 208px; --bs: min(calc(100dvh - 56px), calc(100vw - 480px), 860px); }
+  /* navegación lateral */
+  #home { padding-left: var(--nav-w); }
+  #home > .topbar { margin-left: calc(-1 * var(--nav-w)); padding-left: 22px; }
+  .bottomnav { top: 57px; bottom: 0; right: auto; width: var(--nav-w); flex-direction: column; justify-content: flex-start; gap: 2px;
+    border-top: 0; border-right: 1px solid var(--line); padding: 14px 10px; background: var(--bg); }
+  .bottomnav button { flex: 0 0 auto; flex-direction: row; justify-content: flex-start; gap: 12px; padding: 12px 14px; border-radius: 10px; font-size: 16px; min-height: 48px; }
+  .bottomnav button:hover { background: var(--surface); color: var(--text); }
+  .bottomnav button.active { background: var(--surface); }
+  .bottomnav .ic { width: 22px; height: 22px; margin: 0; }
+  .tabs-body { padding: 28px 40px 48px; }
+  .tab { max-width: 760px; }
+  .tab#tab-play, .tab#tab-settings, .tab#tab-profile { max-width: 640px; }
+  .boardbox.small { width: min(calc(100dvh - 300px), 560px); }
+
+  /* partida: tablero grande y panel lateral */
+  #game.active { display: grid; grid-template-columns: var(--bs) minmax(300px, 380px); grid-auto-rows: min-content;
+    column-gap: 28px; justify-content: center; align-content: center; padding: 24px; }
+  #game .netbanner { grid-column: 1 / -1; order: 0; }
+  #game .boardbox { grid-column: 1; grid-row: 1 / span 12; width: var(--bs); margin: 0; align-self: center; }
+  #game > :not(.boardbox):not(.netbanner) { grid-column: 2; }
+  #game #pTop { order: 1; } #game .movestrip { order: 2; } #game .drawoffer, #game .drillbar, #game .spectbadge, #game .chatbar { order: 3; }
+  #game #pBottom { order: 4; } #game .actions { order: 5; }
+  #game .player { padding: 12px 4px; border-bottom: 1px solid var(--line); }
+  #game #pBottom { border-bottom: 0; border-top: 1px solid var(--line); }
+  #game .clock { font-size: 40px; min-width: 132px; }
+  #game .pname { font-size: 21px; }
+  #game .movestrip { flex-wrap: wrap; align-content: flex-start; overflow-y: auto; overflow-x: hidden; height: calc(var(--bs) - 300px); min-height: 160px; padding: 12px 4px; }
+  #game .movestrip span { font-size: 16px; }
+  #game .actions { padding: 12px 0 0; flex-wrap: wrap; }
+  #game .actions .btn { flex: 1 1 30%; }
+
+  /* análisis: tablero fijo a la izquierda, información a la derecha */
+  #analysis .ana-scroll { display: grid; grid-template-columns: auto minmax(320px, 420px); grid-template-rows: auto 1fr; column-gap: 28px; justify-content: center; align-items: start; padding: 16px 24px 24px; }
+  #analysis .ana-progress { grid-column: 1 / -1; }
+  #analysis .ana-boardrow { grid-column: 1; grid-row: 2; position: sticky; top: 0; }
+  #analysis .ana-boardrow .boardbox { width: min(calc(100dvh - 120px), calc(100vw - 520px), 820px); }
+  #analysis .ana-side { grid-column: 2; grid-row: 2; }
+  #analysis .ana-moves { max-height: 34vh; overflow-y: auto; }
+  .graph { height: 80px; }
+
+  .sheet { border-radius: 18px; margin-bottom: 6vh; }
+  .modal { align-items: center; }
+}
+@media (hover: hover) {
+  .btn:hover { filter: brightness(1.12); }
+  .trow:hover, .hitem:hover, .litem[data-game]:hover { background: var(--surface); }
+  .ana-moves .m:hover { background: var(--surface2); }
+}
