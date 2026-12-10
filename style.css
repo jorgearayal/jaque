@@ -501,7 +501,7 @@ details.credits summary { cursor: pointer; padding: 10px 0; min-height: 44px; di
   .boardbox.small { width: min(calc(100dvh - 300px), 560px); }
 
   /* Jugar en PC: tablero a la izquierda, panel de juego a la derecha */
-  .tab#tab-play { max-width: 1040px; display: grid; grid-template-columns: minmax(320px, 1fr) 440px; gap: 48px; align-items: start; }
+  .tab#tab-play.active { max-width: 1040px; display: grid; grid-template-columns: minmax(320px, 1fr) 440px; gap: 48px; align-items: start; }
   #tab-play .play-board { display: block; width: 100%; max-width: 540px; aspect-ratio: 1; justify-self: end; position: sticky; top: 24px; border-radius: 6px; overflow: hidden; }
   #tab-play .play-board .cg-wrap { border-radius: 6px; }
   #tab-play .play-main { max-width: 440px; }
@@ -683,3 +683,26 @@ details.credits summary { cursor: pointer; padding: 10px 0; min-height: 44px; di
 .ana-live { font-size: 13px; margin: 2px 0 8px; min-height: 18px; font-variant-numeric: tabular-nums; }
 .ana-live b { font-stretch: 85%; }
 .play-board { display: none; }
+
+/* ================= Diseño de escritorio para el resto de secciones ================= */
+@media (min-width: 1000px) and (min-height: 560px) {
+  /* Entrenar: grilla de 2 columnas */
+  #tab-train { max-width: 940px; }
+  #tab-train #trainHub { display: grid; grid-template-columns: 1fr 1fr; column-gap: 48px; }
+  #tab-train .trow { min-height: 72px; }
+
+  /* Online: dos columnas de tarjetas */
+  #tab-online { max-width: 1000px; column-count: 2; column-gap: 48px; }
+  #tab-online > * { break-inside: avoid; }
+
+  /* Amigos: la lista fluye en dos columnas */
+  #tab-friends { max-width: 920px; }
+  #friendItems { column-count: 2; column-gap: 44px; }
+  #friendItems > .litem, #friendItems > .invite { break-inside: avoid; }
+  #friendItems > .list-title { column-span: all; }
+  #friendsRank .rank { max-width: 560px; }
+
+  /* Yo: perfil centrado a un ancho cómodo (los bloques de estadística
+     reparten Bala/Blitz/Rápidas/Corresp a lo ancho y se leen mejor en una columna) */
+  #tab-profile { max-width: 860px; }
+}
