@@ -2415,19 +2415,20 @@ let RANK_ROWS = null;
 state.lastSetup.rankCat ||= 'blitz';
 async function renderRanking() {
   try {
-    RANK_ROWS = await rpc('friends_ranking');
+    RANK_ROWS = await rpc('friends_ranking_v2').catch(() => rpc('friends_ranking'));
     drawRanking();
   } catch (e) { $('#friendsRank').innerHTML = `<div class="empty">${esc(errMsg(e))}</div>`; }
 }
 function drawRanking() {
-  let cat = state.lastSetup.rankCat; if (!CATS.some((c) => c.id === cat)) cat = state.lastSetup.rankCat = 'blitz';
+  const RCATS = [...CATS.map((c) => ({ id: c.id, l: catShort(c.id) })), ...(RANK_ROWS[0] && 'r_960' in RANK_ROWS[0] ? [{ id: '960', l: '960' }] : [])];
+  let cat = state.lastSetup.rankCat; if (!RCATS.some((c) => c.id === cat)) cat = state.lastSetup.rankCat = 'blitz';
   const rk = (r) => r['r_' + cat], gk = (r) => r['g_' + cat];
   const rows = [...RANK_ROWS].sort((x, y) => rk(y) - rk(x));
   const sub = (r) => `${gk(r)} partida${gk(r) === 1 ? '' : 's'}${gk(r) < 10 ? ' · provisional' : ''}`;
-  $('#friendsRank').innerHTML = `<div class="seg" id="rankCat">${CATS.map((c) => `<button data-v="${c.id}">${catShort(c.id)}</button>`).join('')}</div>
+  $('#friendsRank').innerHTML = `<div class="seg" id="rankCat">${RCATS.map((c) => `<button data-v="${c.id}">${c.l}</button>`).join('')}</div>
     <table class="rank">${rows.map((r, i) => `<tr class="${r.is_me ? 'me' : ''}"><td class="n">${i + 1}</td>
       <td><b>@${esc(r.username)}</b><div class="small muted">${sub(r)}</div></td><td class="r">${rk(r)}</td></tr>`).join('')}</table>
-    <p class="muted small">Ranking con ratings online, que valida el servidor. Tu rating contra el computador es personal y lo ves en tu perfil.</p>`;
+    <p class="muted small">${cat === '960' ? 'Rating de Chess960 (uno para todos los ritmos). ' : ''}Ranking con ratings online, que valida el servidor. Tu rating contra el computador es personal y lo ves en tu perfil.</p>`;
   bindSeg($('#rankCat'), cat, (v) => { state.lastSetup.rankCat = v; save(); drawRanking(); });
 }
 
@@ -2435,17 +2436,24 @@ function drawRanking() {
 let SEEK = null;
 state.lastSetup.seekTc ||= '5+0';
 state.lastSetup.seekTc = tcPicker($('#seekTc'), TCG_SEEK, state.lastSetup.seekTc, (v) => { if (SEEK) { $$('#seekTc button[data-v]').forEach((b) => b.classList.toggle('on', b.dataset.v === SEEK.tc)); return; } state.lastSetup.seekTc = v; save(); renderChips(); seekCountsText().then((t) => { if (!SEEK) $('#seekInfo').textContent = t; }); });
+state.lastSetup.seekVar ||= 'std';
+bindSeg($('#seekVar'), state.lastSetup.seekVar, (v) => {
+  if (SEEK) { bindSeg($('#seekVar'), SEEK.variant ? '960' : 'std', () => {}); toast('Cancela la búsqueda para cambiar'); return; }
+  state.lastSetup.seekVar = v; save(); seekCountsText().then((t) => { if (!SEEK) $('#seekInfo').textContent = t; });
+});
+const seekLabel = (o) => `${o.variant ? 'Chess960 ' : ''}${tcGroupOf(o.tc)} ${o.tc}`;
 async function seekCountsText() {
-  try { const rows = await rpc('seek_counts'); const n = (rows.find((r) => r.tc === state.lastSetup.seekTc) || {}).n || 0; return n ? `${n} jugador${n > 1 ? 'es' : ''} buscando ${state.lastSetup.seekTc} ahora` : ''; } catch { return ''; }
+  const is960 = state.lastSetup.seekVar === '960';
+  try { const rows = await rpc(is960 ? 'seek_counts960' : 'seek_counts'); const n = (rows.find((r) => r.tc === state.lastSetup.seekTc) || {}).n || 0; return n ? `${n} jugador${n > 1 ? 'es' : ''} buscando ${is960 ? 'Chess960 ' : ''}${state.lastSetup.seekTc} ahora` : (is960 ? `Rating Chess960: ${cloud.profile?.r_960 ?? 1200}` : ''); } catch { return ''; }
 }
 async function seekTick() {
   if (!SEEK) return;
   try {
-    const gid = await rpc('find_match', { p_tc: SEEK.tc });
+    const gid = await rpc(SEEK.variant ? 'find_match960' : 'find_match', { p_tc: SEEK.tc });
     if (!SEEK) return;
     if (gid) { stopSeek(false); beep(660, 0.15, 'sine'); vibrate([40, 40, 40]); toast('¡Rival encontrado!'); openOnlineGame(gid); return; }
     const secs = Math.round((Date.now() - SEEK.t0) / 1000);
-    $('#seekInfo').textContent = `Buscando rival en ${tcGroupOf(SEEK.tc)} ${SEEK.tc}… ${Math.floor(secs / 60)}:${String(secs % 60).padStart(2, '0')} · rating ±${150 + 10 * secs}`;
+    $('#seekInfo').textContent = `Buscando rival en ${seekLabel(SEEK)}… ${Math.floor(secs / 60)}:${String(secs % 60).padStart(2, '0')} · rating ±${150 + 10 * secs}`;
   } catch (e) { toast(errMsg(e)); stopSeek(true); return; }
   SEEK.timer = setTimeout(seekTick, 2500);
 }
@@ -2461,9 +2469,9 @@ function stopSeek(cancel) {
 }
 $('#seekBtn').onclick = () => {
   if (SEEK) { stopSeek(true); return; }
-  SEEK = { tc: state.lastSetup.seekTc, t0: Date.now(), timer: null };
+  SEEK = { tc: state.lastSetup.seekTc, variant: state.lastSetup.seekVar === '960' ? '960' : null, t0: Date.now(), timer: null };
   $('#seekBtn').textContent = 'Cancelar búsqueda';
-  $('#seekInfo').textContent = `Buscando rival en ${tcGroupOf(SEEK.tc)} ${SEEK.tc}…`;
+  $('#seekInfo').textContent = `Buscando rival en ${seekLabel(SEEK)}…`;
   seekTick();
 };
 document.addEventListener('visibilitychange', () => { if (document.hidden && SEEK) stopSeek(true); });

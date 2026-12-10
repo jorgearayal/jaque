@@ -1980,3 +1980,76 @@ begin
     draw_offer = null, ended_at = now(), updated_at = now()
    where id = p_game;
 end $$;
+-- ================================================================ 960: ranking de amigos y búsqueda de rival
+alter table public.seeks add column if not exists variant text check (variant in ('960'));
+
+-- ranking de amigos con el rating de Chess960 (versión 2: no cambia la firma de friends_ranking)
+create or replace function public.friends_ranking_v2()
+returns table(id uuid, username text, r_bala int, r_blitz int, r_rapidas int, r_corr int, r_960 int,
+              g_bala int, g_blitz int, g_rapidas int, g_corr int, g_960 int, is_me boolean)
+language sql stable security definer set search_path = public as $$
+  select p.id, p.username, p.r_bala, p.r_blitz, p.r_rapidas, p.r_corr, p.r_960,
+         p.g_bala, p.g_blitz, p.g_rapidas, p.g_corr, p.g_960, p.id = auth.uid()
+    from profiles p
+   where p.id = auth.uid()
+      or p.id in (select case when f.a = auth.uid() then f.b else f.a end
+                    from friendships f where auth.uid() in (f.a, f.b) and f.status = 'accepted')
+   order by p.r_blitz desc
+$$;
+revoke all on function public.friends_ranking_v2() from public, anon;
+grant execute on function public.friends_ranking_v2() to authenticated;
+
+-- búsqueda de rival (normal y 960 por separado; 960 empareja por r_960)
+create or replace function public._find_match(p_tc text, p_variant text) returns uuid
+language plpgsql security definer set search_path = public as $$
+declare me uuid := _require_me(); mine public.seeks; opp public.seeks; r int; waited int; gid uuid; w uuid; b uuid;
+begin
+  if p_tc not in ('1+0', '1+1', '2+1', '3+0', '3+2', '5+0', '5+3', '10+0', '10+5', '15+10', '30+0') then raise exception 'Ritmo no disponible para búsqueda'; end if;
+  if p_variant is not null and p_variant <> '960' then raise exception 'Variante no disponible'; end if;
+  select * into mine from seeks where user_id = me for update;
+  if found and mine.game_id is not null then
+    delete from seeks where user_id = me;
+    return mine.game_id;
+  end if;
+  r := case when p_variant = '960' then (select r_960 from profiles where id = me) else _rating(me, _tc_cat(p_tc)) end;
+  waited := coalesce(extract(epoch from now() - mine.created_at)::int, 0);
+  select * into opp from seeks s
+   where s.user_id <> me and s.tc = p_tc and s.variant is not distinct from p_variant
+     and s.game_id is null and s.last_seen > now() - interval '15 seconds'
+     and not _blocked(me, s.user_id)
+     and abs(s.rating - r) <= 150 + 10 * greatest(waited, extract(epoch from now() - s.created_at)::int)
+   order by s.created_at
+   limit 1 for update skip locked;
+  if found then
+    if random() < 0.5 then w := me; b := opp.user_id; else w := opp.user_id; b := me; end if;
+    gid := _new_game(w, b, p_tc, 'online');
+    if p_variant is not null then perform _set_variant(gid, p_variant, _fen960()); end if;
+    update seeks set game_id = gid where user_id = opp.user_id;
+    delete from seeks where user_id = me;
+    return gid;
+  end if;
+  insert into seeks (user_id, tc, rating, variant) values (me, p_tc, r, p_variant)
+  on conflict (user_id) do update set rating = excluded.rating, last_seen = now(),
+    created_at = case when seeks.tc <> excluded.tc or seeks.variant is distinct from excluded.variant then now() else seeks.created_at end,
+    tc = excluded.tc, variant = excluded.variant;
+  return null;
+end $$;
+revoke all on function public._find_match(text, text) from public, anon, authenticated;
+
+create or replace function public.find_match(p_tc text) returns uuid
+language sql security definer set search_path = public as $$ select _find_match(p_tc, null) $$;
+create or replace function public.find_match960(p_tc text) returns uuid
+language sql security definer set search_path = public as $$ select _find_match(p_tc, '960') $$;
+revoke all on function public.find_match960(text) from public, anon;
+grant execute on function public.find_match960(text) to authenticated;
+
+create or replace function public.seek_counts() returns table(tc text, n integer)
+language sql stable security definer set search_path = public as $$
+  select tc, count(*)::int from seeks where game_id is null and variant is null and user_id <> auth.uid() and last_seen > now() - interval '15 seconds' group by tc
+$$;
+create or replace function public.seek_counts960() returns table(tc text, n integer)
+language sql stable security definer set search_path = public as $$
+  select tc, count(*)::int from seeks where game_id is null and variant = '960' and user_id <> auth.uid() and last_seen > now() - interval '15 seconds' group by tc
+$$;
+revoke all on function public.seek_counts960() from public, anon;
+grant execute on function public.seek_counts960() to authenticated;
