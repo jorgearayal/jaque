@@ -2053,3 +2053,23 @@ language sql stable security definer set search_path = public as $$
 $$;
 revoke all on function public.seek_counts960() from public, anon;
 grant execute on function public.seek_counts960() to authenticated;
+
+-- ================================================================ nombre de usuario sin usar el correo
+create or replace function public.handle_new_user() returns trigger
+language plpgsql security definer set search_path = public as $$
+declare base text; cand text; n int := 0;
+begin
+  base := regexp_replace(coalesce(split_part(new.raw_user_meta_data->>'full_name', ' ', 1), 'jugador'), '[^a-zA-Z0-9_]', '', 'g');
+  if length(base) < 3 or public._reserved_name(base) then base := 'jugador'; end if;
+  base := left(base, 14);
+  cand := case when base = 'jugador' then base || (100 + floor(random() * 900))::int else base end;
+  while exists (select 1 from public.profiles where lower(username) = lower(cand)) loop
+    n := n + 1;
+    cand := base || (100 + floor(random() * 9000))::int;
+    exit when n > 30;
+  end loop;
+  insert into public.profiles (id, username, display_name, avatar_url)
+  values (new.id, cand, coalesce(new.raw_user_meta_data->>'full_name', cand), new.raw_user_meta_data->>'avatar_url')
+  on conflict (id) do nothing;
+  return new;
+end $$;

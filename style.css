@@ -543,3 +543,9 @@ details.credits summary { cursor: pointer; padding: 10px 0; min-height: 44px; di
 .headacct.in img { width: 100%; height: 100%; object-fit: cover; }
 #chipOnline.nolog { display: none; }
 .chip { white-space: nowrap; }
+/* entrar */
+.ordiv { display: flex; align-items: center; gap: 10px; margin: 16px 0 6px; color: var(--muted); font-size: 13px; }
+.ordiv::before, .ordiv::after { content: ''; flex: 1; height: 1px; background: var(--line); }
+.lgerr { color: var(--bad-text); min-height: 18px; margin: 6px 0; text-align: left; }
+.codein { font-size: 28px; letter-spacing: .35em; text-align: center; font-variant-numeric: tabular-nums; font-stretch: 85%; }
+#sheetBox input[type=email] { font-size: 16px; }

@@ -5,7 +5,7 @@ import { analyzeGame, uciToSan, fmtEval, winPct } from './analysis.js';
 import { classify } from './openings.js';
 import { loadBook, esName as bookEs, linesFor, bookMove, mainLine } from './book.js';
 import { CHESS_LEARNING_URL } from './config.js';
-import { cloud, initCloud, loggedIn, signInGoogle, signOut, rpc, callFn, deleteAccount, pushSupported, pushState, enablePush, disablePush, notify, refreshProfile, syncTime, serverToLocal, watchGame, watchChat, watchInbox, onAuthChange } from './cloud.js';
+import { cloud, initCloud, loggedIn, signInGoogle, sendEmailCode, verifyEmailCode, signOut, rpc, callFn, deleteAccount, pushSupported, pushState, enablePush, disablePush, notify, refreshProfile, syncTime, serverToLocal, watchGame, watchChat, watchInbox, onAuthChange } from './cloud.js';
 import { DRILL_GROUPS, DRILLS, goalText } from './drills.js';
 import { importChesscom, importLichess } from './importer.js';
 import { VChess, VARIANTS, fen960 } from './vchess.js';
@@ -214,8 +214,8 @@ function renderChips() {
   } else {
     ha.className = 'headacct loginBtn';
     ha.innerHTML = `${ico('me')}<span>Entrar</span>`;
-    ha.setAttribute('aria-label', 'Entrar con Google');
-    ha.title = 'Entrar con Google';
+    ha.setAttribute('aria-label', 'Entrar o crear cuenta');
+    ha.title = 'Entrar o crear cuenta';
     ha.onclick = null;
   }
 }
@@ -369,7 +369,7 @@ function renderAccount() {
   if (!cloud.enabled) { el.innerHTML = '<div class="muted small">Modo local: el juego online y la nube no están configurados.</div>'; return; }
   if (!loggedIn()) {
     el.innerHTML = `<div class="grow"><div class="uname">Sin cuenta</div><div class="muted small">Entra para jugar online, agregar amigos y guardar todo en la nube (también en Chess Learning).</div></div>
-      <button class="btn primary loginBtn">Entrar con Google</button>`;
+      <button class="btn primary loginBtn">Entrar o crear cuenta</button>`;
   } else {
     const p = cloud.profile || {};
     const av = p.avatar_url ? `<img src="${esc(p.avatar_url)}" alt="" referrerpolicy="no-referrer">` : `<div class="avatar">${esc((p.username || '?')[0].toUpperCase())}</div>`;
@@ -412,8 +412,97 @@ async function renderPush() {
 }
 
 document.addEventListener('click', (e) => {
-  if (e.target.closest('.loginBtn')) signInGoogle().catch((err) => toast('No se pudo iniciar sesión: ' + errMsg(err)));
+  if (e.target.closest('.loginBtn')) openLogin();
 });
+// Entrar: Google o correo con código de 6 dígitos (sin contraseña)
+function authErr(err) {
+  const m = String(err?.message || err || '');
+  if (/rate limit|too many|security purposes|seconds/i.test(m)) return 'Espera un minuto antes de pedir otro código.';
+  if (/expired|invalid|token/i.test(m)) return 'El código no es válido o venció. Revisa los 6 dígitos o pide uno nuevo.';
+  if (/not authorized|smtp|sending/i.test(m)) return 'No pudimos enviar el correo. Intenta más tarde o entra con Google.';
+  if (/email/i.test(m)) return 'Revisa que el correo esté bien escrito.';
+  return 'No se pudo iniciar sesión. Intenta de nuevo.';
+}
+// cuentas nuevas con correo parten como «jugador123»: se pide elegir un nombre una vez
+function askUsername() {
+  const p = cloud.profile; if (!loggedIn() || !p || !/^jugador\d*$/i.test(p.username || '')) return;
+  const key = 'jq.askedName.' + p.id;
+  try { if (localStorage.getItem(key)) return; localStorage.setItem(key, '1'); } catch {}
+  openSheet(`<div class="sheethead"><b>Elige tu nombre de usuario</b><button class="btn ghost small" data-close aria-label="Cerrar">✕</button></div>
+    <p class="small muted" style="margin-top:0">Es como te verán tus rivales y amigos. Puedes cambiarlo después en tu perfil.</p>
+    <label class="lbl" for="unIn">Nombre de usuario</label>
+    <input id="unIn" maxlength="20" autocapitalize="off" spellcheck="false" value="${esc(p.username)}">
+    <div class="small lgerr" id="unErr" role="alert"></div>
+    <button class="btn big primary" id="unSave">Guardar</button>`, (box) => {
+    const inp = box.querySelector('#unIn'); setTimeout(() => { inp.focus(); inp.select(); }, 60);
+    box.querySelector('#unSave').onclick = async () => {
+      const v = inp.value.trim();
+      if (!/^[A-Za-z0-9_]{3,20}$/.test(v)) { box.querySelector('#unErr').textContent = 'De 3 a 20 letras, números o guion bajo, sin espacios.'; return; }
+      try { cloud.profile = await rpc('set_username', { p_username: v }); closeSheet(); renderHome(); toast('Listo, ahora eres @' + v); }
+      catch (e) { box.querySelector('#unErr').textContent = errMsg(e); }
+    };
+  });
+}
+function openLogin() {
+  if (!cloud.enabled) { toast('El modo online no está disponible'); return; }
+  let email = '', timer = null;
+  const step1 = () => `<div class="sheethead"><b>Entrar a AndesChess</b><button class="btn ghost small" data-close aria-label="Cerrar">✕</button></div>
+    <button class="btn big" id="lgGoogle">Continuar con Google</button>
+    <div class="ordiv"><span>o con tu correo</span></div>
+    <label class="lbl" for="lgEmail">Correo</label>
+    <input id="lgEmail" type="email" inputmode="email" autocomplete="email" autocapitalize="off" spellcheck="false" maxlength="120" placeholder="nombre@correo.cl" value="${esc(email)}">
+    <div class="small lgerr" id="lgErr" role="alert"></div>
+    <button class="btn big primary" id="lgSend">Enviarme un código</button>
+    <p class="small muted" style="margin:10px 0 0">Te enviamos un código de 6 dígitos; no necesitas contraseña. Si no tienes cuenta, se crea al entrar.</p>`;
+  const step2 = () => `<div class="sheethead"><b>Revisa tu correo</b><button class="btn ghost small" data-close aria-label="Cerrar">✕</button></div>
+    <p class="small" style="margin-top:0">Enviamos un código a <b>${esc(email)}</b>. Puede tardar un minuto; revisa también el spam.</p>
+    <label class="lbl" for="lgCode">Código de 6 dígitos</label>
+    <input id="lgCode" inputmode="numeric" autocomplete="one-time-code" maxlength="6" pattern="[0-9]*" placeholder="123456" class="codein">
+    <div class="small lgerr" id="lgErr" role="alert"></div>
+    <button class="btn big primary" id="lgVerify">Entrar</button>
+    <div class="row gap" style="margin-top:8px"><button class="btn small" id="lgResend">Reenviar código</button><button class="btn small ghost" id="lgBack">Cambiar correo</button></div>`;
+  const show = (html, bind) => openSheet(html, (box) => {
+    const err = (t) => { box.querySelector('#lgErr').textContent = t || ''; };
+    bind(box, err);
+  });
+  const cooldown = (btn) => {
+    let n = 60; btn.disabled = true; clearInterval(timer);
+    const tick = () => { btn.textContent = n > 0 ? `Reenviar en ${n} s` : 'Reenviar código'; if (n-- <= 0) { btn.disabled = false; clearInterval(timer); } };
+    tick(); timer = setInterval(tick, 1000);
+  };
+  const first = () => show(step1(), (box, err) => {
+    box.querySelector('#lgGoogle').onclick = () => signInGoogle().catch((e) => err(authErr(e)));
+    const inp = box.querySelector('#lgEmail');
+    const send = async () => {
+      email = inp.value.trim().toLowerCase();
+      if (!/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(email)) { err('Escribe un correo válido, por ejemplo nombre@correo.cl'); inp.focus(); return; }
+      const b = box.querySelector('#lgSend'); b.disabled = true; b.textContent = 'Enviando…'; err('');
+      try { await sendEmailCode(email); second(); }
+      catch (e) { err(authErr(e)); b.disabled = false; b.textContent = 'Enviarme un código'; }
+    };
+    box.querySelector('#lgSend').onclick = send;
+    inp.onkeydown = (e) => { if (e.key === 'Enter') send(); };
+    inp.oninput = () => err('');
+  });
+  const second = () => show(step2(), (box, err) => {
+    const inp = box.querySelector('#lgCode'); setTimeout(() => inp.focus(), 60);
+    cooldown(box.querySelector('#lgResend'));
+    const verify = async () => {
+      const code = inp.value.replace(/\D/g, '');
+      if (code.length !== 6) { err('El código tiene 6 dígitos.'); inp.focus(); return; }
+      const b = box.querySelector('#lgVerify'); b.disabled = true; b.textContent = 'Entrando…'; err('');
+      try { await verifyEmailCode(email, code); clearInterval(timer); closeSheet(); toast('Entraste a AndesChess'); }
+      catch (e) { err(authErr(e)); b.disabled = false; b.textContent = 'Entrar'; }
+    };
+    box.querySelector('#lgVerify').onclick = verify;
+    inp.oninput = () => { err(''); inp.value = inp.value.replace(/\D/g, '').slice(0, 6); if (inp.value.length === 6) verify(); };
+    box.querySelector('#lgResend').onclick = async (e) => {
+      try { await sendEmailCode(email); toast('Te enviamos otro código'); cooldown(e.currentTarget); } catch (x) { err(authErr(x)); }
+    };
+    box.querySelector('#lgBack').onclick = () => { clearInterval(timer); first(); };
+  });
+  first();
+}
 
 // Navegación: 5 secciones abajo; Entrenar y Yo tienen sub-pantallas (tab-*, con data-parent)
 const NAV_DEFAULT = { train: 'train', me: 'profile' };
@@ -3146,6 +3235,7 @@ async function boot() {
   onAuthChange(async () => {
     if (loggedIn()) { await refreshProfile().catch(() => {}); syncTime(); startInbox(); } else stopInbox();
     renderHome();
+    askUsername();
   });
   renderHome();
   if (loggedIn()) startInbox();

@@ -53,6 +53,15 @@ export async function signInGoogle() {
   const { error } = await cloud.client.auth.signInWithOAuth({ provider: 'google', options: { redirectTo } });
   if (error) throw error;
 }
+// Entrar con correo: se envía un código de 6 dígitos (sin contraseña)
+export async function sendEmailCode(email) {
+  const { error } = await cloud.client.auth.signInWithOtp({ email, options: { shouldCreateUser: true } });
+  if (error) throw error;
+}
+export async function verifyEmailCode(email, token) {
+  const { error } = await cloud.client.auth.verifyOtp({ email, token, type: 'email' });
+  if (error) throw error;
+}
 export async function signOut() {
   if (!TEST) await cloud.client.auth.signOut();
   cloud.user = null; cloud.profile = null; emit();
