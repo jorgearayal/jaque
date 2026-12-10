@@ -99,6 +99,7 @@ function errMsg(e) { return (e && e.message) || String(e); }
 
 // ---------------------------------------------------------------- ajustes
 const THEMES = {
+  andes: { name: 'Atardecer', light: '#efe2d8', dark: '#8a6f86' },
   nogal: { name: 'Nogal', light: '#ead7b6', dark: '#a97a52' },
   clasico: { name: 'Clásico', light: '#f0d9b5', dark: '#b58863' },
   verde: { name: 'Torneo', light: '#eeeed2', dark: '#769656' },
@@ -108,8 +109,9 @@ const THEMES = {
   noche: { name: 'Noche', light: '#7d8796', dark: '#4b5566' },
 };
 const ANIMS = { 0: 'Sin', 120: 'Rápida', 200: 'Normal', 320: 'Lenta' };
-state.prefs = { theme: 'nogal', coords: true, volume: 0.8, vibrate: true, premove: true, autoQueen: false, confirmResign: true,
+state.prefs = { theme: 'andes', coords: true, volume: 0.8, vibrate: true, premove: true, autoQueen: false, confirmResign: true,
   anim: 200, dests: true, ...(state.prefs || {}) };
+if (!state.prefs.themeSet) state.prefs.theme = 'andes';   // nueva paleta: solo cambia si nunca elegiste un tablero
 const P = state.prefs;
 function applyPrefs() {
   const t = THEMES[P.theme] || THEMES.nogal;
@@ -811,11 +813,11 @@ async function endLocal(result, reason) {
 }
 
 function delta960(d) {
-  return `Rating Chess960: ${cloud.profile?.r_960 ?? '–'} <span style="color:${d >= 0 ? 'var(--good)' : '#f08a86'}">(${d >= 0 ? '+' : ''}${d})</span>`;
+  return `Rating Chess960: ${cloud.profile?.r_960 ?? '–'} <span style="color:${d >= 0 ? 'var(--good)' : 'var(--bad-text)'}">(${d >= 0 ? '+' : ''}${d})</span>`;
 }
 function deltaHtml(pool, d, cat) {
   const r = (ratings()[pool][cat] || {}).r;
-  return `Rating ${pool === 'bot' ? 'vs bot ' : ''}${catLabel(cat).toLowerCase()}: ${r} <span style="color:${d >= 0 ? 'var(--good)' : '#f08a86'}">(${d >= 0 ? '+' : ''}${d})</span>`;
+  return `Rating ${pool === 'bot' ? 'vs bot ' : ''}${catLabel(cat).toLowerCase()}: ${r} <span style="color:${d >= 0 ? 'var(--good)' : 'var(--bad-text)'}">(${d >= 0 ? '+' : ''}${d})</span>`;
 }
 
 function showEnd(myScore, reason, deltaTxt, rec) {
@@ -2148,7 +2150,7 @@ $('#settingsBody').addEventListener('change', (e) => {
 });
 $('#settingsBody').addEventListener('click', (e) => {
   const t = e.target.closest('[data-theme]'); if (!t) return;
-  P.theme = t.dataset.theme; save(); applyPrefs();
+  P.theme = t.dataset.theme; P.themeSet = true; save(); applyPrefs();
   $$('.theme').forEach((b) => b.classList.toggle('on', b === t));
 });
 applyPrefs();
@@ -2771,9 +2773,9 @@ function renderGraph() {
   const marks = A.data.moves.map((m, i) => (m.cls === 'blunder' || m.cls === 'mistake')
     ? `<circle cx="${pts[i + 1][0].toFixed(1)}" cy="${pts[i + 1][1].toFixed(1)}" r="2.2" fill="${m.cls === 'blunder' ? '#f06b66' : '#f0a24c'}"/>` : '').join('');
   $('#evalGraph').innerHTML = `<rect x="0" y="0" width="${W}" height="${H}" fill="#2b241c"/>
-    <polygon points="0,${H} ${line} ${W},${H}" fill="#efe6d8"/>
+    <polygon points="0,${H} ${line} ${W},${H}" fill="#efe9f3"/>
     <line x1="0" y1="${H / 2}" x2="${W}" y2="${H / 2}" stroke="#8a7a66" stroke-width=".5" stroke-dasharray="2 2"/>
-    ${marks}<line id="gCursor" x1="0" y1="0" x2="0" y2="${H}" stroke="#d4a24c" stroke-width="1.2"/>`;
+    ${marks}<line id="gCursor" x1="0" y1="0" x2="0" y2="${H}" stroke="#f2945c" stroke-width="1.2"/>`;
   $('#evalGraph').onclick = (e) => { const r = e.currentTarget.getBoundingClientRect(); gotoPly(Math.round((e.clientX - r.left) / r.width * (n - 1))); };
 }
 function renderAnaMoves() {

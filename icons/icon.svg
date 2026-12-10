@@ -1,9 +1,9 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
-  <rect width="512" height="512" rx="112" fill="#1b1714"/>
+  <rect width="512" height="512" rx="112" fill="#17141f"/>
   <g transform="translate(56 50) scale(4)">
-    <path fill="#d4a24c" d="M24 84h52a4 4 0 0 1 4 4v4a4 4 0 0 1-4 4H24a4 4 0 0 1-4-4v-4a4 4 0 0 1 4-4z"/>
-    <path fill="#d4a24c" d="M31 80c0-13 5-20 13-26l2-3c-5 1-9 2-13 1-5-1-9-4-10-8-1-3 0-5 2-8l12-13 2-10c0-2 2-3 4-2l6 6c17 1 29 13 30 31 1 12-3 23-8 32z"/>
-    <circle cx="42" cy="31" r="3.2" fill="#1b1714"/>
-    <path d="M56 26c6 4 10 10 11 18M60 20c7 5 12 12 13 21" stroke="#1b1714" stroke-width="3" stroke-linecap="round" fill="none"/>
+    <path fill="#f2945c" d="M24 84h52a4 4 0 0 1 4 4v4a4 4 0 0 1-4 4H24a4 4 0 0 1-4-4v-4a4 4 0 0 1 4-4z"/>
+    <path fill="#f2945c" d="M31 80c0-13 5-20 13-26l2-3c-5 1-9 2-13 1-5-1-9-4-10-8-1-3 0-5 2-8l12-13 2-10c0-2 2-3 4-2l6 6c17 1 29 13 30 31 1 12-3 23-8 32z"/>
+    <circle cx="42" cy="31" r="3.2" fill="#17141f"/>
+    <path d="M56 26c6 4 10 10 11 18M60 20c7 5 12 12 13 21" stroke="#17141f" stroke-width="3" stroke-linecap="round" fill="none"/>
   </g>
 </svg>
