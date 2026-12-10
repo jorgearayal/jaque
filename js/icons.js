@@ -1,5 +1,7 @@
 // Íconos: Lucide (ISC, https://lucide.dev). Trazo con currentColor.
 export const ICONS = {
+"dice": "<rect width=\"18\" height=\"18\" x=\"3\" y=\"3\" rx=\"2\" ry=\"2\" /> <path d=\"M16 8h.01\" /> <path d=\"M8 8h.01\" /> <path d=\"M8 16h.01\" /> <path d=\"M16 16h.01\" /> <path d=\"M12 12h.01\" />",
+"plus": "<path d=\"M5 12h14\" /> <path d=\"M12 5v14\" />",
 "first": "<path d=\"m11 17-5-5 5-5\" /> <path d=\"m18 17-5-5 5-5\" />",
 "prev": "<path d=\"m15 18-6-6 6-6\" />",
 "next": "<path d=\"m9 18 6-6-6-6\" />",

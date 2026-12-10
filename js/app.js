@@ -2346,7 +2346,7 @@ $('#variantsBtn').onclick = () => {
   openSheet(`<div class="sheethead"><b>Variantes</b><button class="btn ghost small" data-close>✕</button></div>
     <div class="seg" id="vKind">${Object.entries(VARIANTS).map(([k, v]) => `<button data-v="${k}">${v.short}</button>`).join('')}</div>
     <p class="small" id="vDesc" style="margin:10px 0 0"></p>
-    <div id="v960" class="row between" style="margin-top:8px"><span class="muted small" id="vPos"></span><button class="btn small" id="vOther">🎲 Otra posición</button></div>
+    <div id="v960" class="row between" style="margin-top:8px"><span class="muted small" id="vPos"></span><button class="btn small icbtn" id="vOther">${ico('dice')}<span>Otra posición</span></button></div>
     <label class="lbl">Contra</label><div class="seg" id="vOpp"><button data-v="bot">Computador</button><button data-v="two">Dos jugadores</button></div>
     <div class="muted small" id="vOppHint" style="margin-top:6px"></div>
     <div id="vBotOpts"><label class="lbl">Juegas con</label><div class="seg" id="vColor"><button data-v="w">Blancas</button><button data-v="b">Negras</button><button data-v="r">Al azar</button></div></div>

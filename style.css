@@ -641,3 +641,15 @@ details.credits summary { cursor: pointer; padding: 10px 0; min-height: 44px; di
 .ccard { background: none !important; border: 0 !important; border-bottom: 1px solid var(--line) !important; border-radius: 0 !important; padding: 14px 0 !important; margin: 0 !important; }
 .invite { border: 0 !important; border-top: 2px solid var(--text) !important; border-radius: 0 !important; padding: 14px 0 0 !important; }
 .hres { border-radius: 0 !important; background: none !important; font-stretch: 78%; font-size: 20px; font-weight: 800; }
+/* Marcador: logros y finales como filas, sin caja */
+.achs { gap: 0 !important; }
+.ach { background: none !important; border: 0 !important; border-bottom: 1px solid var(--line) !important; border-radius: 0 !important; padding: 14px 0 !important; }
+.ach.done { box-shadow: inset 3px 0 0 var(--accent); padding-left: 12px !important; }
+.drill { background: none !important; border: 0 !important; border-bottom: 1px solid var(--line) !important; border-radius: 0 !important; margin: 0 !important; padding: 14px 0 !important; }
+.icbtn { display: inline-flex; align-items: center; gap: 6px; } .icbtn .ic { width: 16px; height: 16px; }
+/* áreas táctiles de 44 px */
+.btn.small { min-height: 44px; }
+.headacct { min-height: 44px; min-width: 44px; } .headacct.in { width: 44px; height: 44px; }
+.back { min-height: 44px; display: inline-flex; align-items: center; }
+.linkbtn { min-height: 44px; display: inline-flex; align-items: center; }
+.plink { display: inline-flex; align-items: center; min-height: 44px; }
