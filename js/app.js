@@ -1748,21 +1748,30 @@ function asSync() {
     || '<span class="n empty">Mueve las piezas o importa un PGN</span>';
   const strip = $('#anaSetupMoves'); strip.scrollLeft = strip.scrollWidth;
 }
+function asAskPromo(color) {
+  return new Promise((resolve) => {
+    const el = $('#asPromo');
+    const g = color === 'w' ? { q: '♕', r: '♖', b: '♗', n: '♘' } : { q: '♛', r: '♜', b: '♝', n: '♞' };
+    el.innerHTML = Object.entries(g).map(([k, v]) => `<button data-p="${k}" aria-label="${{ q: 'dama', r: 'torre', b: 'alfil', n: 'caballo' }[k]}">${v}</button>`).join('');
+    el.classList.remove('hidden');
+    el.onclick = (e) => { const b = e.target.closest('button'); el.classList.add('hidden'); resolve(b ? b.dataset.p : null); };
+  });
+}
 function asMove(from, to) {
   const c = AS.chess, pc = c.get(from);
-  const promo = pc && pc.type === 'p' && (to[1] === '8' || to[1] === '1') ? 'q' : undefined;
-  try { c.move({ from, to, promotion: promo }); } catch { asSync(); return; }
-  asSync();
+  const apply = (promo) => { try { c.move({ from, to, promotion: promo }); } catch {} asSync(); };
+  if (pc && pc.type === 'p' && (to[1] === '8' || to[1] === '1')) { asAskPromo(pc.color).then((p) => { if (p) apply(p); else asSync(); }); return; }
+  apply(undefined);
 }
 function renderAnalyze() {
-  if (!AS) AS = { chess: new Chess(), flip: false, cg: null };
+  if (!AS) AS = { chess: new Chess(), flip: false, cg: null, startFen: null };
   if (!AS.cg) AS.cg = Chessground($('#anaSetupBoard'), { animation: { duration: 150 }, movable: { free: false, events: { after: asMove } }, drawable: { enabled: true } });
   asSync(); requestAnimationFrame(() => { try { AS.cg.redrawAll(); } catch {} });
 }
 TAB_HOOKS.analyze = renderAnalyze;
 $('#asFlip').onclick = () => { AS.flip = !AS.flip; asSync(); };
 $('#asUndo').onclick = () => { AS.chess.undo(); asSync(); };
-$('#asReset').onclick = () => { AS.chess = new Chess(); asSync(); };
+$('#asReset').onclick = () => { AS.chess = new Chess(); AS.startFen = null; asSync(); };
 $('#asPgn').onclick = () => {
   openSheet(`<div class="sheethead"><b>Importar PGN</b><button class="btn ghost small" data-close aria-label="Cerrar">✕</button></div>
     <p class="small muted" style="margin-top:0">Pega el PGN de una partida (o una posición FEN) y la cargo en el tablero.</p>
@@ -1778,16 +1787,30 @@ $('#asPgn').onclick = () => {
         else c.loadPgn(txt, { strict: false });
       } catch { err.textContent = 'No pude leer ese PGN. Revisa que esté completo.'; return; }
       if (!c.history().length && c.fen() === new Chess().fen()) { err.textContent = 'No encontré jugadas en ese PGN.'; return; }
-      AS.chess = c; closeSheet(); asSync(); toast('PGN cargado');
+      AS.chess = c; AS.startFen = (c.header().SetUp === '1' && c.header().FEN) ? c.header().FEN : null; closeSheet(); asSync(); toast('PGN cargado');
+    };
+  });
+};
+$('#asFen').onclick = () => {
+  openSheet(`<div class="sheethead"><b>Posición FEN</b><button class="btn ghost small" data-close aria-label="Cerrar">✕</button></div>
+    <p class="small muted" style="margin-top:0">Pega una posición en notación FEN. El bando a mover va dentro del FEN (<code>w</code> o <code>b</code>).</p>
+    <input id="fenIn" autocapitalize="off" autocomplete="off" spellcheck="false" placeholder="rnbqkbnr/pppppppp/… w KQkq - 0 1" style="width:100%">
+    <div class="small lgerr" id="fenErr" role="alert"></div>
+    <button class="btn big primary" id="fenLoad">Cargar</button>`, (box) => {
+    box.querySelector('#fenLoad').onclick = () => {
+      const txt = box.querySelector('#fenIn').value.trim(), err = box.querySelector('#fenErr');
+      if (!txt) { err.textContent = 'Pega un FEN primero.'; return; }
+      const c = new Chess();
+      try { c.load(txt); } catch { err.textContent = 'Ese FEN no es válido.'; return; }
+      AS.chess = c; AS.startFen = txt; closeSheet(); asSync(); toast('Posición cargada');
     };
   });
 };
 $('#asAnalyze').onclick = async () => {
-  const sans = AS.chess.history();
-  if (sans.length < 1) { toast('Haz algunas jugadas o importa un PGN'); return; }
-  const op = await classify(sans).catch(() => null);
-  const c = new Chess(); sans.forEach((s) => c.move(s));
-  const rec = { id: 'ana-' + Date.now(), sans, myColor: 'w', names: { w: 'Blancas', b: 'Negras' }, opp: { name: 'Negras' },
+  const c = AS.chess, sans = c.history();
+  if (!sans.length && !AS.startFen) { toast('Haz algunas jugadas o carga una posición'); return; }
+  const op = AS.startFen ? null : await classify(sans).catch(() => null);
+  const rec = { id: 'ana-' + Date.now(), sans, startFen: AS.startFen || undefined, myColor: 'w', names: { w: 'Blancas', b: 'Negras' }, opp: { name: 'Negras' },
     result: c.isCheckmate() ? (c.turn() === 'w' ? '0-1' : '1-0') : null, opening: op ? op.name : null, eco: op ? op.eco : null,
     date: Date.now(), pgn: c.pgn() };
   openAnalysis(rec, 'analyze');
@@ -3114,12 +3137,13 @@ function openAnalysis(rec, from) {
   $('#evalGraph').innerHTML = '';
   if (rec.famous && !rec.analysis && state.famAna && state.famAna[rec.id]) rec.analysis = state.famAna[rec.id];
   if (rec.analysis) { A.data = rec.analysis; afterAnalysis(); return; }
-  if (!rec.sans.length) { $('#anaInfo').textContent = 'Partida sin jugadas.'; return; }
+  $('#fromHere').classList.toggle('hidden', !!rec.startFen);
+  if (!rec.sans.length && !rec.startFen) { $('#anaInfo').textContent = 'Partida sin jugadas.'; return; }
   runAnalysis();
 }
 // analiza una partida y guarda el resultado (teléfono y nube); lo usan el análisis y "Mis errores"
 async function analyzeRec(rec, onProgress, engine = getAnaEngine()) {
-  const res = await analyzeGame(engine, rec.sans, onProgress);
+  const res = await analyzeGame(engine, rec.sans, onProgress, rec.startFen || undefined);
   const compact = {
     evals: res.evals.map((e) => ({ cpW: e.cpW, mate: e.mate, best: e.best })),
     moves: res.moves.map((m) => ({ cls: m.cls ? m.cls.key : null, isBest: m.isBest, best: m.bestUci })),
@@ -3199,7 +3223,7 @@ function gotoPly(ply) {
   const sans = A.rec.sans;
   ply = Math.max(0, Math.min(sans.length, ply));
   A.ply = ply;
-  const c = new Chess();
+  const c = new Chess(A.rec.startFen || undefined);
   let last = null;
   for (let i = 0; i < ply; i++) last = c.move(sans[i]);
   const shapes = [];

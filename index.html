@@ -144,13 +144,14 @@
     <div class="tab" id="tab-analyze" data-parent="train"><button class="btn ghost small back" data-open="train">‹ Entrenar</button>
       <h2 style="margin-bottom:2px">Analizar una partida</h2>
       <p class="muted small" style="margin-top:0">Mueve las piezas en el tablero o pega un PGN, y analiza con el motor.</p>
-      <div class="boardbox small"><div id="anaSetupBoard" class="board"></div></div>
+      <div class="boardbox small"><div id="anaSetupBoard" class="board"></div><div class="promo hidden" id="asPromo"></div></div>
       <div class="movestrip" id="anaSetupMoves"></div>
       <div class="row gap" style="flex-wrap:wrap;margin-top:8px">
         <button class="btn small" id="asFlip">Girar</button>
         <button class="btn small" id="asUndo">Deshacer</button>
         <button class="btn small" id="asReset">Reiniciar</button>
         <button class="btn small" id="asPgn">Importar PGN</button>
+        <button class="btn small" id="asFen">Posición FEN</button>
       </div>
       <button class="btn primary big" id="asAnalyze" style="margin-top:10px">Analizar</button>
     </div>
