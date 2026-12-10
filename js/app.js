@@ -282,6 +282,7 @@ function renderHome() {
   renderStats();
   renderHistory();
   renderPlayExtras();
+  renderBell();
 }
 
 // ---------------------------------------------------------------- estadísticas por ritmo
@@ -2536,6 +2537,46 @@ function renderCommunity() {
   show(state.lastSetup.commView);
 }
 TAB_HOOKS.community = renderCommunity;
+
+// ---- Centro de notificaciones ----
+async function renderBell() {
+  const bell = $('#headBell'); if (!bell) return;
+  if (!cloud.enabled || !loggedIn()) { bell.classList.add('hidden'); setBadge('#bellBadge', 0); setBadge('#communityBadge', 0); return; }
+  bell.classList.remove('hidden');
+  try { const n = await rpc('notifications_unread'); setBadge('#bellBadge', n); setBadge('#communityBadge', n); } catch { /* sin conexión */ }
+}
+function notifRow(n) {
+  const who = n.actor_name ? '@' + esc(n.actor_name) : 'Alguien';
+  const lbl = { post: 'publicación', comment: 'comentario', thread: 'tema', reply: 'respuesta' }[n.ref_kind] || 'publicación';
+  let txt;
+  if (n.kind === 'comment') txt = `${who} comentó tu publicación`;
+  else if (n.kind === 'reply') txt = `${who} respondió tu tema${n.title ? ': ' + esc(n.title) : ''}`;
+  else txt = `${n.likers > 1 ? 'A ' + n.likers + ' personas les gustó' : who + ' le gustó'} tu ${lbl}`;
+  return `<button class="notif${n.read ? '' : ' unread'}" data-nav-kind="${n.nav_kind}" data-nav-id="${n.nav_id}">
+    <div class="notxt">${txt}</div><div class="muted small">${fmtWhen(Date.parse(n.at))}</div></button>`;
+}
+function openNotifications() {
+  openSheet('<div class="sheethead"><b>Notificaciones</b><button class="btn ghost small" data-close aria-label="Cerrar">✕</button></div><div id="notifList" class="muted small">Cargando…</div>', async (box) => {
+    let rows = [];
+    try { rows = await rpc('list_notifications', { p_limit: 30 }); } catch { /* ignore */ }
+    const el = box.querySelector('#notifList');
+    el.innerHTML = rows.length ? rows.map(notifRow).join('') : '<div class="empty">No tienes notificaciones todavía.</div>';
+    rpc('mark_notifications_read').then(renderBell).catch(() => {});
+    el.onclick = (e) => { const r = e.target.closest('[data-nav-id]'); if (!r) return; closeSheet(); navFromNotif(r.dataset.navKind, r.dataset.navId); };
+  });
+}
+function navFromNotif(kind, id) {
+  if (kind === 'thread') { state.lastSetup.commView = 'forum'; FORUM_CAT = null; FORUM_THREAD = id; goTab('community'); }
+  else openWallThread(id);
+}
+async function openWallThread(pid) {
+  state.lastSetup.commView = 'wall';
+  try { WALL = await rpc('list_posts', { p_limit: 40 }); } catch { /* ignore */ }
+  WALL_THREAD = pid; goTab('community');
+}
+if ($('#headBell')) $('#headBell').onclick = openNotifications;
+onAuthChange(renderBell);
+setInterval(() => { if (loggedIn()) renderBell(); }, 45000);
 
 // ---- Noticias ----
 let NEWS = null;

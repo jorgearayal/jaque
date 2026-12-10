@@ -2594,3 +2594,135 @@ do $$ declare f record; begin
     where n.nspname='public' and p.proname in ('toggle_like','list_posts','list_comments','get_thread','list_replies')
   loop execute format('revoke all on function %s from public, anon', f.sig); execute format('grant execute on function %s to authenticated', f.sig); end loop;
 end $$;
+
+-- ===================== Comunidad: centro de notificaciones en la app (dic-2026) =====================
+create table if not exists public.notifications (
+  id uuid primary key default gen_random_uuid(),
+  owner uuid not null references public.profiles(id) on delete cascade,
+  kind text not null check (kind in ('comment','reply','like')),
+  ref_kind text not null, ref_id uuid not null,
+  actor uuid references public.profiles(id) on delete set null,
+  read boolean not null default false,
+  created_at timestamptz not null default now(), updated_at timestamptz not null default now()
+);
+create index if not exists notifications_owner_idx on public.notifications (owner, updated_at desc);
+create unique index if not exists notifications_like_uniq on public.notifications (owner, ref_kind, ref_id) where kind = 'like';
+alter table public.notifications enable row level security;
+revoke select, insert, update, delete on public.notifications from anon, authenticated;
+create or replace function public._notify(p_owner uuid, p_kind text, p_ref_kind text, p_ref_id uuid, p_actor uuid)
+returns void language plpgsql security definer set search_path = public as $$
+begin
+  if p_owner is null or p_owner = p_actor then return; end if;
+  if p_kind = 'like' then
+    insert into public.notifications(owner, kind, ref_kind, ref_id, actor)
+    values (p_owner, 'like', p_ref_kind, p_ref_id, p_actor)
+    on conflict (owner, ref_kind, ref_id) where kind = 'like'
+    do update set read = false, actor = p_actor, updated_at = now();
+  else
+    insert into public.notifications(owner, kind, ref_kind, ref_id, actor)
+    values (p_owner, p_kind, p_ref_kind, p_ref_id, p_actor);
+  end if;
+end $$;
+revoke all on function public._notify(uuid,text,text,uuid,uuid) from public, anon, authenticated;
+create or replace function public.list_notifications(p_limit int default 30)
+returns table(id uuid, kind text, actor_name text, likers int, nav_kind text, nav_id uuid, title text, read boolean, at timestamptz)
+language sql stable security definer set search_path = public as $$
+  select n.id, n.kind,
+    (select username from public.profiles where id = n.actor) as actor_name,
+    case when n.kind='like' then (select count(*)::int from public.content_likes cl where cl.kind=n.ref_kind and cl.target=n.ref_id) end as likers,
+    case n.ref_kind when 'thread' then 'thread' when 'reply' then 'thread' else 'post' end as nav_kind,
+    case n.ref_kind
+      when 'post' then n.ref_id when 'comment' then (select post from public.post_comments where id=n.ref_id)
+      when 'thread' then n.ref_id when 'reply' then (select thread from public.forum_replies where id=n.ref_id) end as nav_id,
+    case n.ref_kind
+      when 'thread' then (select title from public.forum_threads where id=n.ref_id)
+      when 'reply' then (select t.title from public.forum_threads t join public.forum_replies r on r.thread=t.id where r.id=n.ref_id) end as title,
+    n.read, greatest(n.created_at, n.updated_at) as at
+  from public.notifications n where n.owner = auth.uid()
+  order by greatest(n.created_at, n.updated_at) desc limit least(coalesce(p_limit,30),50);
+$$;
+create or replace function public.notifications_unread()
+returns int language sql stable security definer set search_path = public as $$
+  select count(*)::int from public.notifications where owner = auth.uid() and not read; $$;
+create or replace function public.mark_notifications_read()
+returns void language sql security definer set search_path = public as $$
+  update public.notifications set read = true where owner = auth.uid() and not read; $$;
+do $$ declare f record; begin
+  for f in select p.oid::regprocedure as sig from pg_proc p join pg_namespace n on n.oid=p.pronamespace
+    where n.nspname='public' and p.proname in ('list_notifications','notifications_unread','mark_notifications_read')
+  loop execute format('revoke all on function %s from public, anon', f.sig); execute format('grant execute on function %s to authenticated', f.sig); end loop;
+end $$;
+create or replace function public.create_comment(p_post uuid, p_body text)
+returns uuid language plpgsql security definer set search_path = public as $$
+declare me uuid := auth.uid(); b text := btrim(p_body); nid uuid; recent int; pauthor uuid;
+begin
+  if me is null then raise exception 'No autenticado' using errcode='28000'; end if;
+  if not exists (select 1 from public.posts where id = p_post and not hidden) then raise exception 'Esa publicacion no existe' using errcode='P0001'; end if;
+  if length(b) < 1 then raise exception 'Escribe un comentario' using errcode='P0001'; end if;
+  if length(b) > 300 then raise exception 'Maximo 300 caracteres' using errcode='P0001'; end if;
+  select count(*) into recent from public.post_comments where author = me and created_at > now() - interval '1 hour';
+  if recent >= 40 then raise exception 'Demasiados comentarios en la ultima hora. Espera un poco.' using errcode='P0001'; end if;
+  insert into public.post_comments(post, author, body) values (p_post, me, b) returning id into nid;
+  update public.posts set reply_count = reply_count + 1 where id = p_post;
+  select author into pauthor from public.posts where id = p_post;
+  perform public._notify(pauthor, 'comment', 'post', p_post, me);
+  return nid;
+end $$;
+create or replace function public.create_reply(p_thread uuid, p_body text)
+returns uuid language plpgsql security definer set search_path = public as $$
+declare me uuid := auth.uid(); b text := btrim(p_body); nid uuid; recent int; tauthor uuid;
+begin
+  if me is null then raise exception 'No autenticado' using errcode='28000'; end if;
+  if not exists (select 1 from public.forum_threads where id = p_thread and not hidden) then raise exception 'Ese tema no existe' using errcode='P0001'; end if;
+  if length(b) < 1 then raise exception 'Escribe una respuesta' using errcode='P0001'; end if;
+  if length(b) > 2000 then raise exception 'Maximo 2000 caracteres' using errcode='P0001'; end if;
+  select count(*) into recent from public.forum_replies where author = me and created_at > now() - interval '1 hour';
+  if recent >= 40 then raise exception 'Demasiadas respuestas en la ultima hora. Espera un poco.' using errcode='P0001'; end if;
+  insert into public.forum_replies(thread, author, body) values (p_thread, me, b) returning id into nid;
+  update public.forum_threads set reply_count = reply_count + 1, last_at = now() where id = p_thread;
+  select author into tauthor from public.forum_threads where id = p_thread;
+  perform public._notify(tauthor, 'reply', 'thread', p_thread, me);
+  return nid;
+end $$;
+create or replace function public.toggle_like(p_kind text, p_id uuid)
+returns table(likes int, liked boolean)
+language plpgsql security definer set search_path = public as $$
+declare me uuid := auth.uid(); now_liked boolean; owner_id uuid;
+begin
+  if me is null then raise exception 'No autenticado' using errcode='28000'; end if;
+  if p_kind not in ('post','comment','thread','reply') then raise exception 'Tipo invalido'; end if;
+  if not public._likeable_exists(p_kind, p_id) then raise exception 'No existe' using errcode='P0001'; end if;
+  if exists (select 1 from public.content_likes where kind=p_kind and target=p_id and liker=me) then
+    delete from public.content_likes where kind=p_kind and target=p_id and liker=me; now_liked := false;
+  else
+    insert into public.content_likes(kind,target,liker) values (p_kind,p_id,me) on conflict do nothing; now_liked := true;
+    select case p_kind
+      when 'post' then (select author from public.posts where id=p_id)
+      when 'comment' then (select author from public.post_comments where id=p_id)
+      when 'thread' then (select author from public.forum_threads where id=p_id)
+      when 'reply' then (select author from public.forum_replies where id=p_id) end into owner_id;
+    perform public._notify(owner_id, 'like', p_kind, p_id, me);
+  end if;
+  return query select (select count(*)::int from public.content_likes where kind=p_kind and target=p_id), now_liked;
+end $$;
+-- list_notifications con ref_kind:
+drop function if exists public.list_notifications(int);
+create or replace function public.list_notifications(p_limit int default 30)
+returns table(id uuid, kind text, ref_kind text, actor_name text, likers int, nav_kind text, nav_id uuid, title text, read boolean, at timestamptz)
+language sql stable security definer set search_path = public as $$
+  select n.id, n.kind, n.ref_kind,
+    (select username from public.profiles where id = n.actor) as actor_name,
+    case when n.kind='like' then (select count(*)::int from public.content_likes cl where cl.kind=n.ref_kind and cl.target=n.ref_id) end as likers,
+    case n.ref_kind when 'thread' then 'thread' when 'reply' then 'thread' else 'post' end as nav_kind,
+    case n.ref_kind
+      when 'post' then n.ref_id when 'comment' then (select post from public.post_comments where id=n.ref_id)
+      when 'thread' then n.ref_id when 'reply' then (select thread from public.forum_replies where id=n.ref_id) end as nav_id,
+    case n.ref_kind
+      when 'thread' then (select title from public.forum_threads where id=n.ref_id)
+      when 'reply' then (select t.title from public.forum_threads t join public.forum_replies r on r.thread=t.id where r.id=n.ref_id) end as title,
+    n.read, greatest(n.created_at, n.updated_at) as at
+  from public.notifications n where n.owner = auth.uid()
+  order by greatest(n.created_at, n.updated_at) desc limit least(coalesce(p_limit,30),50);
+$$;
+revoke all on function public.list_notifications(int) from public, anon;
+grant execute on function public.list_notifications(int) to authenticated;
