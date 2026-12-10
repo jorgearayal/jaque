@@ -2174,3 +2174,127 @@ alter table public.news_sources enable row level security;
 revoke select, insert, update, delete on public.news_items  from anon, authenticated;
 revoke select, insert, update, delete on public.news_sources from anon, authenticated;
 -- feeds iniciales (editables): Lichess (atom) y Chess.com (rss)
+
+-- ===================== Comunidad · Fase 2: Muro + admin (dic-2026) =====================
+alter table public.profiles add column if not exists is_admin boolean not null default false;
+create or replace function public.is_admin()
+returns boolean language sql stable security definer set search_path = public as $$
+  select coalesce((select is_admin from public.profiles where id = auth.uid()), false);
+$$;
+create table if not exists public.posts (
+  id uuid primary key default gen_random_uuid(),
+  author uuid not null references public.profiles(id) on delete cascade,
+  body text not null, created_at timestamptz not null default now(),
+  reply_count int not null default 0, hidden boolean not null default false
+);
+create index if not exists posts_created_idx on public.posts (created_at desc) where not hidden;
+create table if not exists public.post_comments (
+  id uuid primary key default gen_random_uuid(),
+  post uuid not null references public.posts(id) on delete cascade,
+  author uuid not null references public.profiles(id) on delete cascade,
+  body text not null, created_at timestamptz not null default now(), hidden boolean not null default false
+);
+create index if not exists post_comments_post_idx on public.post_comments (post, created_at);
+create table if not exists public.content_reports (
+  id uuid primary key default gen_random_uuid(),
+  kind text not null check (kind in ('post','comment')), target uuid not null,
+  reporter uuid not null references public.profiles(id) on delete cascade,
+  reason text, created_at timestamptz not null default now(),
+  unique (kind, target, reporter)
+);
+alter table public.posts enable row level security;
+alter table public.post_comments enable row level security;
+alter table public.content_reports enable row level security;
+revoke insert, update, delete on public.posts, public.post_comments, public.content_reports from anon, authenticated;
+revoke select on public.posts, public.post_comments, public.content_reports from anon, authenticated;
+create or replace function public.create_post(p_body text)
+returns uuid language plpgsql security definer set search_path = public as $$
+declare me uuid := auth.uid(); b text := btrim(p_body); nid uuid; recent int;
+begin
+  if me is null then raise exception 'No autenticado' using errcode = '28000'; end if;
+  if length(b) < 2 then raise exception 'Escribe algo un poco mas largo' using errcode='P0001'; end if;
+  if length(b) > 500 then raise exception 'Maximo 500 caracteres' using errcode='P0001'; end if;
+  select count(*) into recent from public.posts where author = me and created_at > now() - interval '1 hour';
+  if recent >= 15 then raise exception 'Demasiadas publicaciones en la ultima hora. Espera un poco.' using errcode='P0001'; end if;
+  if exists (select 1 from public.posts where author = me and created_at > now() - interval '15 seconds') then
+    raise exception 'Vas muy rapido: espera unos segundos.' using errcode='P0001'; end if;
+  insert into public.posts(author, body) values (me, b) returning id into nid; return nid;
+end $$;
+create or replace function public.create_comment(p_post uuid, p_body text)
+returns uuid language plpgsql security definer set search_path = public as $$
+declare me uuid := auth.uid(); b text := btrim(p_body); nid uuid; recent int;
+begin
+  if me is null then raise exception 'No autenticado' using errcode='28000'; end if;
+  if not exists (select 1 from public.posts where id = p_post and not hidden) then raise exception 'Esa publicacion no existe' using errcode='P0001'; end if;
+  if length(b) < 1 then raise exception 'Escribe un comentario' using errcode='P0001'; end if;
+  if length(b) > 300 then raise exception 'Maximo 300 caracteres' using errcode='P0001'; end if;
+  select count(*) into recent from public.post_comments where author = me and created_at > now() - interval '1 hour';
+  if recent >= 40 then raise exception 'Demasiados comentarios en la ultima hora. Espera un poco.' using errcode='P0001'; end if;
+  insert into public.post_comments(post, author, body) values (p_post, me, b) returning id into nid;
+  update public.posts set reply_count = reply_count + 1 where id = p_post; return nid;
+end $$;
+create or replace function public.list_posts(p_limit int default 40, p_before timestamptz default null)
+returns table(id uuid, username text, body text, created_at timestamptz, reply_count int, mine boolean, can_del boolean)
+language sql stable security definer set search_path = public as $$
+  select p.id, pr.username, p.body, p.created_at, p.reply_count,
+         (p.author = auth.uid()) as mine, (p.author = auth.uid() or public.is_admin()) as can_del
+  from public.posts p join public.profiles pr on pr.id = p.author
+  where not p.hidden and (p_before is null or p.created_at < p_before)
+  order by p.created_at desc limit least(coalesce(p_limit,40), 50);
+$$;
+create or replace function public.list_comments(p_post uuid)
+returns table(id uuid, username text, body text, created_at timestamptz, mine boolean, can_del boolean)
+language sql stable security definer set search_path = public as $$
+  select c.id, pr.username, c.body, c.created_at,
+         (c.author = auth.uid()) as mine, (c.author = auth.uid() or public.is_admin()) as can_del
+  from public.post_comments c join public.profiles pr on pr.id = c.author
+  where c.post = p_post and not c.hidden order by c.created_at asc;
+$$;
+create or replace function public.delete_post(p_id uuid)
+returns void language plpgsql security definer set search_path = public as $$
+declare me uuid := auth.uid();
+begin
+  if me is null then raise exception 'No autenticado' using errcode='28000'; end if;
+  if not exists (select 1 from public.posts where id = p_id and (author = me or public.is_admin())) then
+    raise exception 'No puedes borrar esto' using errcode='P0001'; end if;
+  update public.posts set hidden = true where id = p_id;
+  update public.post_comments set hidden = true where post = p_id;
+end $$;
+create or replace function public.delete_comment(p_id uuid)
+returns void language plpgsql security definer set search_path = public as $$
+declare me uuid := auth.uid(); pst uuid;
+begin
+  if me is null then raise exception 'No autenticado' using errcode='28000'; end if;
+  select post into pst from public.post_comments where id = p_id and not hidden and (author = me or public.is_admin());
+  if pst is null then raise exception 'No puedes borrar esto' using errcode='P0001'; end if;
+  update public.post_comments set hidden = true where id = p_id;
+  update public.posts set reply_count = greatest(reply_count - 1, 0) where id = pst;
+end $$;
+create or replace function public.report_content(p_kind text, p_id uuid, p_reason text default null)
+returns void language plpgsql security definer set search_path = public as $$
+declare me uuid := auth.uid(); recent int;
+begin
+  if me is null then raise exception 'No autenticado' using errcode='28000'; end if;
+  if p_kind not in ('post','comment') then raise exception 'Tipo invalido'; end if;
+  select count(*) into recent from public.content_reports where reporter = me and created_at > now() - interval '1 hour';
+  if recent >= 30 then raise exception 'Demasiados reportes. Espera un poco.' using errcode='P0001'; end if;
+  insert into public.content_reports(kind, target, reporter, reason)
+  values (p_kind, p_id, me, left(coalesce(p_reason,''), 300))
+  on conflict (kind, target, reporter) do nothing;
+end $$;
+create or replace function public.list_reports(p_limit int default 50)
+returns table(kind text, target uuid, reports bigint, body text, username text, last_at timestamptz)
+language sql stable security definer set search_path = public as $$
+  select r.kind, r.target, count(*) as reports,
+    case when r.kind='post' then (select body from public.posts where id=r.target) else (select body from public.post_comments where id=r.target) end as body,
+    case when r.kind='post' then (select pr.username from public.posts p join public.profiles pr on pr.id=p.author where p.id=r.target)
+         else (select pr.username from public.post_comments c join public.profiles pr on pr.id=c.author where c.id=r.target) end as username,
+    max(r.created_at) as last_at
+  from public.content_reports r where public.is_admin()
+  group by r.kind, r.target order by max(r.created_at) desc limit least(coalesce(p_limit,50),100);
+$$;
+do $$ declare f record; begin
+  for f in select p.oid::regprocedure as sig from pg_proc p join pg_namespace n on n.oid=p.pronamespace
+    where n.nspname='public' and p.proname in ('create_post','create_comment','list_posts','list_comments','delete_post','delete_comment','report_content','list_reports')
+  loop execute format('revoke all on function %s from public, anon', f.sig); execute format('grant execute on function %s to authenticated', f.sig); end loop;
+end $$;

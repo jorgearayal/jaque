@@ -2522,9 +2522,23 @@ function drawTournament() {
 }
 TAB_HOOKS.tournament = () => { if (!TOUR && LAST_TOUR) openTournament(LAST_TOUR); };
 
-// ================================================================ Comunidad · Noticias
+// ================================================================ Comunidad
+function renderCommunity() {
+  const seg = $('#commSeg'); if (!seg) return;
+  state.lastSetup.commView ||= 'news';
+  const show = (v) => {
+    $('#commNews').classList.toggle('hidden', v !== 'news');
+    $('#commWall').classList.toggle('hidden', v !== 'wall');
+    if (v === 'news') renderNews(); else renderWall();
+  };
+  bindSeg(seg, state.lastSetup.commView, (v) => { state.lastSetup.commView = v; save(); show(v); });
+  show(state.lastSetup.commView);
+}
+TAB_HOOKS.community = renderCommunity;
+
+// ---- Noticias ----
 let NEWS = null;
-async function renderCommunity() {
+async function renderNews() {
   const el = $('#commNews'); if (!el) return;
   const draw = (items) => {
     if (!items.length) { el.innerHTML = '<div class="empty">Aún no hay noticias. Vuelve pronto.</div>'; return; }
@@ -2538,14 +2552,110 @@ async function renderCommunity() {
   if (NEWS) draw(NEWS);
   else el.innerHTML = '<div class="muted small" style="padding:10px 0">Cargando noticias…</div>';
   if (!cloud.enabled) { if (!NEWS) el.innerHTML = '<div class="empty">Las noticias necesitan conexión a la nube.</div>'; return; }
-  try {
-    const items = await fetchNews();
-    NEWS = items; draw(items);
-  } catch (e) {
-    if (!NEWS) el.innerHTML = '<div class="empty">No pude cargar las noticias ahora. Inténtalo más tarde.</div>';
-  }
+  try { const items = await fetchNews(); NEWS = items; draw(items); }
+  catch (e) { if (!NEWS) el.innerHTML = '<div class="empty">No pude cargar las noticias ahora. Inténtalo más tarde.</div>'; }
 }
-TAB_HOOKS.community = renderCommunity;
+
+// ---- Muro (publicaciones + comentarios) ----
+let WALL = null, WALL_THREAD = null;
+const composeHtml = (ph, max, btn) =>
+  `<div class="compose"><textarea id="composeBox" maxlength="${max}" rows="2" placeholder="${ph}"></textarea>
+   <div class="composebar"><span class="muted small" id="composeCount">0/${max}</span><button class="btn primary small" id="composeSend">${btn}</button></div></div>`;
+function bindCompose(root, kind, postId) {
+  const box = root.querySelector('#composeBox'), cnt = root.querySelector('#composeCount'), btn = root.querySelector('#composeSend');
+  if (!box) return;
+  const max = +box.getAttribute('maxlength');
+  box.oninput = () => { cnt.textContent = `${box.value.length}/${max}`; };
+  btn.onclick = async () => {
+    const t = box.value.trim(); if (!t) return;
+    btn.disabled = true;
+    try {
+      if (kind === 'post') { await rpc('create_post', { p_body: t }); box.value = ''; cnt.textContent = `0/${max}`; WALL = null; renderWall(); }
+      else { await rpc('create_comment', { p_post: postId, p_body: t }); box.value = ''; cnt.textContent = `0/${max}`; renderThread($('#commWall'), postId); }
+    } catch (e) { toast(e.message || 'No se pudo publicar'); btn.disabled = false; }
+  };
+}
+const postHead = (p) => `<div class="posthead"><b class="pu">@${esc(p.username)}</b><span class="muted small">${fmtWhen(Date.parse(p.created_at))}</span></div>`;
+function postFoot(p) {
+  return `<div class="postfoot"><button class="linklike" data-thread="${p.id}">${p.reply_count ? p.reply_count + (p.reply_count === 1 ? ' respuesta' : ' respuestas') : 'Comentar'}</button>
+    <button class="linklike" data-report="post" data-rid="${p.id}">Reportar</button>
+    ${p.can_del ? `<button class="linklike danger" data-del="post" data-rid="${p.id}">Borrar</button>` : ''}</div>`;
+}
+function drawPosts() {
+  const list = $('#wallList'); if (!list) return;
+  if (!WALL.length) { list.innerHTML = '<div class="empty">Todavía no hay publicaciones. ¡Sé el primero!</div>'; return; }
+  list.innerHTML = WALL.map((p) => `<div class="post">${postHead(p)}<div class="postbody">${esc(p.body)}</div>${postFoot(p)}</div>`).join('');
+}
+async function renderWall() {
+  const el = $('#commWall'); if (!el) return;
+  if (!cloud.enabled || !loggedIn()) {
+    el.innerHTML = '<div class="empty">Entra para ver y participar en el muro de la comunidad.</div><button class="btn primary big loginBtn" style="margin-top:10px">Entrar o crear cuenta</button>';
+    return;
+  }
+  if (WALL_THREAD) return renderThread(el, WALL_THREAD);
+  const mod = cloud.profile?.is_admin ? '<button class="linklike" id="modLink" style="float:right">Moderar</button>' : '';
+  el.innerHTML = mod + composeHtml('Comparte algo con la comunidad…', 500, 'Publicar') + '<div id="wallList" class="muted small" style="padding:12px 0">Cargando…</div>';
+  bindCompose(el, 'post');
+  if (cloud.profile?.is_admin) $('#modLink').onclick = openModeration;
+  try { WALL = await rpc('list_posts', { p_limit: 40 }); drawPosts(); }
+  catch (e) { $('#wallList').innerHTML = `<div class="empty">No pude cargar el muro. Inténtalo más tarde.</div>`; }
+}
+async function renderThread(el, pid) {
+  const p = (WALL || []).find((x) => x.id === pid);
+  el.innerHTML = `<button class="btn ghost small back" id="threadBack">‹ Muro</button>
+    ${p ? `<div class="post">${postHead(p)}<div class="postbody">${esc(p.body)}</div></div>` : ''}
+    <div class="hub-h">Comentarios</div><div id="threadComments" class="muted small" style="padding:6px 0">Cargando…</div>
+    ${composeHtml('Escribe un comentario…', 300, 'Comentar')}`;
+  $('#threadBack').onclick = () => { WALL_THREAD = null; renderWall(); };
+  bindCompose(el, 'comment', pid);
+  try {
+    const cs = await rpc('list_comments', { p_post: pid });
+    const cc = $('#threadComments');
+    cc.innerHTML = cs.length ? cs.map((c) => `<div class="cmt">${postHead(c)}<div class="postbody">${esc(c.body)}</div>
+      <div class="postfoot"><button class="linklike" data-report="comment" data-rid="${c.id}">Reportar</button>${c.can_del ? `<button class="linklike danger" data-del="comment" data-rid="${c.id}">Borrar</button>` : ''}</div></div>`).join('')
+      : '<div class="empty">Sin comentarios todavía.</div>';
+  } catch (e) { $('#threadComments').innerHTML = '<div class="empty">No pude cargar los comentarios.</div>'; }
+}
+// acciones del muro (delegación)
+$('#commWall').onclick = async (e) => {
+  const th = e.target.closest('[data-thread]'); if (th) { WALL_THREAD = th.dataset.thread; renderWall(); return; }
+  const rep = e.target.closest('[data-report]'); if (rep) return reportContent(rep.dataset.report, rep.dataset.rid);
+  const del = e.target.closest('[data-del]'); if (del) return deleteContent(del.dataset.del, del.dataset.rid);
+};
+function reportContent(kind, id) {
+  openSheet(`<div class="sheethead"><b>Reportar</b><button class="btn ghost small" data-close aria-label="Cerrar">✕</button></div>
+    <p class="small muted" style="margin-top:0">¿Por qué? (opcional)</p>
+    <textarea id="repReason" rows="3" maxlength="300" placeholder="Spam, insultos, contenido inapropiado…"></textarea>
+    <button class="btn big primary" id="repSend">Enviar reporte</button>`, (box) => {
+    box.querySelector('#repSend').onclick = async () => {
+      try { await rpc('report_content', { p_kind: kind, p_id: id, p_reason: box.querySelector('#repReason').value.trim() || null }); closeSheet(); toast('Gracias, lo revisaremos'); }
+      catch (err) { toast(err.message || 'No se pudo reportar'); }
+    };
+  });
+}
+async function deleteContent(kind, id) {
+  if (!confirm(kind === 'post' ? '¿Borrar esta publicación y sus comentarios?' : '¿Borrar este comentario?')) return;
+  try {
+    await rpc(kind === 'post' ? 'delete_post' : 'delete_comment', { p_id: id });
+    toast('Borrado');
+    if (kind === 'post') { WALL = null; WALL_THREAD = null; renderWall(); }
+    else renderThread($('#commWall'), WALL_THREAD);
+  } catch (e) { toast(e.message || 'No se pudo borrar'); }
+}
+async function openModeration() {
+  openSheet('<div class="sheethead"><b>Moderación</b><button class="btn ghost small" data-close aria-label="Cerrar">✕</button></div><div id="modList" class="muted small">Cargando…</div>', async (box) => {
+    try {
+      const rows = await rpc('list_reports', { p_limit: 50 });
+      const el = box.querySelector('#modList');
+      el.innerHTML = rows.length ? rows.map((r) => `<div class="modrow"><div><b>@${esc(r.username || '—')}</b> <span class="muted small">· ${r.reports} reporte${r.reports === 1 ? '' : 's'} · ${r.kind === 'post' ? 'publicación' : 'comentario'}</span><div class="postbody">${esc(r.body || '(ya borrado)')}</div></div><button class="btn small danger" data-mdel="${r.kind}" data-mid="${r.target}">Borrar</button></div>`).join('') : '<div class="empty">No hay reportes pendientes.</div>';
+      el.onclick = async (e) => {
+        const b = e.target.closest('[data-mdel]'); if (!b) return;
+        try { await rpc(b.dataset.mdel === 'post' ? 'delete_post' : 'delete_comment', { p_id: b.dataset.mid }); b.closest('.modrow').remove(); WALL = null; toast('Borrado'); }
+        catch (err) { toast(err.message || 'No se pudo borrar'); }
+      };
+    } catch (e) { box.querySelector('#modList').innerHTML = '<div class="empty">No pude cargar los reportes.</div>'; }
+  });
+}
 let LAST_TOUR = null;
 
 // ---------------------------------------------------------------- pantalla de ajustes

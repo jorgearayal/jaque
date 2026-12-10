@@ -796,3 +796,20 @@ details.credits summary { cursor: pointer; padding: 10px 0; min-height: 44px; di
 .newsarrow { color: var(--muted); font-size: 17px; padding-top: 2px; }
 /* 6 pestañas en la barra inferior: un poco más compactas para que entren (solo móvil) */
 @media (max-width: 999px) { .bottomnav button { font-size: 11px; white-space: nowrap; } }
+
+/* ================= Comunidad · Muro (Marcador) ================= */
+#commSeg { margin-bottom: 10px; }
+.compose { border-top: 2px solid var(--text); padding-top: 10px; }
+.compose textarea { width: 100%; resize: vertical; min-height: 44px; background: var(--surface); border: 1px solid var(--line); border-radius: 10px; color: var(--text); font: inherit; padding: 10px; }
+.composebar { display: flex; align-items: center; justify-content: space-between; margin-top: 8px; }
+.post, .cmt { border-bottom: 1px solid var(--line); padding: 14px 2px; }
+.posthead { display: flex; align-items: baseline; gap: 8px; }
+.posthead .pu { font-stretch: 80%; font-weight: 800; font-size: 16px; }
+.postbody { margin-top: 5px; font-size: 15px; line-height: 1.4; white-space: pre-wrap; word-break: break-word; }
+.postfoot { display: flex; gap: 16px; margin-top: 8px; }
+.linklike { background: none; border: 0; color: var(--muted); font: inherit; font-size: 13px; font-weight: 700; padding: 6px 0; min-height: 32px; cursor: pointer; }
+.linklike:active { color: var(--accent); }
+.linklike.danger { color: var(--bad-text); }
+.cmt { padding-left: 10px; box-shadow: inset 2px 0 0 var(--line); }
+.modrow { display: flex; gap: 10px; align-items: flex-start; justify-content: space-between; border-bottom: 1px solid var(--line); padding: 12px 0; }
+.modrow .postbody { font-size: 14px; }
