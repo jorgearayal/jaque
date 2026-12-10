@@ -767,3 +767,9 @@ details.credits summary { cursor: pointer; padding: 10px 0; min-height: 44px; di
   .tab.active .trainlist .trow:nth-child(8) { animation-delay: .30s; }
   .botsetup:not(.hidden) { animation: expandIn .26s ease; }
 }
+
+/* Tendencia real de rating (↑/↓) en el perfil */
+.trend { display: inline-block; font-size: 13px; font-weight: 800; font-stretch: normal; letter-spacing: 0; margin-top: 2px; }
+.trend.up { color: var(--good); }
+.trend.down { color: var(--bad-text); }
+.stat .big .trend { font-size: 16px; margin-left: 10px; vertical-align: middle; }

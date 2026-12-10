@@ -300,6 +300,23 @@ function localStats() {
   }
   return Object.values(acc).map((s) => ({ ...s, opp_avg: s.games ? Math.round(s.oppSum / s.games) : null }));
 }
+// Tendencia real: cambio neto de rating en las últimas partidas con rating
+// jugadas en este dispositivo (por tipo y categoría). No inventa datos: si no
+// hay suficientes partidas locales recientes, no muestra nada.
+function catTrend(kind, cat) {
+  const gs = state.games.filter((g) => g.rated && !g.practice && !g.variant
+    && (g.mode || 'bot') === kind && (cat === 'all' || tcCat(g.tc) === cat)
+    && typeof g.delta === 'number');
+  const last = gs.slice(0, 10); // unshift: los más recientes van primero
+  if (last.length < 3) return null;
+  const net = last.reduce((a, g) => a + (g.delta || 0), 0);
+  return net === 0 ? null : { net, n: last.length };
+}
+function trendTag(t) {
+  if (!t) return '';
+  const up = t.net > 0;
+  return `<i class="trend ${up ? 'up' : 'down'}" title="Cambio neto en tus últimas ${t.n} partidas con rating en este dispositivo">${up ? '↑' : '↓'}${Math.abs(t.net)}</i>`;
+}
 function statFor(rows, kind, cat) {
   const sel = rows.filter((r) => r.kind === kind && (cat === 'all' || r.cat === cat));
   const s = { games: 0, w: 0, d: 0, l: 0, opp: 0, best: null };
@@ -340,17 +357,17 @@ async function renderStats(refetch = true) {
   const logged = loggedIn() && r.online.blitz;
   const rows = logged ? (STATS || []) : localStats();
   const prov = (c, pool = r.online) => (pool[c].g < 10 ? '<i title="Provisional: menos de 10 partidas">?</i>' : '');
-  const ratingHead = (pool) => (cat === 'all'
-    ? `<div class="catr">${CATS.map((c) => `<div><span>${catShort(c.id)}</span><b>${pool[c.id].r}${prov(c.id, pool)}</b></div>`).join('')}</div>`
-    : `<div class="big">${pool[cat].r}${prov(cat, pool)}</div>`);
+  const ratingHead = (pool, kind) => (cat === 'all'
+    ? `<div class="catr">${CATS.map((c) => `<div><span>${catShort(c.id)}</span><b>${pool[c.id].r}${prov(c.id, pool)}</b>${trendTag(catTrend(kind, c.id))}</div>`).join('')}</div>`
+    : `<div class="big">${pool[cat].r}${prov(cat, pool)}${trendTag(catTrend(kind, cat))}</div>`);
   const catName = cat === 'all' ? 'todas' : cat === 'corr' ? 'correspondencia y sin reloj' : catLabel(cat).toLowerCase();
 
   let online;
   if (!logged) online = '<div class="big">–</div><div class="small muted">Requiere cuenta</div>';
   else {
-    online = ratingHead(r.online) + statBody(statFor(rows, 'online', cat), '', cat !== 'all');
+    online = ratingHead(r.online, 'online') + statBody(statFor(rows, 'online', cat), '', cat !== 'all');
   }
-  const bot = ratingHead(r.bot) + statBody(statFor(rows, 'bot', cat), '', cat !== 'all');
+  const bot = ratingHead(r.bot, 'bot') + statBody(statFor(rows, 'bot', cat), '', cat !== 'all');
 
   el.innerHTML = `
     <div class="seg" id="statCat">${STAT_CATS.map((c) => `<button data-v="${c.id}">${c.label}</button>`).join('')}</div>
