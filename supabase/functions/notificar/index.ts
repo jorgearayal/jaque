@@ -2,7 +2,8 @@
 // GET  → devuelve la clave pública VAPID (las claves se generan aquí la primera vez y se guardan
 //        en la tabla app_secrets, que solo puede leer el servidor).
 // POST → { type, id } envía un aviso: 'challenge' | 'start' | 'friend' | 'tournament' (a los invitados) | 'dm' (mensaje directo).
-//        Las llamadas internas (desde «jugar») usan el encabezado x-internal y type 'move'.
+//        Las llamadas internas (desde «jugar») usan el encabezado x-internal y type 'move';
+//        los recordatorios diarios llegan desde la base con el encabezado x-cron y type 'reminders'.
 // Desplegar con «Verify JWT» desactivado: la sesión se verifica abajo.
 import { createClient } from 'npm:@supabase/supabase-js@2';
 import webpush from 'npm:web-push@3.6.7';
@@ -78,6 +79,19 @@ Deno.serve(async (req) => {
     const body = await req.json();
     const internal = req.headers.get('x-internal') === SERVICE_KEY;
 
+    // recordatorios de racha: los envía la base cada hora (pg_cron + pg_net) con un secreto propio
+    if (body.type === 'reminders') {
+      const { data: s } = await admin.from('app_secrets').select('v').eq('k', 'cron_secret').single();
+      if (!s?.v || req.headers.get('x-cron') !== s.v) return json({ message: 'No autorizado' }, 401);
+      let sent = 0;
+      for (const r of (body.list || []).slice(0, 2000)) {
+        const n = Number(r.streak) || 0;
+        sent += await sendTo(r.user, n > 0
+          ? { title: `🔥 Tu racha de ${n} ${n === 1 ? 'día' : 'días'} se corta hoy`, body: 'Un problema basta para mantenerla.', url: APP + '?tab=puzzles', tag: 'reminder' }
+          : { title: '♟️ Tu problema del día te espera', body: 'Resuélvelo y empieza una racha.', url: APP + '?tab=puzzles', tag: 'reminder' });
+      }
+      return json({ sent });
+    }
     if (internal && body.type === 'move') {
       const who = await username(body.from);
       const n = await sendTo(body.to, { title: body.finished ? 'Partida terminada' : 'Te toca jugar', body: `${who} jugó ${body.san}`, url: APP + '?game=' + body.game, tag: 'game-' + body.game });

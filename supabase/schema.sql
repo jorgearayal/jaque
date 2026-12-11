@@ -3578,3 +3578,249 @@ create index if not exists post_comments_author on public.post_comments (author)
 create index if not exists post_likes_liker on public.post_likes (liker);
 create index if not exists posts_author on public.posts (author);
 create index if not exists tournaments_created_by on public.tournaments (created_by);
+
+-- ================================================================ enganche: bienvenida, misiones, recordatorios, invitaciones, métricas (dic-2026)
+-- ================================================================ enganche de usuarios nuevos (dic-2026)
+
+-- ---------------------------------------------------------------- medición: días activos y eventos
+create table if not exists public.user_days (
+  user_id uuid not null references public.profiles(id) on delete cascade,
+  day date not null,
+  primary key (user_id, day)
+);
+alter table public.user_days enable row level security;
+grant select, insert, update, delete on public.user_days to service_role;
+
+create table if not exists public.events (
+  id bigint generated always as identity primary key,
+  user_id uuid not null references public.profiles(id) on delete cascade,
+  name text not null,
+  props jsonb not null default '{}'::jsonb,
+  created_at timestamptz not null default now()
+);
+create index if not exists events_user on public.events (user_id, created_at);
+create index if not exists events_name on public.events (name, created_at);
+alter table public.events enable row level security;
+grant select, insert, update, delete on public.events to service_role;
+
+-- marca el día como activo (una vez por día, hora de Chile)
+create or replace function public.touch_day() returns void
+language sql security definer set search_path = public as $$
+  insert into user_days (user_id, day) select auth.uid(), (now() at time zone 'America/Santiago')::date
+   where auth.uid() is not null on conflict do nothing
+$$;
+
+-- registra un evento de producto (lista cerrada de nombres, máx. 300 por día)
+create or replace function public.track(p_name text, p_props jsonb default '{}'::jsonb) returns void
+language plpgsql security definer set search_path = public as $$
+declare me uuid := _require_me();
+begin
+  if p_name not in ('onboarding_level', 'onboarding_start', 'first_win', 'mission_done', 'missions_all', 'mistake_fixed',
+                    'reminder_set', 'invite_created', 'invite_shared') then return; end if;
+  if (select count(*) from events where user_id = me and created_at > now() - interval '1 day') >= 300 then return; end if;
+  insert into events (user_id, name, props) values (me, p_name, coalesce(p_props, '{}'::jsonb) - 'user_id');
+end $$;
+
+-- ---------------------------------------------------------------- nivel inicial
+-- Al empezar se elige "recién empiezo / sé jugar / juego en club": fija los ratings iniciales.
+-- Solo se puede mientras no haya partidas ni problemas con rating.
+create or replace function public.set_start_level(p_level text) returns profiles
+language plpgsql security definer set search_path = public as $$
+declare me uuid := _require_me(); p public.profiles; r int;
+begin
+  r := case p_level when 'new' then 600 when 'basic' then 1000 when 'club' then 1400 end;
+  if r is null then raise exception 'Nivel inválido' using errcode = 'P0001'; end if;
+  select * into p from profiles where id = me for update;
+  if p.g_bala + p.g_blitz + p.g_rapidas + p.g_corr + p.bg_bala + p.bg_blitz + p.bg_rapidas + p.bg_corr + p.pz_g + p.g_960 > 0 then
+    return p;   -- ya tiene partidas: no se toca
+  end if;
+  update profiles set r_bala = r, r_blitz = r, r_rapidas = r, r_corr = r, r_960 = r,
+                      b_bala = r, b_blitz = r, b_rapidas = r, b_corr = r, pz_r = r, g2 = '{}'::jsonb
+   where id = me returning * into p;
+  insert into events (user_id, name, props) values (me, 'onboarding_level', jsonb_build_object('level', p_level));
+  return p;
+end $$;
+
+-- ---------------------------------------------------------------- misiones del día
+-- 1) resolver el problema del día, 2) terminar una partida, 3) corregir un error propio (Mis errores)
+create or replace function public.my_day() returns json
+language sql stable security definer set search_path = public as $$
+  with me as (select auth.uid() id, (now() at time zone 'America/Santiago')::date d),
+  daily as (select (daily_puzzle())->>'id' id)
+  select json_build_object(
+    'daily', exists (select 1 from puzzle_attempts a, me, daily where a.user_id = me.id and a.puzzle_id = daily.id),
+    'game', exists (select 1 from games g, me where (g.owner = me.id or me.id in (g.white, g.black)) and g.status = 'finished'
+                      and coalesce(g.reason, '') <> 'abort' and (g.ended_at at time zone 'America/Santiago')::date = me.d),
+    'mistake', exists (select 1 from events e, me where e.user_id = me.id and e.name = 'mistake_fixed'
+                         and (e.created_at at time zone 'America/Santiago')::date = me.d),
+    'reminder_hour', (select reminder_hour from profiles, me where profiles.id = me.id))
+  from me
+$$;
+
+-- ---------------------------------------------------------------- recordatorio de racha
+alter table public.profiles add column if not exists reminder_hour smallint check (reminder_hour between 0 and 23);
+create or replace function public.set_reminder(p_hour int) returns void
+language plpgsql security definer set search_path = public as $$
+declare me uuid := _require_me();
+begin
+  if p_hour is not null and (p_hour < 0 or p_hour > 23) then raise exception 'Hora inválida' using errcode = 'P0001'; end if;
+  update profiles set reminder_hour = p_hour where id = me;
+  insert into events (user_id, name, props) values (me, 'reminder_set', jsonb_build_object('hour', p_hour));
+end $$;
+
+-- racha: días seguidos (hora de Chile) con al menos un problema resuelto, contando desde hoy o ayer
+create or replace function public._pz_streak(p_user uuid) returns int
+language plpgsql stable security definer set search_path = public as $$
+declare d date := (now() at time zone 'America/Santiago')::date; n int := 0; days date[];
+begin
+  select array_agg(distinct (created_at at time zone 'America/Santiago')::date) into days
+    from puzzle_attempts where user_id = p_user and ok and created_at > now() - interval '400 days';
+  if days is null then return 0; end if;
+  if not (d = any(days)) then d := d - 1; end if;
+  while d = any(days) loop n := n + 1; d := d - 1; end loop;
+  return n;
+end $$;
+
+-- a quién recordar en esta hora: lo pidió para esta hora, tiene avisos activos y hoy no ha jugado ni resuelto
+create or replace function public._reminders_due() returns json
+language sql stable security definer set search_path = public as $$
+  with h as (select extract(hour from now() at time zone 'America/Santiago')::int hr, (now() at time zone 'America/Santiago')::date d)
+  select coalesce(json_agg(json_build_object('user', p.id, 'streak', _pz_streak(p.id))), '[]'::json)
+    from profiles p, h
+   where p.reminder_hour = h.hr
+     and exists (select 1 from push_subs s where s.user_id = p.id)
+     and not exists (select 1 from puzzle_attempts a where a.user_id = p.id and (a.created_at at time zone 'America/Santiago')::date = h.d)
+     and not exists (select 1 from games g where (g.owner = p.id or p.id in (g.white, g.black))
+                       and (g.created_at at time zone 'America/Santiago')::date = h.d)
+$$;
+
+-- ---------------------------------------------------------------- invitaciones con desafío
+-- El invitador crea un desafío por enlace (correspondencia o 10 min) y comparte ?inv=CÓDIGO.
+-- Quien lo abre ve quién lo invita; al entrar con su cuenta quedan como amigos y la partida empieza.
+create table if not exists public.invites (
+  code text primary key,
+  inviter uuid not null references public.profiles(id) on delete cascade,
+  tc text not null,
+  created_at timestamptz not null default now()
+);
+create index if not exists invites_inviter on public.invites (inviter, created_at);
+alter table public.invites enable row level security;
+grant select, insert, update, delete on public.invites to service_role;
+
+create table if not exists public.invite_accepts (
+  code text not null references public.invites(code) on delete cascade,
+  user_id uuid not null references public.profiles(id) on delete cascade,
+  game_id uuid,
+  created_at timestamptz not null default now(),
+  primary key (code, user_id)
+);
+create index if not exists invite_accepts_user on public.invite_accepts (user_id);
+alter table public.invite_accepts enable row level security;
+grant select, insert, update, delete on public.invite_accepts to service_role;
+
+create or replace function public.create_invite(p_tc text) returns text
+language plpgsql security definer set search_path = public as $$
+declare me uuid := _require_me(); c public.challenges;
+begin
+  if p_tc not in ('corr-1', 'corr-3', '10+0', '5+3') then raise exception 'Ritmo inválido' using errcode = 'P0001'; end if;
+  if (select count(*) from invites where inviter = me and created_at > now() - interval '1 day') >= 20 then
+    raise exception 'Ya creaste 20 invitaciones hoy' using errcode = 'P0001';
+  end if;
+  c := create_challenge(null, p_tc, 'r');
+  insert into invites (code, inviter, tc) values (c.code, me, p_tc);
+  insert into events (user_id, name, props) values (me, 'invite_created', jsonb_build_object('tc', p_tc));
+  return c.code;
+end $$;
+
+-- datos para la pantalla de bienvenida del invitado (sirve sin cuenta)
+create or replace function public.invite_info(p_code text) returns json
+language sql stable security definer set search_path = public as $$
+  select json_build_object('inviter', p.username, 'tc', i.tc,
+           'open', exists (select 1 from challenges c where c.code = i.code and c.status = 'open'))
+    from invites i join profiles p on p.id = i.inviter
+   where i.code = upper(p_code)
+$$;
+
+-- aceptar: quedan como amigos y, si el desafío sigue abierto, empieza la partida
+create or replace function public.accept_invite(p_code text) returns json
+language plpgsql security definer set search_path = public as $$
+declare me uuid := _require_me(); i public.invites; gid uuid; lo uuid; hi uuid; is_new boolean;
+begin
+  select * into i from invites where code = upper(p_code);
+  if not found then raise exception 'La invitación no existe' using errcode = 'P0001'; end if;
+  if i.inviter = me then raise exception 'Es tu propia invitación: compártela con un amigo' using errcode = 'P0001'; end if;
+  if _blocked(me, i.inviter) then raise exception 'No es posible aceptar esta invitación' using errcode = 'P0001'; end if;
+  lo := least(me, i.inviter); hi := greatest(me, i.inviter);
+  insert into friendships (a, b, requested_by, status) values (lo, hi, i.inviter, 'accepted')
+    on conflict (a, b) do update set status = 'accepted';
+  is_new := not exists (select 1 from invite_accepts where code = i.code and user_id = me);
+  if exists (select 1 from challenges c where c.code = i.code and c.status = 'open') then
+    gid := accept_challenge(null, i.code);
+  end if;
+  insert into invite_accepts (code, user_id, game_id) values (i.code, me, gid)
+    on conflict (code, user_id) do update set game_id = coalesce(excluded.game_id, invite_accepts.game_id);
+  return json_build_object('game', gid, 'inviter', (select username from profiles where id = i.inviter), 'new', is_new);
+end $$;
+
+-- ---------------------------------------------------------------- embudo (solo administradores)
+create or replace function public.admin_funnel(p_days int default 30) returns json
+language plpgsql stable security definer set search_path = public as $$
+declare me uuid := _require_me();
+begin
+  if not coalesce((select is_admin from profiles where id = me), false) then raise exception 'Solo administradores' using errcode = 'P0001'; end if;
+  return (
+    with u as (
+      select p.id, (p.created_at at time zone 'America/Santiago')::date d0 from profiles p
+       where p.created_at > now() - make_interval(days => greatest(1, least(p_days, 365)))),
+    m as (
+      select u.id, u.d0,
+        exists (select 1 from events e where e.user_id = u.id and e.name = 'onboarding_level') lvl,
+        exists (select 1 from games g where (g.owner = u.id or u.id in (g.white, g.black)) and g.status = 'finished'
+                  and (g.ended_at at time zone 'America/Santiago')::date = u.d0) game0,
+        exists (select 1 from puzzle_attempts a where a.user_id = u.id and (a.created_at at time zone 'America/Santiago')::date = u.d0) pz0,
+        exists (select 1 from user_days x where x.user_id = u.id and x.day = u.d0 + 1) d1,
+        exists (select 1 from user_days x where x.user_id = u.id and x.day between u.d0 + 1 and u.d0 + 7) d7,
+        exists (select 1 from invite_accepts ia where ia.user_id = u.id) invited
+      from u)
+    select json_build_object(
+      'users', count(*),
+      'level', count(*) filter (where lvl), 'game_day0', count(*) filter (where game0), 'puzzle_day0', count(*) filter (where pz0),
+      'back_day1', count(*) filter (where d1), 'back_week1', count(*) filter (where d7), 'via_invite', count(*) filter (where invited),
+      'invites_created', (select count(*) from invites where created_at > now() - make_interval(days => p_days)),
+      'invites_accepted', (select count(*) from invite_accepts where created_at > now() - make_interval(days => p_days)),
+      'reminders_on', (select count(*) from profiles where reminder_hour is not null),
+      'by_day', (select coalesce(json_agg(x order by x.d0 desc), '[]'::json) from (
+         select d0, count(*) n, count(*) filter (where game0) game0, count(*) filter (where d1) d1, count(*) filter (where d7) d7
+           from m group by d0) x))
+    from m);
+end $$;
+
+do $$ declare f text; begin
+  foreach f in array array['public.touch_day()', 'public.track(text,jsonb)', 'public.set_start_level(text)', 'public.my_day()',
+                           'public.set_reminder(integer)', 'public.create_invite(text)', 'public.accept_invite(text)', 'public.admin_funnel(integer)'] loop
+    execute format('revoke all on function %s from public, anon', f);
+    execute format('grant execute on function %s to authenticated', f);
+  end loop;
+end $$;
+revoke all on function public.invite_info(text) from public;
+grant execute on function public.invite_info(text) to anon, authenticated;
+revoke all on function public._pz_streak(uuid) from public, anon, authenticated;
+revoke all on function public._reminders_due() from public, anon, authenticated;
+
+-- recordatorios: cada hora la base junta a quién recordar y llama a «notificar» con un secreto propio
+create extension if not exists pg_net;
+insert into public.app_secrets (k, v) values ('cron_secret', encode(extensions.gen_random_bytes(24), 'hex')) on conflict (k) do nothing;
+create or replace function public._send_reminders() returns bigint
+language plpgsql security definer set search_path = public as $$
+declare lst json := _reminders_due();
+begin
+  if json_array_length(lst) = 0 then return null; end if;
+  return net.http_post(
+    url := 'https://lxblxsjipcfsuzufhcqd.supabase.co/functions/v1/notificar',
+    body := jsonb_build_object('type', 'reminders', 'list', lst),
+    headers := jsonb_build_object('Content-Type', 'application/json', 'x-cron', (select v from app_secrets where k = 'cron_secret')),
+    timeout_milliseconds := 30000);
+end $$;
+revoke all on function public._send_reminders() from public, anon, authenticated;
+select cron.unschedule(jobid) from cron.job where jobname = 'jaque-recordatorios';
+select cron.schedule('jaque-recordatorios', '1 * * * *', 'select public._send_reminders()');

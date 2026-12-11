@@ -918,3 +918,23 @@ table.rank tr[data-user], [data-user].grow { cursor: pointer; }
 .dmemoji button { background: none; border: 0; font-size: 24px; height: 44px; border-radius: 8px; cursor: pointer; }
 .dmemoji button:hover, .dmemoji button:focus-visible { background: var(--surface2); }
 .chatopts { flex-wrap: wrap; }
+
+/* bienvenida, misiones e invitaciones */
+.onb { text-align: center; display: grid; gap: 10px; padding: 4px 2px 6px; }
+.onb h2 { margin: 0; }
+.onb p { margin: 0 0 4px; }
+.onbhi { font-size: 44px; line-height: 1; }
+.onbhi.party { animation: pop .6s ease-out; }
+@keyframes pop { 0% { transform: scale(.3) rotate(-20deg); opacity: 0; } 70% { transform: scale(1.2) rotate(8deg); opacity: 1; } 100% { transform: scale(1); } }
+.onbopt { display: grid; gap: 2px; width: 100%; text-align: left; padding: 12px 14px; border-radius: 12px; border: 1px solid var(--surface2); background: var(--surface); color: var(--text); font: inherit; cursor: pointer; margin-bottom: 8px; }
+.onbopt:hover, .onbopt:focus-visible { border-color: var(--accent); }
+.onbopt span { color: var(--muted); font-size: 13px; }
+.mcount { font-weight: 800; color: var(--accent); margin-left: 4px; }
+.mission.ok .tt2 { color: var(--muted); text-decoration: line-through; }
+.mchk { width: 22px; height: 22px; border-radius: 50%; background: var(--good); color: #10251a; font-weight: 900; display: inline-grid; place-items: center; font-size: 13px; flex: 0 0 auto; }
+.mremind { width: 100%; margin-top: 6px; padding: 9px 10px; background: none; border: 1px dashed var(--surface2); border-radius: 10px; color: var(--muted); font: inherit; font-size: 13px; cursor: pointer; text-align: left; }
+.mremind:hover { color: var(--text); border-color: var(--muted); }
+.hourgrid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+.funnel { width: 100%; border-collapse: collapse; font-size: 13.5px; }
+.funnel td, .funnel th { padding: 7px 4px; border-bottom: 1px solid var(--surface2); text-align: left; }
+.funnel td:nth-child(n+2), .funnel th:nth-child(n+2) { text-align: right; }

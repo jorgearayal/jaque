@@ -415,6 +415,7 @@ function renderAccount() {
     el.innerHTML = `${av}<div class="grow"><div class="uname">@${esc(p.username || '…')}</div><div class="muted small">${esc(acctSub(p))}</div></div>
       <div><button class="btn small" id="editUser">Cambiar usuario</button><button class="btn small ghost" id="logoutBtn">Salir</button></div>
       ${p.username ? `<button class="btn small ghost pvmine" data-user="${esc(p.username)}">Ver mi perfil público ›</button>` : ''}
+      ${p.is_admin ? '<button class="btn small ghost pvmine" id="funnelBtn">Métricas de usuarios (admin) ›</button>' : ''}
 `;
     $('#editUser').onclick = async () => {
       const v = prompt('Nuevo nombre de usuario (3 a 20 letras, números o _):', p.username);
@@ -442,7 +443,8 @@ async function renderPush() {
 }
 
 document.addEventListener('click', (e) => {
-  if (e.target.closest('.loginBtn')) openLogin();
+  if (e.target.closest('.loginBtn')) { closeSheet(); openLogin(); }
+  if (e.target.closest('#funnelBtn')) openFunnel();
 });
 // Entrar: Google o correo con código de 6 dígitos (sin contraseña)
 function authErr(err) {
@@ -2423,6 +2425,7 @@ function markAchievements(list, announce = true) {
   for (const x of list) if (x.done && !state.ach[x.id]) { state.ach[x.id] = Date.now(); fresh.push(x); }
   if (fresh.length) {
     save();
+    if (announce && fresh.some((x) => x.id === 'w1')) setTimeout(celebrateFirstWin, 1500);
     if (announce) { beep(990, 0.1, 'sine', 0.15); toast(`${fresh.length > 1 ? 'Logros' : 'Logro'}: ${fresh.map((x) => x.name).join(', ')}`, 3600); }
   }
 }
@@ -3186,15 +3189,10 @@ function renderFriends(list) {
   h += '<div class="list-title">Amigos</div>' + (acc.length ? acc.map((f) => `<div class="litem"><div class="grow" data-user="${esc(f.username)}"><b>@${esc(f.username)}</b><div class="small muted">${friendRatings(f)}</div></div>
     <button class="btn small primary" data-chal="${esc(f.username)}">Desafiar</button><button class="btn small ghost" data-dm="${f.id}" data-dmname="${esc(f.username)}" title="Mensaje" aria-label="Escribirle a @${esc(f.username)}">${ico('chat')}</button><button class="btn small ghost fremx" data-frem="${f.id}" data-fname="${esc(f.username)}" title="Eliminar amigo" aria-label="Eliminar a @${esc(f.username)} de tus amigos">${ico('userminus')}</button></div>`).join('') : '<div class="empty">Agrega a tus amigos por su nombre de usuario.</div>');
   if (pend.length) h += '<div class="list-title">Enviadas</div>' + pend.map((f) => `<div class="litem"><div class="grow" data-user="${esc(f.username)}"><b>@${esc(f.username)}</b><div class="small muted">pendiente</div></div><button class="btn small ghost" data-frem="${f.id}">Cancelar</button></div>`).join('');
-  h += `<div class="invite"><div class="grow"><b>¿Tus amigos aún no juegan aquí?</b><div class="small muted">Mándales el link; después los agregas por su usuario.</div></div>
-    <button class="btn small" id="inviteBtn">${ico('share')}<span>Invitar</span></button></div>`;
+  h += `<div class="invite"><div class="grow"><b>¿Tus amigos aún no juegan aquí?</b><div class="small muted">Mándales un desafío por WhatsApp: al abrirlo quedan como amigos y la partida empieza.</div></div>
+    <button class="btn small primary" id="inviteBtn">${ico('share')}<span>Invitar</span></button></div>`;
   $('#friendItems').innerHTML = h + '<div id="blockList"></div>';
-  $('#inviteBtn').onclick = async () => {
-    const me = cloud.profile?.username, url = 'https://andeschess.cl/';
-    const text = me ? `Juguemos ajedrez en AndesChess. Mi usuario es @${me}.` : 'Juguemos ajedrez en AndesChess.';
-    try { if (navigator.share) { await navigator.share({ title: 'AndesChess', text, url }); return; } } catch (e) { if (e && e.name === 'AbortError') return; }
-    try { await navigator.clipboard.writeText(`${text} ${url}`); toast('Link copiado'); } catch { toast(url); }
-  };
+  $('#inviteBtn').onclick = openInvite;
   renderChallengeTargets();
   renderBlocks();
 }
@@ -4311,12 +4309,230 @@ $('#guessReveal').onclick = () => {
 $('#guessAnalyze').onclick = () => { const rec = GU.rec; GU = null; openAnalysis(rec, 'famous'); };
 $('#guessBack').onclick = () => { const rec = GU && GU.rec; GU = null; if (rec) openAnalysis(rec, 'famous'); else { show('home'); goTab('masters'); } };
 
+// ================================================================ enganche: bienvenida, misiones, invitaciones
+const START_LEVELS = {
+  new: { r: 600, bot: 1, t: 'Recién empiezo', s: 'Sé cómo se mueven las piezas, o casi' },
+  basic: { r: 1000, bot: 2, t: 'Sé jugar', s: 'Juego con amigos o en apps de vez en cuando' },
+  club: { r: 1400, bot: 4, t: 'Juego en club o torneos', s: 'Conozco aperturas y tácticas' },
+};
+const track = (name, props = {}) => { if (loggedIn()) rpc('track', { p_name: name, p_props: props }).catch(() => {}); };
+const hasPlayed = () => state.games.length > 0 || (state.pz.g || 0) > 0 || (loggedIn() && cloud.profile && (cloud.profile.on_games + cloud.profile.bot_games + cloud.profile.pz_g) > 0);
+
+// ---------------------------------------------------------------- bienvenida
+// Primera visita: elegir nivel (fija el rating inicial en vez de 1200 para todos) y empezar con una
+// partida que se pueda ganar.
+async function applyStartLevel(key) {
+  const L = START_LEVELS[key]; if (!L) return;
+  state.startLevel = key;
+  if (!state.games.length) {
+    state.ratings.bot.r = L.r;
+    for (const c of CATS) { const x = botCat(c.id); if (!x.games) x.r = L.r; }
+  }
+  if (!state.pz.g) state.pz.r = L.r;
+  state.lastSetup.level = L.bot;
+  save();
+  if (loggedIn()) { try { cloud.profile = await rpc('set_start_level', { p_level: key }); } catch {} }
+  renderChips();
+}
+function maybeOnboard() {
+  if (state.onboarded || hasPlayed() || localStorage.getItem('jaque.pendingInv')) { if (!state.onboarded && hasPlayed()) { state.onboarded = 1; save(); } return; }
+  openSheet(`<div class="onb"><div class="onbhi">♟️</div><h2>¡Bienvenido a AndesChess!</h2>
+    <p class="muted">Para empezar a tu medida: ¿cómo juegas?</p>
+    ${Object.entries(START_LEVELS).map(([k, L]) => `<button class="onbopt" data-lv="${k}"><b>${L.t}</b><span>${L.s}</span></button>`).join('')}
+    <button class="linkbtn" data-close>Saltar</button></div>`, (box) => {
+    box.querySelector('[data-close]').addEventListener('click', () => { state.onboarded = 1; save(); });
+    box.onclick = async (e) => {
+      const b = e.target.closest('[data-lv]'); if (!b) return;
+      const key = b.dataset.lv, L = START_LEVELS[key], lv = LEVELS.find((x) => x.id === L.bot);
+      await applyStartLevel(key);
+      state.onboarded = 1; save();
+      box.innerHTML = `<div class="onb"><div class="onbhi">🏁</div><h2>Tu primera partida</h2>
+        <p class="muted">Contra <b>${esc(lv.name)}</b>, un bot de tu nivel. Juegas con blancas y tienes 10 minutos. ¡Tú puedes!</p>
+        <button class="btn big primary" id="onbPlay">Jugar ahora</button>
+        <button class="btn big" id="onbPz">Primero un problema</button>
+        <button class="linkbtn" data-close>Explorar por mi cuenta</button></div>`;
+      box.querySelector('#onbPlay').onclick = () => { closeSheet(); track('onboarding_start', { what: 'game' }); startBotGame('w', L.bot, '10+0'); };
+      box.querySelector('#onbPz').onclick = () => { closeSheet(); track('onboarding_start', { what: 'puzzle' }); goTab('puzzles'); pzSession('daily'); };
+    };
+  });
+}
+// primera victoria: celebrar y mostrar el siguiente paso
+function celebrateFirstWin() {
+  track('first_win');
+  openSheet(`<div class="onb"><div class="onbhi party">🎉</div><h2>¡Primera victoria!</h2>
+    <p class="muted">Así se empieza. ¿Qué sigue?</p>
+    <button class="btn big primary" id="fwPz">Resolver el problema del día</button>
+    <button class="btn big" id="fwInv">Desafiar a un amigo</button>
+    <button class="linkbtn" data-close>Seguir jugando</button></div>`, (box) => {
+    box.querySelector('#fwPz').onclick = () => { closeSheet(); goTab('puzzles'); pzSession('daily'); };
+    box.querySelector('#fwInv').onclick = () => { closeSheet(); openInvite(); };
+  });
+}
+
+// ---------------------------------------------------------------- misiones del día
+// 1) problema del día, 2) terminar una partida, 3) corregir un error propio. Con cuenta las cuenta el
+// servidor (sirven en cualquier dispositivo); sin cuenta, este teléfono.
+let MY_DAY = null;
+function localDay() {
+  if (!state.day || state.day.d !== todayKey()) { state.day = { d: todayKey() }; save(); }
+  return state.day;
+}
+window.addEventListener('jaque:game', () => { localDay().game = 1; save(); missionsChanged(); setTimeout(refreshMyDay, 2500); });
+window.addEventListener('jaque:mistake', (e) => { if (e.detail?.ok) { localDay().mistake = 1; save(); track('mistake_fixed'); missionsChanged(); } });
+window.addEventListener('jaque:puzzle', (e) => {
+  const d = PZ_DAILY && PZ_DAILY.day === todayKey() ? PZ_DAILY.p : null;
+  if (d && e.detail?.id === d.id) { localDay().daily = 1; save(); }
+  missionsChanged();
+});
+function missionState() {
+  const L = localDay(), S = MY_DAY || {};
+  const d = PZ_DAILY && PZ_DAILY.day === todayKey() ? PZ_DAILY.p : null;
+  return {
+    daily: !!(S.daily || L.daily || (d && state.pz.ids[d.id])),
+    game: !!(S.game || L.game),
+    mistake: !!(S.mistake || L.mistake),
+  };
+}
+let MISS_ALL_SENT = '';
+function missionsChanged() {
+  const m = missionState(), n = [m.daily, m.game, m.mistake].filter(Boolean).length;
+  if (n === 3 && MISS_ALL_SENT !== todayKey()) { MISS_ALL_SENT = todayKey(); track('missions_all'); toast('¡Misiones de hoy completas! 🔥'); }
+  const el = $('#playToday'); if (el && $('#tab-play').classList.contains('active')) drawMissions(el);
+}
+async function refreshMyDay() {
+  if (!loggedIn()) return;
+  try { MY_DAY = await rpc('my_day'); } catch { return; }
+  const el = $('#playToday'); if (el) drawMissions(el);
+}
+function drawMissions(el) {
+  if (!PZ_DAILY) getDaily().then(() => drawMissions(el)).catch(() => {});
+  const m = missionState(), done = [m.daily, m.game, m.mistake].filter(Boolean).length, now = Date.now();
+  const mist = mistakesFrom(state.games.filter((g) => g.analysis && !g.variant)).filter((x) => { const st = state.mist?.[x.key]; return !st || !st.ok || (st.due && st.due <= now); }).length;
+  const row = (ok, ic, t, s, act) => `<button class="trow mini mission${ok ? ' ok' : ''}" ${act}>${ok ? '<span class="mchk">✓</span>' : ico(ic)}<span class="tbody"><span class="tt2">${t}</span></span><span class="ts ${ok ? '' : 'hot'}">${ok ? 'Listo' : s}</span></button>`;
+  let repDue = 0;
+  for (const c of ['w', 'b']) { const r = state.rep[c]; if (!r) continue; const cid = 'rep-' + c; repDue += r.lines.filter((_, i) => { const s = lineState(cid, i); return s && s.due <= now; }).length; }
+  const rh = MY_DAY && MY_DAY.reminder_hour != null ? MY_DAY.reminder_hour : null;
+  el.classList.remove('hidden');
+  el.innerHTML = `<div class="hub-h">Misiones de hoy <span class="mcount">${done}/3</span>${done === 3 ? ' · ¡día completo! 🔥' : ''}</div>
+    ${row(m.daily, 'puzzle', 'Resuelve el problema del día', 'Resolver', 'data-mis="daily"')}
+    ${row(m.game, 'play', 'Juega una partida', 'Jugar', 'data-mis="game"')}
+    ${row(m.mistake, 'crosshair', 'Corrige un error tuyo', mist ? `${mist} por repasar` : 'Analiza una partida', 'data-mis="mistake"')}
+    ${repDue ? `<button class="trow mini" data-open="repertoire">${ico('target')}<span class="tbody"><span class="tt2">Mi repertorio</span></span><span class="ts hot">${repDue} por repasar</span></button>` : ''}
+    ${loggedIn() ? `<button class="mremind" id="mRemind">🔔 ${rh != null ? `Recordatorio diario a las ${String(rh).padStart(2, '0')}:00` : 'Recordarme cada día para no cortar la racha'}</button>` : ''}`;
+  el.onclick = (e) => {
+    const b = e.target.closest('[data-mis]');
+    if (b) {
+      const k = b.dataset.mis;
+      if (k === 'daily') { goTab('puzzles'); pzSession('daily'); }
+      if (k === 'game') { const s = state.lastSetup; startBotGame(s.color || 'w', s.level, s.tc); }
+      if (k === 'mistake') { if (mist) goTab('mistakes'); else { goTab('history'); toast('Abre una partida y analízala: tus errores quedarán listos para repasar', 4000); } }
+      return;
+    }
+    if (e.target.closest('#mRemind')) openReminder();
+  };
+}
+function openReminder() {
+  const cur = MY_DAY?.reminder_hour;
+  const hours = [8, 10, 12, 14, 17, 19, 20, 21, 22];
+  openSheet(`<div class="sheethead"><b>Recordatorio diario</b><button class="btn ghost small" data-close aria-label="Cerrar">✕</button></div>
+    <p class="small muted" style="margin-top:0">Si ese día todavía no juegas ni resuelves un problema, te avisamos para no cortar tu racha. Hora de Chile.</p>
+    <div class="hourgrid">${hours.map((h) => `<button class="btn${cur === h ? ' primary' : ''}" data-h="${h}">${String(h).padStart(2, '0')}:00</button>`).join('')}</div>
+    <button class="btn ghost" data-h="off" style="margin-top:10px;width:100%">Sin recordatorio</button>
+    <div class="small lgerr" id="remErr" role="alert"></div>`, (box) => {
+    box.onclick = async (e) => {
+      const b = e.target.closest('[data-h]'); if (!b) return;
+      const h = b.dataset.h === 'off' ? null : +b.dataset.h;
+      try {
+        if (h != null) {
+          const ps = await pushState();
+          if (ps === 'unsupported') throw new Error('Este navegador no recibe avisos. En iPhone, agrega AndesChess a la pantalla de inicio (Compartir → Agregar a inicio) y ábrela desde ahí.');
+          if (ps === 'denied') throw new Error('Bloqueaste los avisos de AndesChess: actívalos en los ajustes del navegador.');
+          if (ps !== 'on') await enablePush();
+        }
+        await rpc('set_reminder', { p_hour: h });
+        MY_DAY = { ...(MY_DAY || {}), reminder_hour: h };
+        closeSheet(); toast(h == null ? 'Recordatorio desactivado' : `Te recordaremos a las ${String(h).padStart(2, '0')}:00`);
+        const el = $('#playToday'); if (el) drawMissions(el);
+      } catch (err) { box.querySelector('#remErr').textContent = errMsg(err); }
+    };
+  });
+}
+
+// ---------------------------------------------------------------- invitaciones con desafío
+function openInvite() {
+  if (!loggedIn()) { openLogin(); return; }
+  openSheet(`<div class="sheethead"><b>Invitar a un amigo</b><button class="btn ghost small" data-close aria-label="Cerrar">✕</button></div>
+    <p class="small muted" style="margin-top:0">Le mandas un enlace: al abrirlo crea su cuenta, quedan como amigos y la partida empieza sola.</p>
+    <button class="onbopt" data-tc="corr-1"><b>Sin apuro (recomendado)</b><span>Por correspondencia: 1 día por jugada, juegan cuando pueden</span></button>
+    <button class="onbopt" data-tc="10+0"><b>Ahora mismo</b><span>10 minutos cada uno: solo si los dos están conectados</span></button>
+    <div class="small lgerr" id="invErr" role="alert"></div>`, (box) => {
+    box.onclick = async (e) => {
+      const b = e.target.closest('[data-tc]'); if (!b) return;
+      try {
+        const code = await rpc('create_invite', { p_tc: b.dataset.tc });
+        const url = `https://andeschess.cl/?inv=${code}`, me = cloud.profile?.username;
+        const text = `${me ? '@' + me : 'Te'} te desafía a una partida de ajedrez en AndesChess ♟️`;
+        closeSheet(); track('invite_shared', { tc: b.dataset.tc });
+        try { if (navigator.share) { await navigator.share({ title: 'AndesChess', text, url }); return; } } catch (err) { if (err && err.name === 'AbortError') return; }
+        try { await navigator.clipboard.writeText(`${text} ${url}`); toast('Link copiado: pégalo en WhatsApp'); } catch { toast(url); }
+      } catch (err) { box.querySelector('#invErr').textContent = errMsg(err); }
+    };
+  });
+}
+// quien abre ?inv=CÓDIGO: ve quién lo invita; al entrar con su cuenta se acepta sola
+async function showInvite(code) {
+  let info = null;
+  try { info = await rpc('invite_info', { p_code: code }); } catch {}
+  if (!info) { localStorage.removeItem('jaque.pendingInv'); toast('Esa invitación no existe'); return; }
+  if (loggedIn()) { acceptInvite(code); return; }
+  const tc = info.tc.startsWith('corr-') ? 'por correspondencia (sin apuro)' : `de ${info.tc}`;
+  openSheet(`<div class="onb"><div class="onbhi">♟️</div><h2>@${esc(info.inviter)} te desafía</h2>
+    <p class="muted">A una partida de ajedrez ${tc} en AndesChess. Crea tu cuenta gratis: quedan como amigos y la partida empieza al tiro.</p>
+    <button class="btn big primary loginBtn">Crear cuenta y jugar</button>
+    <button class="linkbtn" data-close>Ahora no</button></div>`);
+}
+async function acceptInvite(code) {
+  try {
+    const r = await rpc('accept_invite', { p_code: code });
+    localStorage.removeItem('jaque.pendingInv');
+    state.onboarded = 1; save();
+    refreshInbox();
+    if (r.game) { notify('start', { id: r.game }); toast(`¡Ahora eres amigo de @${r.inviter}!`); openOnlineGame(r.game); }
+    else toast(`Ya eres amigo de @${r.inviter}. Esa partida ya había empezado: desafíalo desde Amigos.`, 4500);
+  } catch (e) { localStorage.removeItem('jaque.pendingInv'); toast(errMsg(e)); }
+}
+
+// ---------------------------------------------------------------- métricas (solo administradores)
+async function openFunnel() {
+  let f;
+  try { f = await rpc('admin_funnel', { p_days: 30 }); } catch (e) { toast(errMsg(e)); return; }
+  const pct = (n) => (f.users ? Math.round((n / f.users) * 100) + '%' : '–');
+  const r = (t, n, p = true) => `<tr><td>${t}</td><td><b>${n}</b></td><td class="muted">${p ? pct(n) : ''}</td></tr>`;
+  openSheet(`<div class="sheethead"><b>Embudo · últimos 30 días</b><button class="btn ghost small" data-close aria-label="Cerrar">✕</button></div>
+    <table class="funnel">${r('Cuentas nuevas', f.users, false)}${r('Eligieron nivel', f.level)}${r('Terminaron una partida el día 1', f.game_day0)}
+      ${r('Resolvieron un problema el día 1', f.puzzle_day0)}${r('Volvieron al día siguiente', f.back_day1)}${r('Volvieron en su primera semana', f.back_week1)}
+      ${r('Llegaron por invitación', f.via_invite)}${r('Invitaciones creadas', f.invites_created, false)}${r('Invitaciones aceptadas', f.invites_accepted, false)}
+      ${r('Con recordatorio activo', f.reminders_on, false)}</table>
+    <div class="list-title">Por día de registro</div>
+    <table class="funnel"><tr><th>Día</th><th>Nuevas</th><th>Jugaron</th><th>Volvieron</th><th>Semana</th></tr>
+      ${f.by_day.map((d) => `<tr><td>${new Date(d.d0 + 'T12:00').toLocaleDateString('es-CL', { day: 'numeric', month: 'short' })}</td><td>${d.n}</td><td>${d.game0}</td><td>${d.d1}</td><td>${d.d7}</td></tr>`).join('')}</table>
+    <p class="small muted">"Volvieron" cuenta a quienes abrieron la app con su cuenta. Los días activos se registran desde el 11 de diciembre de 2026.</p>`);
+}
+
 // ================================================================ arranque
 async function boot() {
   renderHome();
   await initCloud();
   onAuthChange(async () => {
-    if (loggedIn()) { await refreshProfile().catch(() => {}); syncTime(); startInbox(); } else stopInbox();
+    if (loggedIn()) {
+      await refreshProfile().catch(() => {}); syncTime(); startInbox();
+      // nivel elegido antes de crear la cuenta: aplicarlo si la cuenta aún no tiene partidas
+      if (state.startLevel && cloud.profile && !(cloud.profile.on_games + cloud.profile.bot_games + cloud.profile.pz_g)) {
+        rpc('set_start_level', { p_level: state.startLevel }).then((p) => { cloud.profile = p; renderChips(); }).catch(() => {});
+      }
+      const inv = localStorage.getItem('jaque.pendingInv');
+      if (inv) acceptInvite(inv);
+    } else stopInbox();
     renderHome();
     askUsername();
   });
@@ -4332,6 +4548,17 @@ async function boot() {
     history.replaceState(null, '', location.pathname + (q ? '?' + q : ''));
   };
   if (m) { clean(); joinCode(m[1]); return; }
+  const invq = qs.get('inv');
+  if (invq && /^[A-Za-z0-9]{6}$/.test(invq)) {
+    const keep = new URLSearchParams(location.search); keep.delete('inv');
+    history.replaceState(null, '', location.pathname + (keep.toString() ? '?' + keep : ''));
+    localStorage.setItem('jaque.pendingInv', invq.toUpperCase());
+    showInvite(invq.toUpperCase());
+    return;
+  }
+  const pendInv = localStorage.getItem('jaque.pendingInv');
+  if (pendInv && loggedIn()) acceptInvite(pendInv);
+  setTimeout(maybeOnboard, 600);
   const pend = sessionStorage.getItem('jaque.pendingJoin');
   if (pend && loggedIn()) { sessionStorage.removeItem('jaque.pendingJoin'); joinCode(pend); return; }
   if (location.search.includes('code=')) clean(); // vuelta del login de Google
@@ -4357,7 +4584,7 @@ async function boot() {
     if (gq && loggedIn()) openOnlineGame(gq); else if (tq) goTab(tq);
   }
 }
-function startInbox() { stopInbox(); inbox = watchInbox(refreshInbox); refreshInbox(); startDMs(); syncExt(true); }
+function startInbox() { stopInbox(); inbox = watchInbox(refreshInbox); refreshInbox(); startDMs(); syncExt(true); rpc('touch_day').catch(() => {}); refreshMyDay(); }
 function stopInbox() { if (inbox) { inbox.stop(); inbox = null; } stopDMs(); FR_INC = 0; setBadge('#onlineBadge', 0); setBadge('#friendsBadge', 0); }
 boot();
 
@@ -4426,18 +4653,7 @@ function renderPlayExtras() {
   const now = Date.now();
   const today = $('#playToday'); const last = $('#playLast');
   if (!today || !last) return;
-  const items = [];
-  if (!state.pz.days.includes(todayKey())) items.push({ ic: 'puzzle', open: 'puzzles', t: 'Problema del día', s: 'Resuélvelo' });
-  const mist = mistakesFrom(state.games.filter((g) => g.analysis && !g.variant)).filter((x) => { const st = state.mist?.[x.key]; return !st || !st.ok || (st.due && st.due <= now); }).length;
-  if (mist) items.push({ ic: 'crosshair', open: 'mistakes', t: 'Mis errores', s: `${mist} por repasar` });
-  let repDue = 0;
-  for (const c of ['w', 'b']) { const r = state.rep[c]; if (!r) continue; const cid = 'rep-' + c; repDue += r.lines.filter((_, i) => { const s = lineState(cid, i); return s && s.due <= now; }).length; }
-  if (repDue) items.push({ ic: 'target', open: 'repertoire', t: 'Mi repertorio', s: `${repDue} por repasar` });
-  if (items.length) {
-    today.classList.remove('hidden');
-    today.innerHTML = '<div class="hub-h">Para hoy</div>' + items.map((it) =>
-      `<button class="trow mini" data-open="${it.open}">${ico(it.ic)}<span class="tbody"><span class="tt2">${it.t}</span></span><span class="ts hot">${it.s}</span></button>`).join('');
-  } else { today.classList.add('hidden'); today.innerHTML = ''; }
+  drawMissions(today);
 
   const g = state.games.find((x) => !x.practice && x.date) || null;
   if (g) {
