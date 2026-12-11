@@ -1,6 +1,6 @@
 // Edge Function «jugar»: valida cada jugada online (chess.js; chessops para Chess960) antes de guardarla.
 // El servidor (no el teléfono) decide si la jugada es legal y si hubo mate, ahogado o tablas.
-// Desplegar con «Verify JWT» desactivado: la sesión se verifica abajo con auth.getUser().
+// Desplegar con «Verify JWT» desactivado: la sesión se verifica abajo con auth.getClaims().
 import { createClient } from 'npm:@supabase/supabase-js@2';
 import { Chess } from 'npm:chess.js@1.4.0';
 import { Chess as Pos, normalizeMove } from 'npm:chessops@0.15.2/chess';
@@ -58,9 +58,11 @@ Deno.serve(async (req) => {
   if (req.method !== 'POST') return json({ message: 'Método no permitido' }, 405);
   try {
     const token = (req.headers.get('Authorization') || '').replace(/^Bearer\s+/i, '');
-    const { data: auth, error: authErr } = await admin.auth.getUser(token);
-    if (authErr || !auth?.user) return json({ message: 'Sesión inválida: vuelve a entrar' }, 401);
-    const userId = auth.user.id;
+    // getClaims verifica la sesión localmente con las claves públicas del proyecto (sin ir al servidor de
+    // autenticación en cada jugada); si el proyecto usa claves antiguas, hace la consulta como antes.
+    const { data: auth, error: authErr } = await admin.auth.getClaims(token);
+    const userId = auth?.claims?.sub as string | undefined;
+    if (authErr || !userId || auth?.claims?.role !== 'authenticated') return json({ message: 'Sesión inválida: vuelve a entrar' }, 401);
 
     const { game, ply, move } = await req.json();
     if (typeof game !== 'string' || !Number.isInteger(ply) || typeof move !== 'string' || move.length > 12) {

@@ -153,48 +153,87 @@ export async function syncTime() {
 // convierte una marca de tiempo del servidor a hora local (ms)
 export const serverToLocal = (ts) => Date.parse(ts) - cloud.offset;
 
+// ---------------------------------------------------------------- tiempo real
+// La base envía mensajes ("broadcast") a canales privados: game:<id> (jugadas y chat) y user:<id>
+// (bandeja y mensajes directos). Un solo canal por tema, compartido por todos los que lo escuchan.
+// Mientras el canal está conectado se consulta al servidor solo de vez en cuando, como respaldo;
+// si se corta, se consulta seguido hasta que vuelva, y al reconectar se pide el estado al tiro.
+const RT = new Map();   // tema → { ch, live, handlers: Map(evento → Set), onUp: Set }
+function rtSub(topic, event, fn, onUp) {
+  let t = RT.get(topic);
+  if (!t) {
+    t = { ch: null, live: false, handlers: new Map(), onUp: new Set() };
+    RT.set(topic, t);
+    if (!TEST) {
+      t.ch = cloud.client.channel(topic, { config: { private: true } });
+      for (const ev of ['row', 'chat', 'inbox', 'dm']) {
+        t.ch.on('broadcast', { event: ev }, (m) => (t.handlers.get(ev) || []).forEach((f) => { try { f(m.payload); } catch (e) { console.error(e); } }));
+      }
+      t.ch.subscribe((status) => {
+        const was = t.live;
+        t.live = status === 'SUBSCRIBED';
+        if (t.live && !was) t.onUp.forEach((f) => f());   // conectó o reconectó: ponerse al día
+      });
+    }
+  }
+  if (!t.handlers.has(event)) t.handlers.set(event, new Set());
+  t.handlers.get(event).add(fn);
+  if (onUp) t.onUp.add(onUp);
+  return {
+    live: () => !!t.live,
+    off() {
+      t.handlers.get(event).delete(fn);
+      if (onUp) t.onUp.delete(onUp);
+      if ([...t.handlers.values()].every((h) => !h.size)) { if (t.ch) cloud.client.removeChannel(t.ch); RT.delete(topic); }
+    },
+  };
+}
+// consulta de respaldo: rápida si no hay tiempo real, lenta si lo hay
+function backupPoll(fn, fastMs, slowMs, sub) {
+  let stopped = false, tm = null;
+  const loop = async () => {
+    if (stopped) return;
+    if (!document.hidden) await fn();
+    if (!stopped) tm = setTimeout(loop, TEST && TEST.poll ? 1000 : sub.live() ? slowMs : fastMs);
+  };
+  tm = setTimeout(loop, TEST && TEST.poll ? 1000 : fastMs);
+  return () => { stopped = true; clearTimeout(tm); };
+}
+
 // Suscripción a una partida: tiempo real + consulta periódica de respaldo.
 export function watchGame(id, onRow, pollMs) {
-  let last = null, stopped = false, ch = null;
+  let last = null, stopped = false;
   const deliver = (row) => {
     if (!row || stopped) return;
     const key = row.updated_at + '|' + (row.sans ? row.sans.length : 0) + '|' + row.status + '|' + row.draw_offer + '|' + row.rematch_offer + '|' + row.rematch_game;
     if (key === last) return;
     last = key; onRow(row);
   };
-  if (!TEST) {
-    ch = cloud.client.channel('game-' + id)
-      .on('postgres_changes', { event: 'UPDATE', schema: 'public', table: 'games', filter: 'id=eq.' + id }, (p) => deliver(p.new))
-      .subscribe();
-  }
   const poll = async () => { try { deliver(await rpc('get_game', { p_id: id })); } catch {} };
-  const iv = setInterval(poll, TEST && TEST.poll ? 700 : pollMs || 8000);
+  const sub = rtSub('game:' + id, 'row', deliver, poll);
+  const stopPoll = backupPoll(poll, pollMs || 5000, 30000, sub);
   const vis = () => { if (!document.hidden) poll(); };
   document.addEventListener('visibilitychange', vis);
   return {
     seed(row) { deliver(row); },
     refresh: poll,
-    stop() { stopped = true; clearInterval(iv); document.removeEventListener('visibilitychange', vis); if (ch) cloud.client.removeChannel(ch); },
+    stop() { stopped = true; stopPoll(); document.removeEventListener('visibilitychange', vis); sub.off(); },
   };
 }
 
 // Chat de una partida: mensajes nuevos en vivo (y sondeo de respaldo)
 export function watchChat(gameId, onMsgs) {
-  let lastId = 0, stopped = false, ch = null;
+  let lastId = 0, stopped = false;
   const take = (rows) => {
     const fresh = (rows || []).filter((r) => r.id > lastId).sort((a, b) => a.id - b.id);
     if (!fresh.length || stopped) return;
     lastId = fresh.at(-1).id; onMsgs(fresh);
   };
   const poll = async () => { try { take(await rpc('get_chat', { p_game: gameId, p_after: lastId })); } catch {} };
-  if (!TEST) {
-    ch = cloud.client.channel('chat-' + gameId)
-      .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'game_chat', filter: 'game_id=eq.' + gameId }, (p) => take([p.new]))
-      .subscribe();
-  }
+  const sub = rtSub('game:' + gameId, 'chat', (m) => take([m]), poll);
   poll();
-  const iv = setInterval(poll, TEST && TEST.poll ? 1000 : 10000);
-  return { refresh: poll, stop() { stopped = true; clearInterval(iv); if (ch) cloud.client.removeChannel(ch); } };
+  const stopPoll = backupPoll(poll, 10000, 60000, sub);
+  return { refresh: poll, stop() { stopped = true; stopPoll(); sub.off(); } };
 }
 
 // Bandeja: desafíos, amistades y partidas propias. Avisa cuando algo cambia.
@@ -202,19 +241,11 @@ export function watchInbox(onChange) {
   const me = cloud.user.id;
   let t = null;
   const fire = () => { clearTimeout(t); t = setTimeout(onChange, 250); };
-  const chans = [];
-  if (!TEST) {
-    const ch = cloud.client.channel('inbox-' + me);
-    for (const [table, f] of [['challenges', 'to_id'], ['challenges', 'from_id'], ['friendships', 'a'], ['friendships', 'b'], ['games', 'white'], ['games', 'black']]) {
-      ch.on('postgres_changes', { event: '*', schema: 'public', table, filter: `${f}=eq.${me}` }, fire);
-    }
-    ch.subscribe();
-    chans.push(ch);
-  }
-  const iv = setInterval(onChange, TEST && TEST.poll ? 1500 : 30000);
+  const sub = rtSub('user:' + me, 'inbox', fire, fire);
+  const stopPoll = backupPoll(onChange, 30000, 120000, sub);
   const vis = () => { if (!document.hidden) onChange(); };
   document.addEventListener('visibilitychange', vis);
-  return { stop() { clearInterval(iv); document.removeEventListener('visibilitychange', vis); chans.forEach((c) => cloud.client.removeChannel(c)); } };
+  return { stop() { clearTimeout(t); stopPoll(); document.removeEventListener('visibilitychange', vis); sub.off(); } };
 }
 
 // Comunidad · Noticias: invoca la edge function que alimenta las noticias desde RSS.
@@ -229,16 +260,9 @@ export async function fetchNews() {
 export function notifyComm(type, id) { callFn('notificar_comunidad', { type, id }).catch(() => {}); }
 
 // Mensajes directos: avisa cuando llega o se envía un mensaje en cualquiera de mis conversaciones
-// (tiempo real + sondeo de respaldo cada 30 s).
+// (canal privado del usuario + sondeo de respaldo).
 export function watchDMs(onMsg) {
-  const me = cloud.user.id;
-  const chans = [];
-  if (!TEST) {
-    const ch = cloud.client.channel('dm-' + me);
-    for (const f of ['a', 'b']) ch.on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'dm_messages', filter: `${f}=eq.${me}` }, (p) => onMsg(p.new));
-    ch.subscribe();
-    chans.push(ch);
-  }
-  const iv = setInterval(() => onMsg(null), TEST && TEST.poll ? 1500 : 30000);
-  return { stop() { clearInterval(iv); chans.forEach((c) => cloud.client.removeChannel(c)); } };
+  const sub = rtSub('user:' + cloud.user.id, 'dm', (m) => onMsg(m), () => onMsg(null));
+  const stopPoll = backupPoll(() => onMsg(null), 30000, 120000, sub);
+  return { stop() { stopPoll(); sub.off(); } };
 }

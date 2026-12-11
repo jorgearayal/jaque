@@ -3422,3 +3422,159 @@ begin
   if n >= 12 then raise exception 'Vas muy rápido: espera un poco' using errcode = 'P0001'; end if;
   insert into game_chat (game_id, user_id, text) values (p_game, me, t);
 end $function$;
+-- ================================================================ tiempo real por canales privados (dic-2026)
+-- Antes cada app escuchaba "cambios de tablas" (postgres_changes): por cada cambio, Realtime revisa los
+-- permisos de cada suscriptor, y eso escala mal con muchas partidas. Ahora la base envía mensajes
+-- ("broadcast") a canales privados:
+--   game:<id>  → la fila de la partida tras cada cambio ('row') y los mensajes del chat ('chat')
+--   user:<id>  → avisos para la bandeja ('inbox') y mensajes directos ('dm')
+-- Quién puede escuchar se revisa una sola vez al unirse al canal (políticas en realtime.messages).
+
+-- permisos para escuchar: una partida si se puede leer (jugadores o amigos que la miran en vivo), y el canal propio
+
+create or replace function public._rt_user(p_user uuid, p_event text, p_payload jsonb default '{}'::jsonb) returns void
+language plpgsql security definer set search_path = public as $$
+begin
+  if p_user is not null then perform realtime.send(p_payload, p_event, 'user:' || p_user, true); end if;
+end $$;
+
+-- partidas online y por correspondencia
+create or replace function public._rt_games() returns trigger
+language plpgsql security definer set search_path = public as $$
+begin
+  perform realtime.send(to_jsonb(new) - 'pgn' - 'analysis', 'row', 'game:' || new.id, true);
+  if tg_op = 'INSERT' or new.status is distinct from old.status or new.draw_offer is distinct from old.draw_offer
+     or new.rematch_offer is distinct from old.rematch_offer or new.rematch_game is distinct from old.rematch_game
+     or (new.mode = 'corr' and coalesce(array_length(new.sans, 1), 0) is distinct from coalesce(array_length(old.sans, 1), 0)) then
+    perform _rt_user(new.white, 'inbox');
+    perform _rt_user(new.black, 'inbox');
+  end if;
+  return null;
+end $$;
+drop trigger if exists games_rt on public.games;
+create trigger games_rt after insert or update on public.games
+  for each row when (new.mode in ('online', 'corr')) execute function public._rt_games();
+
+create or replace function public._rt_chat() returns trigger
+language plpgsql security definer set search_path = public as $$
+begin
+  perform realtime.send(jsonb_build_object('id', new.id, 'user_id', new.user_id, 'text', new.text, 'created_at', new.created_at),
+                        'chat', 'game:' || new.game_id, true);
+  return null;
+end $$;
+drop trigger if exists game_chat_rt on public.game_chat;
+create trigger game_chat_rt after insert on public.game_chat for each row execute function public._rt_chat();
+
+create or replace function public._rt_challenges() returns trigger
+language plpgsql security definer set search_path = public as $$
+declare r record := coalesce(new, old);
+begin
+  perform _rt_user(r.from_id, 'inbox');
+  perform _rt_user(r.to_id, 'inbox');
+  return null;
+end $$;
+drop trigger if exists challenges_rt on public.challenges;
+create trigger challenges_rt after insert or update or delete on public.challenges for each row execute function public._rt_challenges();
+
+create or replace function public._rt_friendships() returns trigger
+language plpgsql security definer set search_path = public as $$
+declare r record := coalesce(new, old);
+begin
+  perform _rt_user(r.a, 'inbox');
+  perform _rt_user(r.b, 'inbox');
+  return null;
+end $$;
+drop trigger if exists friendships_rt on public.friendships;
+create trigger friendships_rt after insert or update or delete on public.friendships for each row execute function public._rt_friendships();
+
+create or replace function public._rt_dm() returns trigger
+language plpgsql security definer set search_path = public as $$
+declare p jsonb := jsonb_build_object('id', new.id, 'a', new.a, 'b', new.b, 'sender', new.sender, 'body', new.body, 'created_at', new.created_at);
+begin
+  perform _rt_user(new.a, 'dm', p);
+  perform _rt_user(new.b, 'dm', p);
+  return null;
+end $$;
+drop trigger if exists dm_messages_rt on public.dm_messages;
+create trigger dm_messages_rt after insert on public.dm_messages for each row execute function public._rt_dm();
+
+revoke all on function public._rt_user(uuid, text, jsonb) from public, anon, authenticated;
+revoke all on function public._rt_games() from public, anon, authenticated;
+revoke all on function public._rt_chat() from public, anon, authenticated;
+revoke all on function public._rt_challenges() from public, anon, authenticated;
+revoke all on function public._rt_friendships() from public, anon, authenticated;
+revoke all on function public._rt_dm() from public, anon, authenticated;
+
+-- quién puede escuchar el canal de una partida: jugadores, o amigos mientras está en curso
+create or replace function public.rt_can_listen_game(p_id uuid) returns boolean
+language sql stable security definer set search_path = public as $$
+  select exists (
+    select 1 from games g
+     where g.id = p_id and g.mode in ('online', 'corr')
+       and ((select auth.uid()) in (g.white, g.black)
+            or (g.status = 'active' and (_is_friend((select auth.uid()), g.white) or _is_friend((select auth.uid()), g.black)))))
+$$;
+revoke all on function public.rt_can_listen_game(uuid) from public, anon;
+grant execute on function public.rt_can_listen_game(uuid) to authenticated;
+
+drop policy if exists rt_listen on realtime.messages;
+create policy rt_listen on realtime.messages for select to authenticated using (
+  realtime.messages.extension = 'broadcast' and (
+    realtime.topic() = 'user:' || (select auth.uid())::text
+    or (realtime.topic() ~ '^game:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'
+        and public.rt_can_listen_game(substring(realtime.topic() from 6)::uuid))
+  )
+);
+
+-- ================================================================ barrido de partidas sin cerrar (dic-2026)
+-- Cada minuto (pg_cron): pierde por tiempo quien lleva más de 30 s con el reloj en cero; se anulan las
+-- partidas online sin primera jugada de cada lado a los 3 minutos; vence la correspondencia con 1 h de margen.
+create or replace function public._sweep_games() returns int
+language plpgsql security definer set search_path = public as $$
+declare g record; n int; turn text; left_ms int; done int := 0;
+begin
+  for g in
+    select * from games
+     where status = 'active' and mode in ('online', 'corr')
+       and coalesce(last_move_at, created_at) < now() - interval '30 seconds'
+     order by coalesce(last_move_at, created_at)
+     limit 500
+     for update skip locked
+  loop
+    n := coalesce(array_length(g.sans, 1), 0);
+    turn := case when n % 2 = 0 then 'w' else 'b' end;
+    if g.mode = 'online' then
+      if n < 2 and coalesce(g.last_move_at, g.created_at) < now() - interval '3 minutes' then
+        perform _finish(g.id, '1/2-1/2', 'abort', false); done := done + 1;
+      elsif g.base_ms is not null and n >= 1 then
+        left_ms := case when turn = 'w' then g.white_ms else g.black_ms end
+                   - (extract(epoch from (now() - g.last_move_at)) * 1000)::int;
+        if left_ms < -30000 then
+          perform _finish(g.id, case when turn = 'w' then '0-1' else '1-0' end, 'time', true); done := done + 1;
+        end if;
+      end if;
+    elsif g.mode = 'corr' and g.corr_days is not null
+          and coalesce(g.last_move_at, g.created_at) + make_interval(days => g.corr_days) < now() - interval '1 hour' then
+      if n < 2 then perform _finish(g.id, '1/2-1/2', 'abort', false);
+      else perform _finish(g.id, case when turn = 'w' then '0-1' else '1-0' end, 'time', true); end if;
+      done := done + 1;
+    end if;
+  end loop;
+  return done;
+end $$;
+revoke all on function public._sweep_games() from public, anon, authenticated;
+create index if not exists games_active_sweep on public.games (coalesce(last_move_at, created_at)) where status = 'active';
+select cron.unschedule(jobid) from cron.job where jobname = 'jaque-barrido-partidas';
+select cron.schedule('jaque-barrido-partidas', '* * * * *', 'select public._sweep_games()');
+
+-- índices de claves foráneas (recomendados por el asesor de rendimiento)
+create index if not exists content_likes_liker on public.content_likes (liker);
+create index if not exists content_reports_reporter on public.content_reports (reporter);
+create index if not exists dm_reads_other on public.dm_reads (other);
+create index if not exists forum_replies_author on public.forum_replies (author);
+create index if not exists forum_threads_author on public.forum_threads (author);
+create index if not exists notifications_actor on public.notifications (actor);
+create index if not exists post_comments_author on public.post_comments (author);
+create index if not exists post_likes_liker on public.post_likes (liker);
+create index if not exists posts_author on public.posts (author);
+create index if not exists tournaments_created_by on public.tournaments (created_by);
