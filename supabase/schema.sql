@@ -3824,3 +3824,8 @@ end $$;
 revoke all on function public._send_reminders() from public, anon, authenticated;
 select cron.unschedule(jobid) from cron.job where jobname = 'jaque-recordatorios';
 select cron.schedule('jaque-recordatorios', '1 * * * *', 'select public._send_reminders()');
+
+-- ================================================================ privacidad de columnas de perfiles (dic-2026)
+-- Ningún usuario puede leer directamente de otro el rating contra el bot ni el de problemas (son privados).
+-- Los correos están en auth.users, que la app no puede leer; ninguna función pública devuelve correos.
+revoke select (bot_d, bot_games, bot_l, bot_w, pz_best_run, pz_g, pz_ok, pz_r) on public.profiles from authenticated, anon;
