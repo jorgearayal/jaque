@@ -1954,8 +1954,64 @@ function courseSession(items, learn, onExit) {
 
 // ---------------------------------------------------------------- problemas
 state.pz ||= { r: 1200, g: 0, ok: 0, ids: {}, days: [], bestRun: 0 };
-let PUZZLES = null;
-const loadPuzzles = () => (PUZZLES ||= fetch('vendor/puzzles.json').then((r) => r.json()));
+// Los problemas vienen de la base abierta de Lichess (CC0): ~15.700 elegidos por calidad (muy jugados y
+// bien evaluados, rating confiable, sin jugadas propias forzadas). El servidor entrega el siguiente cerca de
+// tu rating y sin repetir; vendor/puzzles.json es un set chico para usar sin conexión.
+let PUZZLES = null, PZ_DAILY = null;
+const loadPuzzles = () => (PUZZLES ||= fetch('vendor/puzzles.json').then((r) => r.json()).then((xs) => xs.map(pzNorm)));
+const PZ_THEMES = {
+  fork: 'Horquilla', pin: 'Clavada', skewer: 'Enfilada', discoveredAttack: 'Ataque a la descubierta', discoveredCheck: 'Jaque a la descubierta',
+  doubleCheck: 'Jaque doble', sacrifice: 'Sacrificio', deflection: 'Desviación', attraction: 'Atracción', clearance: 'Despeje',
+  capturingDefender: 'Eliminar al defensor', intermezzo: 'Jugada intermedia', hangingPiece: 'Pieza colgada', trappedPiece: 'Pieza atrapada',
+  quietMove: 'Jugada tranquila', defensiveMove: 'Jugada defensiva', kingsideAttack: 'Ataque al rey', exposedKing: 'Rey expuesto',
+  mateIn1: 'Mate en 1', mateIn2: 'Mate en 2', mateIn3: 'Mate en 3', mateIn4: 'Mate en 4', backRankMate: 'Mate del pasillo',
+  advancedPawn: 'Peón avanzado', promotion: 'Coronación', zugzwang: 'Zugzwang', opening: 'Apertura', middlegame: 'Medio juego',
+  endgame: 'Finales', rookEndgame: 'Finales de torre', pawnEndgame: 'Finales de peones', bishopEndgame: 'Finales de alfil',
+  knightEndgame: 'Finales de caballo', queenEndgame: 'Finales de dama',
+};
+// temas que se ofrecen para entrenar, agrupados
+const PZ_THEME_GROUPS = [
+  ['Tácticas', ['fork', 'pin', 'skewer', 'discoveredAttack', 'doubleCheck', 'sacrifice', 'deflection', 'attraction', 'capturingDefender', 'intermezzo', 'hangingPiece', 'trappedPiece', 'quietMove', 'defensiveMove']],
+  ['Mates', ['mateIn1', 'mateIn2', 'mateIn3', 'backRankMate', 'kingsideAttack']],
+  ['Fases', ['opening', 'middlegame', 'endgame', 'rookEndgame', 'pawnEndgame', 'promotion', 'zugzwang']],
+];
+function pzNorm(x) {
+  const themes = x.themes || [];
+  const order = Object.keys(PZ_THEMES);   // tácticas primero, fases al final
+  const tags = themes.filter((t) => PZ_THEMES[t] && !['opening', 'middlegame', 'endgame'].includes(t))
+    .sort((x, y) => order.indexOf(x) - order.indexOf(y)).map((t) => PZ_THEMES[t]).slice(0, 3);
+  return { id: x.id, fen: x.fen, moves: x.moves, opp: true, n: Math.floor(x.moves.length / 2), mate: themes.some((t) => t.startsWith('mate')),
+    r: x.r, themes, src: x.src || (tags.length ? tags.join(' · ') : 'Partida real'), lichess: !x.src };
+}
+// pide problemas al servidor; sin conexión los toma del set incluido en la app
+async function fetchPuzzles({ rating = null, theme = null, count = 5, exclude = [] } = {}) {
+  const r = rating ?? (loggedIn() ? null : pzRating().r);
+  if (cloud.enabled) {
+    try {
+      const ex = [...exclude, ...(loggedIn() ? [] : Object.keys(state.pz.ids).slice(-300))];
+      const rows = await rpc('next_puzzles', { p_rating: r, p_count: count, p_theme: theme, p_exclude: ex });
+      if (rows && rows.length) return rows.map(pzNorm);
+    } catch {}
+  }
+  const list = await loadPuzzles(), target = r ?? pzRating().r;
+  const pool = list.filter((p) => !exclude.includes(p.id) && (!theme || p.themes.includes(theme)));
+  for (const w of [100, 200, 400, 3000]) {
+    const c = pool.filter((p) => !state.pz.ids[p.id] && Math.abs(p.r - target) <= w);
+    if (c.length) return [c[Math.floor(Math.random() * c.length)]];
+  }
+  return pool.length ? [pool[Math.floor(Math.random() * pool.length)]] : [];
+}
+async function getDaily() {
+  if (PZ_DAILY && PZ_DAILY.day === todayKey()) return PZ_DAILY.p;
+  let p = null;
+  if (cloud.enabled) { try { const x = await rpc('daily_puzzle'); if (x) p = pzNorm(x); } catch {} }
+  if (!p) {
+    const pool = (await loadPuzzles()).filter((x) => x.r >= 1300 && x.r <= 1900);
+    p = pool[(Math.floor(Date.parse(todayKey() + 'T12:00:00Z') / DAY) * 7919) % pool.length];
+  }
+  PZ_DAILY = { day: todayKey(), p };
+  return p;
+}
 const todayKey = (d = new Date()) => d.toLocaleDateString('en-CA', { timeZone: 'America/Santiago' });
 function pzStreak() {
   const days = new Set(state.pz.days);
@@ -1973,19 +2029,6 @@ async function syncPuzzles() {
     state.pz.days = [...new Set([...(d.days || []), ...state.pz.days])].sort().reverse().slice(0, 400);
     save();
   } catch {}
-}
-function dailyPuzzle(list) {
-  const pool = list.filter((p) => p.r >= 1000 && p.r <= 1800);
-  const day = Math.floor(Date.parse(todayKey() + 'T12:00:00Z') / DAY);
-  return pool[(day * 7919) % pool.length];
-}
-function nextRated(list) {
-  const { r } = pzRating();
-  for (const w of [100, 200, 350, 600, 3000]) {
-    const c = list.filter((p) => !state.pz.ids[p.id] && Math.abs(p.r - r) <= w);
-    if (c.length) return c[Math.floor(Math.random() * c.length)];
-  }
-  return list[Math.floor(Math.random() * list.length)];
 }
 async function recordPuzzle(p, ok) {
   const first = !state.pz.ids[p.id];
@@ -2006,15 +2049,16 @@ async function recordPuzzle(p, ok) {
 }
 
 async function renderPuzzles(view = 'menu') {
-  const list = await loadPuzzles();
-  if (view === 'menu') syncPuzzles().then(() => { if ($('#pzMenu')) drawPzMenu(list); });
-  if (view === 'menu') return drawPzMenu(list);
+  if (view !== 'menu') return;
+  drawPzMenu();
+  syncPuzzles().then(() => { if ($('#pzMenu')) drawPzMenu(); });
+  getDaily().then(() => { if ($('#pzMenu')) drawPzMenu(); });
 }
 TAB_HOOKS.puzzles = () => renderPuzzles();
-function drawPzMenu(list) {
+function drawPzMenu() {
   const { r, g } = pzRating();
-  const daily = dailyPuzzle(list);
-  const dailyDone = !!state.pz.ids[daily.id];
+  const daily = PZ_DAILY && PZ_DAILY.day === todayKey() ? PZ_DAILY.p : null;
+  const dailyDone = !!(daily && state.pz.ids[daily.id]);
   const streak = pzStreak();
   $('#puzzlesBody').innerHTML = `<div id="pzMenu">
     <h2>Problemas</h2>
@@ -2026,11 +2070,22 @@ function drawPzMenu(list) {
     <div class="hub">
       <button class="hubcard wide" data-pz="daily"><span class="hi">${ico('calendar')}</span><b>Problema del día ${dailyDone ? '✓' : ''}</b><small>${dailyDone ? 'Ya lo hiciste hoy. Vuelve mañana para mantener la racha.' : 'Resuélvelo para mantener tu racha de días'}</small></button>
       <button class="hubcard" data-pz="rated"><span class="hi">${ico('trend')}</span><b>Con rating</b><small>Problemas a tu nivel; sube o baja tu rating</small></button>
-      <button class="hubcard" data-pz="run"><span class="hi">${ico('zap')}</span><b>Racha</b><small>Cada vez más difíciles; un error y se acaba</small></button>
+      <button class="hubcard" data-pz="themes"><span class="hi">${ico('target')}</span><b>Por tema</b><small>Horquillas, clavadas, mates, finales…</small></button>
+      <button class="hubcard wide" data-pz="run"><span class="hi">${ico('zap')}</span><b>Racha</b><small>Cada vez más difíciles; un error y se acaba</small></button>
     </div>
-    <p class="muted small">${list.length} problemas de partidas de maestros.</p>
+    <p class="muted small">Más de 15.000 problemas de partidas reales, de la base abierta de Lichess, con rating medido por millones de intentos.</p>
   </div>`;
-  $('#puzzlesBody').onclick = (e) => { const b = e.target.closest('[data-pz]'); if (b) pzSession(b.dataset.pz, list); };
+  $('#puzzlesBody').onclick = (e) => {
+    const b = e.target.closest('[data-pz]'); if (!b) return;
+    if (b.dataset.pz === 'themes') drawPzThemes(); else pzSession(b.dataset.pz);
+  };
+}
+function drawPzThemes() {
+  $('#puzzlesBody').innerHTML = `<div class="row between"><h2 style="margin:0">Por tema</h2><button class="btn small ghost" id="pzThBack">‹ Problemas</button></div>
+    <p class="muted small">Problemas de ese tema cerca de tu nivel. Cuentan para tu rating.</p>
+    ${PZ_THEME_GROUPS.map(([g, ts]) => `<div class="list-title">${g}</div><div class="pzthemes">${ts.map((t) => `<button class="btn small" data-pzth="${t}">${PZ_THEMES[t]}</button>`).join('')}</div>`).join('')}`;
+  $('#pzThBack').onclick = () => renderPuzzles();
+  $('#puzzlesBody').onclick = (e) => { const b = e.target.closest('[data-pzth]'); if (b) pzSession('theme', b.dataset.pzth); };
 }
 function pzLayout(title) {
   $('#puzzlesBody').innerHTML = `<div class="row between"><h2 style="margin:0">${title}</h2><span class="muted small" id="pzInfo"></span></div>
@@ -2040,23 +2095,30 @@ function pzLayout(title) {
     <div class="pzbar" id="pzBar"></div>`;
   pzCg = null;
 }
-function pzSession(kind, list) {
-  const sess = { kind, run: 0, lives: 1, seen: new Set() };
-  const title = { daily: 'Problema del día', rated: 'Con rating', run: 'Racha' }[kind];
+function pzSession(kind, theme = null) {
+  const sess = { kind, theme, run: 0, lives: 1, seen: new Set(), queue: [] };
+  const title = kind === 'theme' ? PZ_THEMES[theme] : { daily: 'Problema del día', rated: 'Con rating', run: 'Racha' }[kind];
   pzLayout(title);
-  const pick = () => {
-    if (kind === 'daily') return dailyPuzzle(list);
-    if (kind === 'rated') return nextRated(list);
-    const target = 700 + sess.run * 90;
-    const c = list.filter((p) => !sess.seen.has(p.id) && Math.abs(p.r - target) <= 150);
-    const pool = c.length ? c : list.filter((p) => !sess.seen.has(p.id));
-    return pool[Math.floor(Math.random() * pool.length)];
+  const pick = async () => {
+    if (kind === 'daily') return getDaily();
+    if (kind === 'run') {
+      const xs = await fetchPuzzles({ rating: 700 + sess.run * 90, count: 1, exclude: [...sess.seen] });
+      return xs[0];
+    }
+    sess.queue = sess.queue.filter((p) => !sess.seen.has(p.id) && !state.pz.ids[p.id]);
+    if (!sess.queue.length) sess.queue = await fetchPuzzles({ theme: kind === 'theme' ? theme : null, count: 5, exclude: [...sess.seen] });
+    return sess.queue.shift();
   };
-  const next = () => {
-    const p = pick(); sess.seen.add(p.id);
-    $('#pzSrc').textContent = `De ${p.src}`;
+  const next = async () => {
+    pzMsg('<span class="muted">Buscando problema…</span>');
+    const p = await pick();
+    if (!p) { pzMsg('No encontramos más problemas para esta selección.', 'bad'); return; }
+    sess.seen.add(p.id);
+    // los temas son una pista: se muestran solo al terminar el problema
+    $('#pzSrc').textContent = p.lichess ? 'De una partida real · Lichess' : `De ${p.src}`;
     $('#pzInfo').textContent = kind === 'run' ? `Resueltos: ${sess.run}` : `Problema ${p.r}`;
     startPuzzle(p, async (ok) => {
+      if (p.lichess) $('#pzSrc').textContent = `Temas: ${p.src} · Lichess`;
       if (kind === 'run') {
         if (ok) { sess.run++; $('#pzInfo').textContent = `Resueltos: ${sess.run}`; }
         else {
@@ -2082,7 +2144,7 @@ function pzSession(kind, list) {
       $('#pzNext') && ($('#pzNext').onclick = () => { if (sess.over) { sess.run = 0; sess.over = false; sess.seen.clear(); } next(); });
       $('#pzHint') && ($('#pzHint').onclick = pzHint);
       $('#pzSol') && ($('#pzSol').onclick = () => { if (kind === 'run' && !PZ.reported) { PZ.cb(false); PZ.reported = true; } pzShowSolution(); });
-      $('#pzMenuBtn').onclick = () => { PZ = null; renderPuzzles(); };
+      $('#pzMenuBtn').onclick = () => { PZ = null; kind === 'theme' ? drawPzThemes() : renderPuzzles(); };
     };
     PZ.renderBar();
   };

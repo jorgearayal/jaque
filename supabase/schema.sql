@@ -3277,3 +3277,54 @@ begin
 end $$;
 revoke all on function public.user_profile(text) from public;
 grant execute on function public.user_profile(text) to anon, authenticated;
+
+-- ================================================================ problemas de Lichess (dic-2026)
+-- 15.711 problemas de la base abierta de Lichess (CC0), filtrados por: desviación de rating <= 80,
+-- popularidad >= 80, >= 1.000 intentos (400 sobre 2.000), sin turnos propios con una sola jugada legal,
+-- primera jugada con 3 o más opciones, y como máximo 40% de problemas de una jugada bajo 1.100.
+-- Los datos están en supabase/data/puzzles-lichess.json: [id, fen, jugadas, rating, intentos, popularidad, temas, apertura].
+-- Se cargaron una vez con la extensión http (ya desactivada). Los problemas propios antiguos quedan inactivos.
+alter table public.puzzles add column if not exists fen text;
+alter table public.puzzles add column if not exists moves text[];
+alter table public.puzzles add column if not exists themes text[] not null default '{}';
+alter table public.puzzles add column if not exists plays int;
+alter table public.puzzles add column if not exists popularity int;
+alter table public.puzzles add column if not exists opening text;
+alter table public.puzzles add column if not exists source text not null default 'propio';
+alter table public.puzzles add column if not exists active boolean not null default true;
+update public.puzzles set active = false where source = 'propio';
+create index if not exists puzzles_active_rating on public.puzzles (active, rating);
+create index if not exists puzzles_themes on public.puzzles using gin (themes);
+
+create or replace function public.next_puzzles(p_rating int default null, p_count int default 5, p_theme text default null, p_exclude text[] default '{}')
+returns jsonb language plpgsql stable security definer set search_path = public as $$
+declare me uuid := auth.uid(); r int; w int; out jsonb; n int := least(greatest(coalesce(p_count, 5), 1), 20);
+begin
+  r := coalesce(p_rating, (select pz_r from profiles where id = me), 1200);
+  foreach w in array array[75, 150, 300, 600, 3000] loop
+    select coalesce(jsonb_agg(jsonb_build_object('id', x.id, 'fen', x.fen, 'moves', x.moves, 'r', x.rating, 'themes', x.themes, 'opening', x.opening)), '[]'::jsonb)
+      into out
+      from (select p.id, p.fen, p.moves, p.rating, p.themes, p.opening from puzzles p
+             where p.active and p.rating between r - w and r + w
+               and (p_theme is null or p.themes @> array[p_theme])
+               and not (p.id = any(coalesce(p_exclude, '{}')))
+               and (me is null or not exists (select 1 from puzzle_attempts a where a.user_id = me and a.puzzle_id = p.id))
+             order by random() limit n) x;
+    if jsonb_array_length(out) > 0 then return out; end if;
+  end loop;
+  return out;
+end $$;
+
+create or replace function public.daily_puzzle()
+returns jsonb language sql stable security definer set search_path = public as $$
+  with pool as (select id, fen, moves, rating, themes, opening, row_number() over (order by id) - 1 as k, count(*) over () as c
+                  from puzzles where active and rating between 1300 and 1900 and popularity >= 90 and plays >= 5000)
+  select jsonb_build_object('id', id, 'fen', fen, 'moves', moves, 'r', rating, 'themes', themes, 'opening', opening)
+    from pool
+   where k = ((((now() at time zone 'America/Santiago')::date - date '2026-01-01') * 7919) % c)
+$$;
+
+revoke all on function public.next_puzzles(int, int, text, text[]) from public;
+revoke all on function public.daily_puzzle() from public;
+grant execute on function public.next_puzzles(int, int, text, text[]) to anon, authenticated;
+grant execute on function public.daily_puzzle() to anon, authenticated;

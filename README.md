@@ -28,5 +28,6 @@ Sin cuenta, todo queda en el teléfono. Configuración de la nube: ver `supabase
 - Partidas de torneos modernos: transmisiones de [lichess.org](https://lichess.org/broadcast) — CC BY-SA 4.0 (`data/broadcasts.txt`, `vendor/famous.json`)
 - Partidas clásicas (Nueva York 1924, Capablanca «Chess Fundamentals», Manual de Lasker) — dominio público
 - Nombres de aperturas: [lichess chess-openings](https://github.com/lichess-org/chess-openings) — CC0
+- Problemas: [base de problemas de Lichess](https://database.lichess.org/#puzzles) — CC0 (`supabase/data/puzzles-lichess.json`, 15.711 elegidos por calidad; `vendor/puzzles.json` es un subconjunto para usar sin conexión)
 
 Por incluir componentes GPLv3, este repositorio se distribuye bajo GPLv3 (ver `LICENSE`).
