@@ -3378,3 +3378,28 @@ do $$ declare f text; begin
     execute format('grant execute on function %s to authenticated', f);
   end loop;
 end $$;
+
+-- ================================================================ sugerencias al buscar jugadores (dic-2026)
+create extension if not exists pg_trgm with schema extensions;
+create index if not exists profiles_username_trgm on public.profiles using gin (lower(username) extensions.gin_trgm_ops);
+
+create or replace function public.search_users(p_q text, p_limit int default 8)
+returns table (id uuid, username text, avatar_url text, r_blitz int, relation text)
+language plpgsql stable security definer set search_path = public, extensions as $$
+declare me uuid := _require_me(); q text := lower(btrim(trim(leading '@' from coalesce(p_q, ''))));
+begin
+  if length(q) < 2 then return; end if;
+  q := replace(replace(replace(q, '\', '\\'), '%', '\%'), '_', '\_');
+  return query
+  select p.id, p.username,
+         case when f.status = 'accepted' then p.avatar_url end,
+         p.r_blitz,
+         case when f.a is null then 'none' when f.status = 'accepted' then 'friend' when f.requested_by = me then 'pending_out' else 'pending_in' end
+    from profiles p
+    left join friendships f on f.a = least(me, p.id) and f.b = greatest(me, p.id)
+   where p.id <> me and lower(p.username) like '%' || q || '%' and not _blocked(me, p.id)
+   order by (lower(p.username) like q || '%') desc, length(p.username), lower(p.username)
+   limit least(greatest(coalesce(p_limit, 8), 1), 15);
+end $$;
+revoke all on function public.search_users(text, int) from public, anon;
+grant execute on function public.search_users(text, int) to authenticated;

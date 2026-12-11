@@ -3232,7 +3232,7 @@ $('#addFriendBtn').onclick = async () => {
     const r = await rpc('send_friend_request', { p_username: u });
     if (r === 'enviada') notify('friend', { username: u });
     toast({ enviada: 'Solicitud enviada', aceptada: '¡Ahora son amigos!', pendiente: 'Ya habías enviado la solicitud', 'ya son amigos': 'Ya son amigos' }[r] || r);
-    $('#addFriend').value = ''; refreshInbox();
+    $('#addFriend').value = ''; hideSugg(); refreshInbox();
   } catch (e) { toast(errMsg(e)); }
 };
 function pickFriendsSeg(v) {
@@ -3243,6 +3243,49 @@ function pickFriendsSeg(v) {
   if (v === 'msgs') { drawThreads(); refreshDMs(); }
 }
 bindSeg($('#friendsSeg'), 'list', pickFriendsSeg);
+// ---------------------------------------------------------------- sugerencias al buscar jugadores
+// Desde 2 letras muestra usuarios que empiezan con (o contienen) el texto. Tocar el nombre abre su perfil.
+let SUGG_T = null, SUGG_Q = '';
+function hideSugg() { $('#friendSugg').classList.add('hidden'); $('#addFriend').setAttribute('aria-expanded', 'false'); }
+async function showSugg() {
+  const q = $('#addFriend').value.trim().replace(/^@/, '');
+  SUGG_Q = q;
+  if (q.length < 2 || !loggedIn()) { hideSugg(); return; }
+  let rows = [];
+  try { rows = await rpc('search_users', { p_q: q, p_limit: 8 }); } catch { return; }
+  if (SUGG_Q !== q) return;   // llegó tarde: ya escribió otra cosa
+  const el = $('#friendSugg');
+  const act = (r) => ({
+    none: `<button class="btn small primary" data-sadd="${esc(r.username)}">Agregar</button>`,
+    friend: '<span class="small muted">Amigo</span>',
+    pending_out: '<span class="small muted">Enviada</span>',
+    pending_in: `<button class="btn small primary" data-sacc="${r.id}">Aceptar</button>`,
+  })[r.relation] || '';
+  el.innerHTML = rows.length ? rows.map((r) => `<div class="usrow" role="option" data-user="${esc(r.username)}">
+      ${r.avatar_url ? `<img src="${esc(r.avatar_url)}" alt="" referrerpolicy="no-referrer">` : `<span class="avatar">${esc(r.username[0].toUpperCase())}</span>`}
+      <span class="grow"><b>@${esc(r.username)}</b><span class="small muted">Blitz ${r.r_blitz}</span></span>${act(r)}</div>`).join('')
+    : `<div class="small muted usnone">No hay jugadores con «${esc(q)}».</div>`;
+  el.classList.remove('hidden'); $('#addFriend').setAttribute('aria-expanded', 'true');
+}
+$('#addFriend').addEventListener('input', () => { clearTimeout(SUGG_T); SUGG_T = setTimeout(showSugg, 200); });
+$('#addFriend').addEventListener('focus', () => { if ($('#addFriend').value.trim().length >= 2) showSugg(); });
+$('#addFriend').addEventListener('keydown', (e) => { if (e.key === 'Escape') hideSugg(); if (e.key === 'Enter') { hideSugg(); $('#addFriendBtn').click(); } });
+document.addEventListener('click', (e) => { if (!e.target.closest('.usearch')) hideSugg(); });
+$('#friendSugg').addEventListener('click', async (e) => {
+  const add = e.target.closest('[data-sadd]'), acc = e.target.closest('[data-sacc]');
+  if (!add && !acc) { hideSugg(); return; }   // tocar la fila abre el perfil (lo maneja data-user)
+  e.stopPropagation();
+  try {
+    if (add) {
+      const u = add.dataset.sadd, r = await rpc('send_friend_request', { p_username: u });
+      if (r === 'enviada') notify('friend', { username: u });
+      toast({ enviada: 'Solicitud enviada', aceptada: '¡Ahora son amigos!' }[r] || r);
+    }
+    if (acc) { await rpc('respond_friend_request', { p_other: acc.dataset.sacc, p_accept: true }); toast('¡Ahora son amigos!'); }
+    refreshInbox(); showSugg();
+  } catch (err) { toast(errMsg(err)); }
+}, true);
+
 let RANK_ROWS = null;
 state.lastSetup.rankCat ||= 'blitz';
 state.lastSetup.rankScope ||= 'global';
