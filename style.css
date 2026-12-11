@@ -938,3 +938,24 @@ table.rank tr[data-user], [data-user].grow { cursor: pointer; }
 .funnel { width: 100%; border-collapse: collapse; font-size: 13.5px; }
 .funnel td, .funnel th { padding: 7px 4px; border-bottom: 1px solid var(--surface2); text-align: left; }
 .funnel td:nth-child(n+2), .funnel th:nth-child(n+2) { text-align: right; }
+
+/* diagnóstico de errores */
+.diag { margin: 0 0 14px; }
+.diagrow { padding: 10px 0; border-top: 1px solid var(--line); display: flex; flex-direction: column; gap: 6px; }
+.diagrow:first-of-type { border-top: 0; }
+.diagrow .btn { align-self: flex-start; }
+.diagbar { height: 6px; border-radius: 3px; background: var(--line); overflow: hidden; }
+.diagbar i { display: block; height: 100%; background: var(--accent); border-radius: 3px; }
+.diag .good { color: var(--good); }
+.diag .bad { color: var(--bad-text); }
+.dmhead .dmmore { margin-left: auto; }
+.modctx { white-space: pre-wrap; font-size: 13px; }
+.helpcard { display: flex; flex-direction: column; gap: 2px; width: 100%; text-align: left; cursor: pointer; color: inherit; font: inherit; }
+.fbkinds { flex-wrap: wrap; margin: 6px 0 10px; }
+.modrow.done { opacity: .5; }
+.morerow .chev { font-size: 22px; color: var(--muted); transition: transform .15s; }
+.morerow.on .chev { transform: rotate(90deg); }
+#trainHub .list-title:first-child { margin-top: 4px; }
+#morePlay { display: flex; flex-direction: column; }
+#fbBody, #repReason { width: 100%; box-sizing: border-box; font: inherit; font-size: 16px; color: var(--text); background: var(--surface); border: 1px solid var(--line); border-radius: 10px; padding: 10px; margin: 4px 0 10px; resize: vertical; }
+#fbContact { width: 100%; box-sizing: border-box; margin-bottom: 10px; }

@@ -3829,3 +3829,119 @@ select cron.schedule('jaque-recordatorios', '1 * * * *', 'select public._send_re
 -- Ningún usuario puede leer directamente de otro el rating contra el bot ni el de problemas (son privados).
 -- Los correos están en auth.users, que la app no puede leer; ninguna función pública devuelve correos.
 revoke select (bot_d, bot_games, bot_l, bot_w, pz_best_run, pz_g, pz_ok, pz_r) on public.profiles from authenticated, anon;
+-- ================================================================ reportar usuarios y conversaciones (dic-2026)
+-- Además de publicaciones y foros se puede reportar a un usuario (desde su perfil o desde los mensajes).
+-- Si el reporte se hace desde una conversación, se guarda una copia de los últimos mensajes que esa
+-- persona le envió a quien reporta, para que un administrador pueda revisarlos.
+alter table public.content_reports drop constraint if exists content_reports_kind_check;
+alter table public.content_reports add constraint content_reports_kind_check check (kind in ('post','comment','thread','reply','user'));
+alter table public.content_reports add column if not exists context text;
+
+create or replace function public.report_user(p_user uuid, p_reason text default null, p_with_messages boolean default false)
+returns void language plpgsql security definer set search_path = public as $$
+declare me uuid := auth.uid(); recent int; ctx text := null; lo uuid; hi uuid;
+begin
+  if me is null then raise exception 'No autenticado' using errcode='28000'; end if;
+  if p_user is null or p_user = me or not exists (select 1 from profiles where id = p_user) then raise exception 'Usuario inválido' using errcode='P0001'; end if;
+  select count(*) into recent from content_reports where reporter = me and created_at > now() - interval '1 hour';
+  if recent >= 30 then raise exception 'Demasiados reportes. Espera un poco.' using errcode='P0001'; end if;
+  if p_with_messages then
+    lo := least(me, p_user); hi := greatest(me, p_user);
+    select string_agg(to_char(created_at at time zone 'America/Santiago', 'DD-MM HH24:MI') || ' · ' || left(body, 300), E'\n' order by id)
+      into ctx from (select id, created_at, body from dm_messages where a = lo and b = hi and sender = p_user order by id desc limit 10) x;
+  end if;
+  insert into content_reports(kind, target, reporter, reason, context)
+  values ('user', p_user, me, left(coalesce(p_reason,''), 300), ctx)
+  on conflict (kind, target, reporter) do update set reason = excluded.reason, context = coalesce(excluded.context, content_reports.context), created_at = now();
+end $$;
+revoke all on function public.report_user(uuid, text, boolean) from public, anon;
+grant execute on function public.report_user(uuid, text, boolean) to authenticated;
+
+drop function if exists public.list_reports(int);
+create function public.list_reports(p_limit int default 50)
+returns table(kind text, target uuid, reports bigint, body text, username text, last_at timestamptz, reasons text)
+language sql stable security definer set search_path = public as $$
+  select r.kind, r.target, count(*) as reports,
+    case r.kind
+      when 'post' then (select body from public.posts where id=r.target)
+      when 'comment' then (select body from public.post_comments where id=r.target)
+      when 'thread' then (select title || ' — ' || left(body,120) from public.forum_threads where id=r.target)
+      when 'reply' then (select body from public.forum_replies where id=r.target)
+      else string_agg(r.context, E'\n—\n') end as body,
+    case r.kind
+      when 'post' then (select pr.username from public.posts p join public.profiles pr on pr.id=p.author where p.id=r.target)
+      when 'comment' then (select pr.username from public.post_comments c join public.profiles pr on pr.id=c.author where c.id=r.target)
+      when 'thread' then (select pr.username from public.forum_threads t join public.profiles pr on pr.id=t.author where t.id=r.target)
+      when 'reply' then (select pr.username from public.forum_replies x join public.profiles pr on pr.id=x.author where x.id=r.target)
+      else (select username from public.profiles where id=r.target) end as username,
+    max(r.created_at) as last_at,
+    string_agg(nullif(r.reason,''), ' | ') as reasons
+  from public.content_reports r where public.is_admin()
+  group by r.kind, r.target order by max(r.created_at) desc limit least(coalesce(p_limit,50),100);
+$$;
+revoke all on function public.list_reports(int) from public, anon;
+grant execute on function public.list_reports(int) to authenticated;
+
+-- ================================================================ canal de ayuda y sugerencias (dic-2026)
+-- Cualquiera (con o sin cuenta) puede escribir; solo los administradores lo leen. El contacto es opcional.
+create table if not exists public.feedback (
+  id bigint generated always as identity primary key,
+  user_id uuid references public.profiles(id) on delete set null,
+  kind text not null check (kind in ('problem','idea','account','other')),
+  body text not null check (length(body) between 3 and 2000),
+  contact text check (contact is null or length(contact) <= 120),
+  page text check (page is null or length(page) <= 200),
+  done boolean not null default false,
+  created_at timestamptz not null default now()
+);
+create index if not exists feedback_created on public.feedback (created_at desc);
+create index if not exists feedback_user on public.feedback (user_id);
+alter table public.feedback enable row level security;
+revoke all on public.feedback from anon, authenticated;
+
+create or replace function public.send_feedback(p_kind text, p_body text, p_contact text default null, p_page text default null)
+returns void language plpgsql security definer set search_path = public as $$
+declare me uuid := auth.uid(); n int;
+begin
+  if p_kind not in ('problem','idea','account','other') then raise exception 'Tipo inválido' using errcode='P0001'; end if;
+  if length(trim(coalesce(p_body,''))) < 3 then raise exception 'Escribe un poco más' using errcode='P0001'; end if;
+  if me is not null then
+    select count(*) into n from feedback where user_id = me and created_at > now() - interval '1 day';
+    if n >= 10 then raise exception 'Ya enviaste varios mensajes hoy. Gracias, los revisaremos.' using errcode='P0001'; end if;
+  else
+    select count(*) into n from feedback where user_id is null and created_at > now() - interval '1 day';
+    if n >= 100 then raise exception 'No pudimos recibir tu mensaje ahora. Intenta mañana.' using errcode='P0001'; end if;
+  end if;
+  insert into feedback (user_id, kind, body, contact, page)
+  values (me, p_kind, left(trim(p_body), 2000), nullif(left(trim(coalesce(p_contact,'')), 120), ''), left(p_page, 200));
+end $$;
+revoke all on function public.send_feedback(text, text, text, text) from public;
+grant execute on function public.send_feedback(text, text, text, text) to anon, authenticated;
+
+create or replace function public.list_feedback(p_limit int default 50)
+returns table(id bigint, kind text, body text, contact text, page text, username text, created_at timestamptz, done boolean)
+language sql stable security definer set search_path = public as $$
+  select f.id, f.kind, f.body, f.contact, f.page, p.username, f.created_at, f.done
+    from feedback f left join profiles p on p.id = f.user_id
+   where public.is_admin() order by f.done, f.created_at desc limit least(coalesce(p_limit,50),200);
+$$;
+create or replace function public.feedback_done(p_id bigint, p_done boolean default true)
+returns void language plpgsql security definer set search_path = public as $$
+begin
+  if not public.is_admin() then raise exception 'No autorizado' using errcode='42501'; end if;
+  update feedback set done = p_done where id = p_id;
+end $$;
+revoke all on function public.list_feedback(int) from public, anon;
+grant execute on function public.list_feedback(int) to authenticated;
+revoke all on function public.feedback_done(bigint, boolean) from public, anon;
+grant execute on function public.feedback_done(bigint, boolean) to authenticated;
+
+-- al borrar una cuenta se borran también los reportes contra ella (con la copia de sus mensajes)
+create or replace function public._reports_cleanup() returns trigger language plpgsql security definer set search_path = public as $$
+begin
+  delete from content_reports where kind = 'user' and target = old.id;
+  return old;
+end $$;
+revoke all on function public._reports_cleanup() from public, anon, authenticated;
+drop trigger if exists reports_cleanup on public.profiles;
+create trigger reports_cleanup after delete on public.profiles for each row execute function public._reports_cleanup();

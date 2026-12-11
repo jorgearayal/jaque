@@ -415,7 +415,7 @@ function renderAccount() {
     el.innerHTML = `${av}<div class="grow"><div class="uname">@${esc(p.username || '…')}</div><div class="muted small">${esc(acctSub(p))}</div></div>
       <div><button class="btn small" id="editUser">Cambiar usuario</button><button class="btn small ghost" id="logoutBtn">Salir</button></div>
       ${p.username ? `<button class="btn small ghost pvmine" data-user="${esc(p.username)}">Ver mi perfil público ›</button>` : ''}
-      ${p.is_admin ? '<button class="btn small ghost pvmine" id="funnelBtn">Métricas de usuarios (admin) ›</button>' : ''}
+      ${p.is_admin ? '<button class="btn small ghost pvmine" id="funnelBtn">Métricas de usuarios (admin) ›</button><button class="btn small ghost pvmine" id="modBtn">Reportes (admin) ›</button><button class="btn small ghost pvmine" id="fbAdminBtn">Ayuda y sugerencias (admin) ›</button>' : ''}
 `;
     $('#editUser').onclick = async () => {
       const v = prompt('Nuevo nombre de usuario (3 a 20 letras, números o _):', p.username);
@@ -445,6 +445,8 @@ async function renderPush() {
 document.addEventListener('click', (e) => {
   if (e.target.closest('.loginBtn')) { closeSheet(); openLogin(); }
   if (e.target.closest('#funnelBtn')) openFunnel();
+  if (e.target.closest('#modBtn')) openModeration();
+  if (e.target.closest('#fbAdminBtn')) openFeedbackAdmin();
 });
 // Entrar: Google o correo con código de 6 dígitos (sin contraseña)
 function authErr(err) {
@@ -2074,13 +2076,17 @@ function drawPzMenu() {
       <button class="hubcard wide" data-pz="daily"><span class="hi">${ico('calendar')}</span><b>Problema del día ${dailyDone ? '✓' : ''}</b><small>${dailyDone ? 'Ya lo hiciste hoy. Vuelve mañana para mantener la racha.' : 'Resuélvelo para mantener tu racha de días'}</small></button>
       <button class="hubcard" data-pz="rated"><span class="hi">${ico('trend')}</span><b>Con rating</b><small>Problemas a tu nivel; sube o baja tu rating</small></button>
       <button class="hubcard" data-pz="themes"><span class="hi">${ico('target')}</span><b>Por tema</b><small>Horquillas, clavadas, mates, finales…</small></button>
+      ${state.diag && MIST_PATTERNS[state.diag.kind] ? `<button class="hubcard wide" data-pz="diag"><span class="hi">${ico('target')}</span><b>Tu punto débil: ${MIST_PATTERNS[state.diag.kind].t.toLowerCase()}</b><small>10 problemas elegidos según los errores de tus partidas</small></button>` : `<button class="hubcard wide" data-pz="mist"><span class="hi">${ico('target')}</span><b>Entrena según tus errores</b><small>Analizamos tus partidas y te decimos qué practicar</small></button>`}
       <button class="hubcard wide" data-pz="run"><span class="hi">${ico('zap')}</span><b>Racha</b><small>Cada vez más difíciles; un error y se acaba</small></button>
     </div>
     <p class="muted small">Más de 15.000 problemas de partidas reales, de la base abierta de Lichess, con rating medido por millones de intentos.</p>
   </div>`;
   $('#puzzlesBody').onclick = (e) => {
     const b = e.target.closest('[data-pz]'); if (!b) return;
-    if (b.dataset.pz === 'themes') drawPzThemes(); else pzSession(b.dataset.pz);
+    if (b.dataset.pz === 'themes') drawPzThemes();
+    else if (b.dataset.pz === 'diag') { const P = MIST_PATTERNS[state.diag.kind]; track('diag_train', { kind: state.diag.kind, from: 'puzzles' }); pzSession('plan', null, { title: P.t, th: P.th, total: 10, back: 'puzzles' }); }
+    else if (b.dataset.pz === 'mist') goTab('mistakes');
+    else pzSession(b.dataset.pz);
   };
 }
 function drawPzThemes() {
@@ -2098,9 +2104,9 @@ function pzLayout(title) {
     <div class="pzbar" id="pzBar"></div>`;
   pzCg = null;
 }
-function pzSession(kind, theme = null) {
-  const sess = { kind, theme, run: 0, lives: 1, seen: new Set(), queue: [] };
-  const title = kind === 'theme' ? PZ_THEMES[theme] : { daily: 'Problema del día', rated: 'Con rating', run: 'Racha' }[kind];
+function pzSession(kind, theme = null, plan = null) {
+  const sess = { kind, theme, run: 0, lives: 1, seen: new Set(), queue: [], done: 0, ok: 0 };
+  const title = kind === 'plan' ? plan.title : kind === 'theme' ? PZ_THEMES[theme] : { daily: 'Problema del día', rated: 'Con rating', run: 'Racha' }[kind];
   pzLayout(title);
   const pick = async () => {
     if (kind === 'daily') return getDaily();
@@ -2109,17 +2115,28 @@ function pzSession(kind, theme = null) {
       return xs[0];
     }
     sess.queue = sess.queue.filter((p) => !sess.seen.has(p.id) && !state.pz.ids[p.id]);
-    if (!sess.queue.length) sess.queue = await fetchPuzzles({ theme: kind === 'theme' ? theme : null, count: 5, exclude: [...sess.seen] });
+    if (!sess.queue.length) {
+      const th = kind === 'plan' ? plan.th[Math.floor(Math.random() * plan.th.length)] : kind === 'theme' ? theme : null;
+      sess.queue = await fetchPuzzles({ theme: th, count: 5, exclude: [...sess.seen] });
+    }
     return sess.queue.shift();
   };
   const next = async () => {
+    if (kind === 'plan' && sess.done >= plan.total) {
+      pzMsg(`Entrenamiento terminado: <b>${sess.ok} de ${sess.done}</b> resueltos.${sess.ok >= sess.done * 0.7 ? ' ¡Muy bien!' : ' Vuelve a intentarlo mañana: la repetición es lo que funciona.'}`, sess.ok >= sess.done * 0.7 ? 'good' : '');
+      $('#pzBar').innerHTML = '<button class="btn primary" id="pzPlanBack">Volver a Mis errores</button><button class="btn" id="pzPlanMore">10 más</button>';
+      $('#pzPlanBack').onclick = () => { PZ = null; goTab(plan.back || 'puzzles'); };
+      $('#pzPlanMore').onclick = () => { sess.done = 0; sess.ok = 0; next(); };
+      track('diag_done', { title: plan.title, ok: sess.ok, n: sess.done });
+      return;
+    }
     pzMsg('<span class="muted">Buscando problema…</span>');
     const p = await pick();
     if (!p) { pzMsg('No encontramos más problemas para esta selección.', 'bad'); return; }
     sess.seen.add(p.id);
     // los temas son una pista: se muestran solo al terminar el problema
     $('#pzSrc').textContent = p.lichess ? 'De una partida real · Lichess' : `De ${p.src}`;
-    $('#pzInfo').textContent = kind === 'run' ? `Resueltos: ${sess.run}` : `Problema ${p.r}`;
+    $('#pzInfo').textContent = kind === 'run' ? `Resueltos: ${sess.run}` : kind === 'plan' ? `${sess.done + 1} de ${plan.total} · problema ${p.r}` : `Problema ${p.r}`;
     startPuzzle(p, async (ok) => {
       if (p.lichess) $('#pzSrc').textContent = `Temas: ${p.src} · Lichess`;
       if (kind === 'run') {
@@ -2135,8 +2152,9 @@ function pzSession(kind, theme = null) {
         renderPzBar();
         return;
       }
+      if (kind === 'plan') { sess.done++; if (ok) sess.ok++; }
       const d = await recordPuzzle(p, ok);
-      $('#pzInfo').innerHTML = `Problema ${p.r} · tu rating ${pzRating().r} ${d ? `<b style="color:${d > 0 ? 'var(--good)' : 'var(--bad-text)'}">${d > 0 ? '+' : ''}${d}</b>` : ''}`;
+      $('#pzInfo').innerHTML = `${kind === 'plan' ? `${sess.done} de ${plan.total} · ` : ''}Problema ${p.r} · tu rating ${pzRating().r} ${d ? `<b style="color:${d > 0 ? 'var(--good)' : 'var(--bad-text)'}">${d > 0 ? '+' : ''}${d}</b>` : ''}`;
     });
     PZ.renderBar = () => {
       const bar = $('#pzBar'); if (!bar) return;
@@ -2147,7 +2165,7 @@ function pzSession(kind, theme = null) {
       $('#pzNext') && ($('#pzNext').onclick = () => { if (sess.over) { sess.run = 0; sess.over = false; sess.seen.clear(); } next(); });
       $('#pzHint') && ($('#pzHint').onclick = pzHint);
       $('#pzSol') && ($('#pzSol').onclick = () => { if (kind === 'run' && !PZ.reported) { PZ.cb(false); PZ.reported = true; } pzShowSolution(); });
-      $('#pzMenuBtn').onclick = () => { PZ = null; kind === 'theme' ? drawPzThemes() : renderPuzzles(); };
+      $('#pzMenuBtn').onclick = () => { PZ = null; kind === 'plan' ? goTab(plan.back || 'puzzles') : kind === 'theme' ? drawPzThemes() : renderPuzzles(); };
     };
     PZ.renderBar();
   };
@@ -2189,6 +2207,71 @@ function mistakesFrom(games) {
   }
   return out;
 }
+// diagnóstico: agrupa tus errores por tipo (pieza sin defensa, horquilla, mate…) y propone problemas de ese tema
+const MIST_PATTERNS = {
+  hung: { t: 'Piezas sin defensa', d: 'Dejas piezas que el rival captura gratis.', tip: 'Antes de jugar, mira qué piezas tuyas quedan sin defensa después de tu jugada.', th: ['hangingPiece', 'trappedPiece'] },
+  fork: { t: 'Horquillas', d: 'Permites que una pieza rival ataque dos de las tuyas a la vez.', tip: 'Fíjate en los saltos de caballo y en las casillas desde donde el rival ataca dos piezas.', th: ['fork'] },
+  attacked: { t: 'Ataques que no ves', d: 'Pierdes piezas ante peones o piezas menores, clavadas y enfiladas.', tip: 'Pregúntate siempre: ¿qué amenaza la última jugada del rival?', th: ['pin', 'skewer', 'discoveredAttack'] },
+  mateAllowed: { t: 'Amenazas de mate', d: 'Permites mates que se podían evitar.', tip: 'Cuida tu rey: revisa la última fila y las casillas cerca del enroque.', th: ['backRankMate', 'mateIn2', 'kingsideAttack'] },
+  mateMissed: { t: 'Mates que se te pasan', d: 'Tenías mate y jugaste otra cosa.', tip: 'Busca primero jaques y capturas: muchas veces hay mate.', th: ['mateIn1', 'mateIn2', 'mateIn3'] },
+  missedWin: { t: 'Material que no capturas', d: 'El rival deja piezas y no las tomas.', tip: 'Después de cada jugada rival, revisa si dejó algo sin defensa.', th: ['hangingPiece', 'capturingDefender', 'fork'] },
+  op: { t: 'Errores en la apertura', d: 'Te equivocas en las primeras jugadas.', tip: 'Desarrolla piezas, controla el centro y enroca antes de atacar.', th: ['opening'] },
+  mid: { t: 'Cálculo en el medio juego', d: 'Errores en posiciones complejas, sin una táctica clara.', tip: 'Antes de decidir, compara dos o tres candidatas y la mejor respuesta del rival.', th: ['middlegame', 'defensiveMove', 'quietMove'] },
+  end: { t: 'Finales', d: 'Pierdes ventaja cuando quedan pocas piezas.', tip: 'En el final el rey es una pieza activa y los peones pasados valen oro.', th: ['endgame', 'rookEndgame', 'pawnEndgame'] },
+};
+const REV_CACHE = new Map();
+function reviewOf(g) {
+  const k = `${g.id}:${g.analysis?.moves?.length}`;
+  if (!REV_CACHE.has(k)) { let r = null; try { r = buildReview(g, g.analysis); } catch {} REV_CACHE.set(k, r); }
+  return REV_CACHE.get(k);
+}
+function diagnose(games) {
+  const an = games.filter((g) => g.analysis && g.analysis.evals && !g.variant && g.myColor && !g.startFen).sort((x, y) => x.date - y.date);
+  const half = Math.floor(an.length / 2);
+  const by = {}, ops = {};
+  an.forEach((g, gi) => {
+    const r = reviewOf(g); if (!r) return;
+    for (const e of Object.values(r.kinds)) {
+      if (e.side !== g.myColor) continue;
+      const b = (by[e.kind] ||= { kind: e.kind, n: 0, grave: 0, old: 0, recent: 0, games: new Set() });
+      b.n++; if (e.cls === 'blunder') b.grave++; b.games.add(g.id);
+      if (gi < half) b.old++; else b.recent++;
+      if (e.phase === 'op' && g.opening) { const f = famOf(g.opening); const o = (ops[f] ||= { name: f, n: 0, games: new Set() }); o.n++; o.games.add(g.id); }
+    }
+  });
+  const list = Object.values(by).filter((b) => MIST_PATTERNS[b.kind]).sort((a, b) => b.n + b.grave * 0.5 - (a.n + a.grave * 0.5));
+  for (const b of list) {
+    // tendencia: errores por partida en la mitad reciente vs la antigua (con al menos 6 partidas)
+    b.trend = an.length >= 6 ? (b.recent / (an.length - half)) - (b.old / half) : 0;
+  }
+  const op = Object.values(ops).filter((o) => o.n >= 2).sort((a, b) => b.n - a.n)[0] || null;
+  return { games: an.length, errors: list.reduce((s, b) => s + b.n, 0), list, op };
+}
+function diagBlock(games) {
+  const D = diagnose(games);
+  if (D.games < 3 || D.errors < 3) {
+    return `<div class="card diag"><b>Tu diagnóstico</b><div class="muted small">Con al menos 3 partidas analizadas te diremos qué errores repites y qué entrenar. Llevas ${D.games}.</div></div>`;
+  }
+  const top = D.list.slice(0, 3);
+  state.diag = { kind: top[0].kind, at: Date.now() }; save();
+  const max = top[0].n;
+  const trendTxt = (b) => (b.trend <= -0.15 ? '<span class="good small">↓ mejorando</span>' : b.trend >= 0.15 ? '<span class="bad small">↑ más seguido</span>' : '');
+  return `<div class="card diag"><div class="row between"><b>Tu diagnóstico</b><span class="muted small">${D.games} partidas · ${D.errors} errores</span></div>
+    <p class="muted small" style="margin:4px 0 10px">Los errores que más repites. Entrena cada uno con problemas reales de ese tema.</p>
+    ${top.map((b, i) => { const P = MIST_PATTERNS[b.kind]; return `<div class="diagrow">
+      <div class="row between"><b>${i + 1}. ${P.t}</b><span class="small">${b.n} ${b.n === 1 ? 'vez' : 'veces'} ${trendTxt(b)}</span></div>
+      <div class="diagbar"><i style="width:${Math.round((b.n / max) * 100)}%"></i></div>
+      <div class="muted small">${P.d} ${P.tip}</div>
+      <button class="btn small ${i ? '' : 'primary'}" data-diag="${b.kind}">Entrenar ${P.t.toLowerCase()}</button></div>`; }).join('')}
+    ${D.op ? `<div class="muted small" style="margin-top:8px">En la apertura te equivocas más con la <b>${esc(D.op.name)}</b> (${D.op.n} errores en ${D.op.games.size} partidas).</div>` : ''}
+  </div>`;
+}
+function diagTrain(kind) {
+  const P = MIST_PATTERNS[kind]; if (!P) return;
+  track('diag_train', { kind });
+  goTab('puzzles');
+  pzSession('plan', null, { title: P.t, th: P.th, total: 10, back: 'mistakes' });
+}
 async function renderMistakes() {
   $('#mistakesBody').innerHTML = '<h2>Mis errores</h2><div class="muted">Cargando tus partidas…</div>';
   MIST_GAMES = await myGamesForMistakes();
@@ -2210,8 +2293,10 @@ function drawMistakes() {
       <div><b>${fixed}</b><span>corregidos</span></div>
     </div>
     <p class="muted small">Los errores de tus partidas analizadas, para que encuentres la jugada buena.</p>
+    ${diagBlock(games)}
     ${due.length ? `<button class="btn primary big" id="mistGo">Repasar ${Math.min(due.length, 10)} ${fresh.length ? `(${fresh.length} nuevos)` : ''}</button>` : `<div class="empty">${all.length ? 'Nada pendiente por hoy. ¡Bien!' : 'Aún no hay errores: analiza partidas para encontrarlos.'}</div>`}
     ${pending.length ? `<button class="btn big" id="mistAnalyze" style="margin-top:10px">Analizar mis ${pending.length} últimas partidas sin análisis</button><div class="muted small center" id="mistProg"></div>` : ''}`;
+  $$('#mistakesBody [data-diag]').forEach((b) => (b.onclick = () => diagTrain(b.dataset.diag)));
   $('#mistGo') && ($('#mistGo').onclick = () => mistakesSession(due.sort((x, y) => (state.mist[x.key] ? 1 : 0) - (state.mist[y.key] ? 1 : 0) || y.date - x.date).slice(0, 10)));
   $('#mistAnalyze') && ($('#mistAnalyze').onclick = async () => {
     const btn = $('#mistAnalyze'); btn.disabled = true;
@@ -2453,7 +2538,7 @@ TAB_HOOKS.friends = () => { _friendsHook?.(); renderLive(); };
 // ---------------------------------------------------------------- torneos
 let TOUR = null;      // { tid, timer, data, offset }
 async function renderTourList() {
-  if (!loggedIn()) return;
+  if (!loggedIn()) { $('#tourList').innerHTML = '<button class="btn small loginBtn">Inicia sesión</button> para crear torneos y jugar con tus amigos.'; return; }
   let rows = [];
   try { rows = await rpc('my_tournaments'); } catch (e) { $('#tourList').textContent = errMsg(e); return; }
   const off = rows[0] ? Date.parse(rows[0].server_now) - Date.now() : 0;
@@ -2851,12 +2936,59 @@ async function deleteForumContent(kind, id) {
     else renderForumThread($('#commForum'), FORUM_THREAD);
   } catch (e) { toast(e.message || 'No se pudo borrar'); }
 }
+// ayuda y sugerencias: cualquiera puede escribir (con o sin cuenta); lo leen solo los administradores
+const FB_KINDS = { problem: 'Algo no funciona', idea: 'Una idea o sugerencia', account: 'Mi cuenta', other: 'Otro' };
+function openFeedback(kind = 'problem') {
+  openSheet(`<div class="sheethead"><b>Ayuda y sugerencias</b><button class="btn ghost small" data-close aria-label="Cerrar">✕</button></div>
+    <p class="small muted" style="margin-top:0">Cuéntanos qué pasó o qué te gustaría ver. Lo leemos todo.</p>
+    <div class="seg fbkinds">${Object.entries(FB_KINDS).map(([k, t]) => `<button type="button" data-fbk="${k}" class="${k === kind ? 'on' : ''}">${t}</button>`).join('')}</div>
+    <textarea id="fbBody" rows="5" maxlength="2000" placeholder="Por ejemplo: en el iPhone no puedo mover las piezas en partidas online…"></textarea>
+    ${loggedIn() ? '<p class="small muted">Te responderemos por mensaje dentro de la app si hace falta.</p>' : '<label class="lbl" for="fbContact">¿Cómo te contactamos? (opcional)</label><input id="fbContact" maxlength="120" placeholder="Correo o usuario">'}
+    <button class="btn big primary" id="fbSend">Enviar</button>`, (box) => {
+    let k = kind;
+    box.querySelector('.fbkinds').onclick = (e) => {
+      const b = e.target.closest('[data-fbk]'); if (!b) return;
+      k = b.dataset.fbk; box.querySelectorAll('[data-fbk]').forEach((x) => x.classList.toggle('on', x === b));
+    };
+    box.querySelector('#fbSend').onclick = async () => {
+      const body = box.querySelector('#fbBody').value.trim();
+      if (body.length < 3) { toast('Escribe un poco más'); return; }
+      const btn = box.querySelector('#fbSend'); btn.disabled = true;
+      try {
+        const page = `${document.querySelector('.tab.active')?.id || ''} · ${navigator.userAgent.match(/iPhone|iPad|Android|Mac|Windows|Linux/)?.[0] || ''}`;
+        await rpc('send_feedback', { p_kind: k, p_body: body, p_contact: box.querySelector('#fbContact')?.value.trim() || null, p_page: page });
+        closeSheet(); toast('¡Gracias! Lo recibimos');
+      } catch (err) { toast(errMsg(err)); btn.disabled = false; }
+    };
+  });
+}
+document.addEventListener('click', (e) => { if (e.target.closest('[data-feedback]')) { e.preventDefault(); openFeedback(); } });
+async function openFeedbackAdmin() {
+  openSheet('<div class="sheethead"><b>Ayuda y sugerencias (admin)</b><button class="btn ghost small" data-close aria-label="Cerrar">✕</button></div><div id="fbList" class="muted small">Cargando…</div>', async (box) => {
+    const el = box.querySelector('#fbList');
+    try {
+      const rows = await rpc('list_feedback', { p_limit: 100 });
+      el.innerHTML = rows.length ? rows.map((r) => `<div class="modrow ${r.done ? 'done' : ''}"><div><b>${FB_KINDS[r.kind] || r.kind}</b> <span class="muted small">· ${r.username ? `<span data-user="${esc(r.username)}">@${esc(r.username)}</span>` : 'sin cuenta'} · ${new Date(r.created_at).toLocaleString('es-CL', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' })}</span>
+        <div class="postbody modctx">${esc(r.body)}</div>${r.contact ? `<div class="small">Contacto: ${esc(r.contact)}</div>` : ''}<div class="muted small">${esc(r.page || '')}</div></div>
+        <button class="btn small" data-fbdone="${r.id}" data-v="${r.done ? '0' : '1'}">${r.done ? 'Reabrir' : 'Listo'}</button></div>`).join('') : '<div class="empty">No hay mensajes.</div>';
+      el.onclick = async (e) => {
+        const b = e.target.closest('[data-fbdone]'); if (!b) return;
+        try { await rpc('feedback_done', { p_id: +b.dataset.fbdone, p_done: b.dataset.v === '1' }); b.closest('.modrow').classList.toggle('done'); b.dataset.v = b.dataset.v === '1' ? '0' : '1'; b.textContent = b.dataset.v === '1' ? 'Listo' : 'Reabrir'; }
+        catch (err) { toast(errMsg(err)); }
+      };
+    } catch { el.innerHTML = '<div class="empty">No pude cargar los mensajes.</div>'; }
+  });
+}
 async function openModeration() {
   openSheet('<div class="sheethead"><b>Moderación</b><button class="btn ghost small" data-close aria-label="Cerrar">✕</button></div><div id="modList" class="muted small">Cargando…</div>', async (box) => {
     try {
       const rows = await rpc('list_reports', { p_limit: 50 });
       const el = box.querySelector('#modList');
-      el.innerHTML = rows.length ? rows.map((r) => `<div class="modrow"><div><b>@${esc(r.username || '—')}</b> <span class="muted small">· ${r.reports} reporte${r.reports === 1 ? '' : 's'} · ${r.kind === 'post' ? 'publicación' : 'comentario'}</span><div class="postbody">${esc(r.body || '(ya borrado)')}</div></div><button class="btn small danger" data-mdel="${r.kind}" data-mid="${r.target}">Borrar</button></div>`).join('') : '<div class="empty">No hay reportes pendientes.</div>';
+      const KIND = { post: 'publicación', comment: 'comentario', thread: 'tema del foro', reply: 'respuesta del foro', user: 'usuario' };
+      el.innerHTML = rows.length ? rows.map((r) => `<div class="modrow"><div><b data-user="${esc(r.username || '')}">@${esc(r.username || '—')}</b> <span class="muted small">· ${r.reports} reporte${r.reports === 1 ? '' : 's'} · ${KIND[r.kind] || r.kind}</span>
+        ${r.reasons ? `<div class="small"><i>Motivo:</i> ${esc(r.reasons)}</div>` : ''}
+        ${r.kind === 'user' ? (r.body ? `<div class="postbody modctx">${esc(r.body)}</div>` : '') : `<div class="postbody">${esc(r.body || '(ya borrado)')}</div>`}</div>
+        ${r.kind === 'user' ? '' : `<button class="btn small danger" data-mdel="${r.kind}" data-mid="${r.target}">Borrar</button>`}</div>`).join('') : '<div class="empty">No hay reportes pendientes.</div>';
       el.onclick = async (e) => {
         const b = e.target.closest('[data-mdel]'); if (!b) return;
         const DEL = { post: 'delete_post', comment: 'delete_comment', thread: 'delete_thread', reply: 'delete_reply' };
@@ -3203,6 +3335,23 @@ async function renderBlocks() {
   el.innerHTML = rows.length ? `<details class="blocks"><summary class="list-title">Bloqueados (${rows.length})</summary>${rows.map((b) =>
     `<div class="litem"><div class="grow"><b>@${esc(b.username)}</b></div><button class="btn small ghost" data-unblock="${b.id}">Desbloquear</button></div>`).join('')}</details>` : '';
 }
+// reportar a un usuario (desde su perfil o desde una conversación); un administrador lo revisa
+function reportUser(id, name, fromDm) {
+  openSheet(`<div class="sheethead"><b>Reportar a @${esc(name)}</b><button class="btn ghost small" data-close aria-label="Cerrar">✕</button></div>
+    <p class="small muted" style="margin-top:0">¿Qué pasó? (opcional)</p>
+    <textarea id="repReason" rows="3" maxlength="300" placeholder="Insultos, acoso, spam, trampas…"></textarea>
+    ${fromDm ? '<label class="setrow"><span><b>Adjuntar sus últimos mensajes</b><small>Un administrador podrá leer los últimos 10 mensajes que te envió esta persona. Los tuyos no.</small></span><input type="checkbox" id="repMsgs" checked></label>' : ''}
+    <label class="setrow"><span><b>Bloquear también</b><small>No podrá escribirte, desafiarte ni enviarte solicitudes</small></span><input type="checkbox" id="repBlock"></label>
+    <button class="btn big primary" id="repSend">Enviar reporte</button>`, (box) => {
+    box.querySelector('#repSend').onclick = async () => {
+      try {
+        await rpc('report_user', { p_user: id, p_reason: box.querySelector('#repReason').value.trim() || null, p_with_messages: !!box.querySelector('#repMsgs')?.checked });
+        if (box.querySelector('#repBlock').checked) { await rpc('block_user', { p_user: id }); refreshInbox(); if (DM && DM.other === id) { DM.canSend = false; dmComposer(); } }
+        closeSheet(); toast('Gracias, lo revisaremos');
+      } catch (err) { toast(errMsg(err)); }
+    };
+  });
+}
 async function blockUser(id, name) {
   if (!confirm(`¿Bloquear a @${name}? No podrá enviarte solicitudes, desafíos ni mensajes, y no los emparejaremos al buscar rival. Puedes desbloquearlo en Amigos.`)) return;
   try { await rpc('block_user', { p_user: id }); toast(`@${name} bloqueado`); refreshInbox(); } catch (e) { toast(errMsg(e)); }
@@ -3357,7 +3506,7 @@ function drawProfile() {
     pending_in: `<button class="btn small primary" data-pv="accept">Aceptar solicitud</button>`,
     anon: `<button class="btn small primary loginBtn">Entra para agregarlo</button>`,
   }[p.relation] || '';
-  const more = !me && p.relation !== 'anon' ? `<button class="btn small ghost" data-pv="block" title="Bloquear" aria-label="Bloquear a @${esc(p.username)}">${ico('ban')}</button>` : '';
+  const more = !me && p.relation !== 'anon' ? `<button class="btn small ghost" data-pv="report" title="Reportar" aria-label="Reportar a @${esc(p.username)}">${ico('flag')}</button><button class="btn small ghost" data-pv="block" title="Bloquear" aria-label="Bloquear a @${esc(p.username)}">${ico('ban')}</button>` : '';
   const tiles = p.ratings.map((r) => `<div class="pvr${r.g ? '' : ' none'}"><span>${PV_KEYS[r.key]}</span>
     <b>${r.g ? r.r : '–'}${r.g && r.prov ? '<i title="Provisorio: el sistema aún no está seguro de su nivel">?</i>' : ''}</b>
     <small>${r.g ? `${r.g} ${r.key === 'pz' ? 'problema' : 'partida'}${r.g === 1 ? '' : 's'}` : 'sin partidas'}</small></div>`).join('');
@@ -3465,6 +3614,7 @@ async function onProfileClick(e) {
     }
     if (k === 'accept') { await rpc('respond_friend_request', { p_other: p.id, p_accept: true }); toast('¡Ahora son amigos!'); refreshInbox(); openProfile(p.username); }
     if (k === 'block') { await blockUser(p.id, p.username); goTab(PV_BACK); }
+    if (k === 'report') reportUser(p.id, p.username, false);
   } catch (err) { toast(errMsg(err)); }
 }
 $('#userBack').onclick = () => goTab(PV_BACK);
@@ -3513,6 +3663,7 @@ async function openDM(other, username) {
   DM = { other, username, msgs: [], more: false, canSend: thread ? thread.can_send : true };
   show('home'); goTab('dm');
   $('#dmName').textContent = '@' + username; $('#dmName').dataset.user = username;
+  $('#dmMore').onclick = () => reportUser(other, username, true);
   $('#dmList').innerHTML = '<div class="muted small">Cargando…</div>';
   $('#dmIn').value = ''; dmComposer();
   try {
@@ -4626,6 +4777,15 @@ function toggleBotSetup(open) {
 }
 $('#pcBtn').onclick = () => { if (!isDesktop()) toggleBotSetup(); };
 $('#goOnlineBtn').onclick = () => goTab('online');
+// «Más formas de jugar»: dos jugadores, variantes y a ciegas quedan plegados para no abrumar al empezar
+function toggleMorePlay(open) {
+  const box = $('#morePlay'), btn = $('#morePlayBtn');
+  const show = open === undefined ? box.classList.contains('hidden') : open;
+  box.classList.toggle('hidden', !show); btn.classList.toggle('on', show); btn.setAttribute('aria-expanded', show);
+  state.lastSetup.morePlay = show; save();
+}
+$('#morePlayBtn').onclick = () => toggleMorePlay();
+if (state.lastSetup.morePlay) toggleMorePlay(true);
 // tablero decorativo de la pantalla Jugar (solo PC), orientado a tu color elegido
 let playCg = null;
 function renderPlayBoard() {

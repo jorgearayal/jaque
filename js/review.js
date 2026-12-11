@@ -58,7 +58,21 @@ export function buildReview(rec, data, fmt = (s) => s) {
   // ¿puede el bando `side` recapturar en `sq` en la posición `fen`?
   const canRecapture = (fen, sq) => { try { return new Chess(fen).moves({ verbose: true }).some((m) => m.to === sq && m.captured); } catch { return false; } };
 
-  // explicación de un error del bando que mueve en la jugada i
+  // ¿la respuesta `reply` (del rival de `side`, jugada en `fen`) ataca a la vez dos piezas valiosas o da jaque y ataca una?
+  const forkBy = (fen, reply, side) => {
+    try {
+      const x = new Chess(fen); x.move({ from: reply.from, to: reply.to, promotion: reply.promotion });
+      const opp = side === 'w' ? 'b' : 'w';
+      let n = x.inCheck() ? 1 : 0;
+      for (const row of x.board()) for (const sq of row) {
+        if (!sq || sq.color !== side || sq.type === 'k' || sq.type === 'p') continue;
+        if (!x.attackers(sq.square, opp).includes(reply.to)) continue;
+        if (VAL[sq.type] > VAL[reply.piece] || !x.attackers(sq.square, side).length) n++;
+      }
+      return n >= 2;
+    } catch { return false; }
+  };
+  // explicación de un error del bando que mueve en la jugada i: [tipo, texto]
   function explain(i) {
     const side = turnAt(i), opp = oppOf(side), ev = data.evals;
     const best = sanOf(fens[i], ev[i].best);
@@ -71,27 +85,31 @@ export function buildReview(rec, data, fmt = (s) => s) {
     const costs = (piece) => drop >= VAL[piece] * 100 - 150;
     // 1. tenía mate y no lo dio
     if (favors(ev[i].mate, side) && !favors(ev[i + 1].mate, side) && best) {
-      return `${vb('Tenías', 'Tenía', 'Tenían')} mate en ${Math.abs(ev[i].mate)} empezando con ${bestTxt}.`;
+      return ['mateMissed', `${vb('Tenías', 'Tenía', 'Tenían')} mate en ${Math.abs(ev[i].mate)} empezando con ${bestTxt}.`];
     }
     // 2. permitió un mate
     if (favors(ev[i + 1].mate, opp) && !favors(ev[i].mate, opp)) {
       const n = Math.abs(ev[i + 1].mate);
-      return `Permitía mate en ${n}${reply ? `: la respuesta era <b>${fmt(reply.san)}</b>` : ''}.${bestTxt ? ` Había que jugar ${bestTxt}.` : ''}`;
+      return ['mateAllowed', `Permitía mate en ${n}${reply ? `: la respuesta era <b>${fmt(reply.san)}</b>` : ''}.${bestTxt ? ` Había que jugar ${bestTxt}.` : ''}`];
     }
-    // 3. dejó una pieza sin defensa (la mejor respuesta del rival la captura y no hay recaptura, o gana material)
+    // 3. permitió una horquilla (la mejor respuesta del rival ataca dos piezas a la vez, o da jaque y ataca una)
+    if (reply && drop >= 150 && forkBy(fens[i + 1], reply, side)) {
+      return ['fork', `${vb('Permitiste', 'Permitió', 'Permitieron')} una horquilla: <b>${fmt(reply.san)}</b> ataca dos piezas a la vez.${bestTxt ? ` Mejor era ${bestTxt}.` : ''}`];
+    }
+    // 3b. dejó una pieza sin defensa (la mejor respuesta del rival la captura y no hay recaptura, o gana material)
     if (reply && reply.captured && VAL[reply.captured] >= 3) {
       const x = reply.captured, sq = reply.to;
       const after = new Chess(fens[i + 1]); after.move({ from: reply.from, to: reply.to, promotion: reply.promotion });
       const free = !canRecapture(after.fen(), sq);
       const tail = bestTxt ? ` Mejor era ${bestTxt}.` : '';
-      if (free && costs(x)) return `${vb('Dejaste', 'Dejó', 'Dejaron')} ${poss(side)} ${NAME[x]} ${played[i].to === sq ? 'en' : 'de'} ${sq} sin defensa: la respuesta era <b>${fmt(reply.san)}</b>.${tail}`;
-      if (!free && VAL[reply.piece] < VAL[x] && costs(x)) return `${vb('Permitiste', 'Permitió', 'Permitieron')} <b>${fmt(reply.san)}</b>, que gana ${poss(side)} ${NAME[x]} con una pieza de menos valor.${tail}`;
+      if (free && costs(x)) return ['hung', `${vb('Dejaste', 'Dejó', 'Dejaron')} ${poss(side)} ${NAME[x]} ${played[i].to === sq ? 'en' : 'de'} ${sq} sin defensa: la respuesta era <b>${fmt(reply.san)}</b>.${tail}`];
+      if (!free && VAL[reply.piece] < VAL[x] && costs(x)) return ['attacked', `${vb('Permitiste', 'Permitió', 'Permitieron')} <b>${fmt(reply.san)}</b>, que gana ${poss(side)} ${NAME[x]} con una pieza de menos valor.${tail}`];
     }
     // 4. se le pasó ganar material
     if (best && best.captured && VAL[best.captured] >= 3) {
       const after = new Chess(fens[i]); after.move({ from: best.from, to: best.to, promotion: best.promotion });
       if ((!canRecapture(after.fen(), best.to) || VAL[best.piece] < VAL[best.captured]) && costs(best.captured)) {
-        return `${vb('Se te pasó', 'Se le pasó', 'Se les pasó')} ${bestTxt}, que ganaba ${ART[best.captured]} ${NAME[best.captured]} de ${best.to}.`;
+        return ['missedWin', `${vb('Se te pasó', 'Se le pasó', 'Se les pasó')} ${bestTxt}, que ganaba ${ART[best.captured]} ${NAME[best.captured]} de ${best.to}.`];
       }
     }
     // 5. explicación general con el cambio de la evaluación
@@ -99,7 +117,7 @@ export function buildReview(rec, data, fmt = (s) => s) {
     const shift = from === to ? `Empeoraba la posición, aunque seguía en ${to}.` : `La partida pasó de ${from} a ${to}.`;
     const ow = who(opp), canAns = ow === 'tú' ? 'Podías' : ow === 'rival' ? 'Tu rival podía' : `Las ${opp === 'w' ? 'blancas' : 'negras'} podían`;
     const ans = reply ? ` ${canAns} responder <b>${fmt(reply.san)}</b>${bestTxt ? `; mejor era ${bestTxt}` : ''}.` : bestTxt ? ` Mejor era ${bestTxt}.` : '';
-    return `${shift}${ans}`;
+    return [null, `${shift}${ans}`];
   }
 
   // fases: apertura (primeras 20 jugadas sueltas), final (poco material sin peones), medio juego entre ambas
@@ -122,7 +140,8 @@ export function buildReview(rec, data, fmt = (s) => s) {
     const cls = data.moves[i] && data.moves[i].cls;
     if (cls === 'blunder' || cls === 'mistake') errs.push({ i, side: turnAt(i), cls, loss: loss[i] });
   }
-  for (const e of errs) byPly[e.i + 1] = explain(e.i);
+  const kinds = {};
+  for (const e of errs) { const [k, t] = explain(e.i); byPly[e.i + 1] = t; kinds[e.i] = { kind: k || phaseAt[e.i], phase: phaseAt[e.i], side: e.side, cls: e.cls }; }
 
   const moments = [];
   const pick = (list, n) => list.sort((a, b) => b.loss - a.loss).slice(0, n);
@@ -173,5 +192,5 @@ export function buildReview(rec, data, fmt = (s) => s) {
     const turning = pick([...errs], 1)[0];
     summary.push(turning ? `El momento decisivo fue ${tag(turning.i)}, de las ${turning.side === 'w' ? 'blancas' : 'negras'}.` : 'Ningún bando cometió errores graves.');
   }
-  return { summary, moments, byPly };
+  return { summary, moments, byPly, kinds };
 }
