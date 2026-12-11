@@ -227,3 +227,18 @@ export async function fetchNews() {
 
 // Comunidad: push al dueño del contenido cuando comentan tu publicación o responden tu tema.
 export function notifyComm(type, id) { callFn('notificar_comunidad', { type, id }).catch(() => {}); }
+
+// Mensajes directos: avisa cuando llega o se envía un mensaje en cualquiera de mis conversaciones
+// (tiempo real + sondeo de respaldo cada 30 s).
+export function watchDMs(onMsg) {
+  const me = cloud.user.id;
+  const chans = [];
+  if (!TEST) {
+    const ch = cloud.client.channel('dm-' + me);
+    for (const f of ['a', 'b']) ch.on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'dm_messages', filter: `${f}=eq.${me}` }, (p) => onMsg(p.new));
+    ch.subscribe();
+    chans.push(ch);
+  }
+  const iv = setInterval(() => onMsg(null), TEST && TEST.poll ? 1500 : 30000);
+  return { stop() { clearInterval(iv); chans.forEach((c) => cloud.client.removeChannel(c)); } };
+}

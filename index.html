@@ -119,17 +119,24 @@
         <button class="btn primary big loginBtn">Entrar o crear cuenta</button></div>
       <div class="whenlogin">
         <div class="card hidden" id="liveCard"><h3 style="margin:0 0 6px" class="livehead"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M16.247 7.761a6 6 0 0 1 0 8.478" /> <path d="M19.075 4.933a10 10 0 0 1 0 14.134" /> <path d="M4.925 19.067a10 10 0 0 1 0-14.134" /> <path d="M7.753 16.239a6 6 0 0 1 0-8.478" /> <circle cx="12" cy="12" r="2" /></svg> En vivo ahora</h3><div id="liveList"></div></div>
-        <div class="seg" id="friendsSeg"><button data-v="list">Amigos</button><button data-v="rank">Ranking</button></div>
+        <div class="seg" id="friendsSeg"><button data-v="list">Amigos</button><button data-v="msgs">Mensajes<i class="badge segbadge hidden" id="msgsBadge"></i></button><button data-v="rank">Ranking</button></div>
         <div id="friendsList">
           <div class="row"><input id="addFriend" aria-label="Nombre de usuario del amigo" placeholder="Nombre de usuario" autocomplete="off" autocapitalize="off"><button class="btn" id="addFriendBtn">Agregar</button></div>
           <p class="muted small" style="margin:6px 0 10px">Agrégalos por su nombre de usuario; después podrás desafiarlos.</p>
           <div id="friendItems"></div>
         </div>
         <div id="friendsRank" class="hidden"></div>
+        <div id="friendsMsgs" class="hidden"><div id="dmThreads"></div></div>
       </div>
     </div>
 
     <!-- Torneo -->
+    <div class="tab" id="tab-dm" data-parent="friends">
+      <div class="dmhead"><button class="btn ghost small back" id="dmBack">‹ Mensajes</button><b id="dmName" data-user=""></b></div>
+      <div class="dmlist" id="dmList" aria-live="polite"></div>
+      <div class="dmcompose" id="dmCompose"><textarea id="dmIn" rows="1" maxlength="1000" placeholder="Escribe un mensaje" aria-label="Mensaje"></textarea><button class="btn primary" id="dmSend">Enviar</button></div>
+      <p class="muted small hidden" id="dmLocked">Solo puedes escribirles a tus amigos. Puedes leer lo que ya conversaron.</p>
+    </div>
     <div class="tab" id="tab-user" data-parent="friends"><button class="btn ghost small back" id="userBack">‹ Volver</button><div id="userBody"></div></div>
     <div class="tab" id="tab-tournament" data-parent="online"><button class="btn ghost small back" data-open="online">‹ Online</button><div id="tourBody"></div></div>
 
@@ -344,6 +351,7 @@
       <button class="btn" id="endHome">Inicio</button>
     </div>
     <button class="btn ghost" id="endClose">Ver tablero</button>
+    <button class="linkbtn hidden" id="endProfile" style="margin-top:6px;font-size:13px"></button>
     <button class="linkbtn hidden" id="endBlock" style="margin-top:6px;font-size:13px"></button>
   </div>
 </div>

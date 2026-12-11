@@ -5,7 +5,7 @@ import { analyzeGame, uciToSan, fmtEval, winPct } from './analysis.js';
 import { buildReview } from './review.js';
 import { classify } from './openings.js';
 import { loadBook, esName as bookEs, linesFor, bookMove, mainLine } from './book.js';
-import { cloud, initCloud, loggedIn, signInGoogle, sendEmailCode, verifyEmailCode, signOut, rpc, callFn, deleteAccount, pushSupported, pushState, enablePush, disablePush, notify, refreshProfile, syncTime, serverToLocal, watchGame, watchChat, watchInbox, onAuthChange, fetchNews, notifyComm } from './cloud.js';
+import { cloud, initCloud, loggedIn, signInGoogle, sendEmailCode, verifyEmailCode, signOut, rpc, callFn, deleteAccount, pushSupported, pushState, enablePush, disablePush, notify, refreshProfile, syncTime, serverToLocal, watchGame, watchChat, watchInbox, watchDMs, onAuthChange, fetchNews, notifyComm } from './cloud.js';
 import { DRILL_GROUPS, DRILLS, goalText } from './drills.js';
 import { importChesscom, importLichess } from './importer.js';
 import { VChess, VARIANTS, fen960 } from './vchess.js';
@@ -980,6 +980,9 @@ function showEnd(myScore, reason, deltaTxt, rec) {
   const canBlock = (G.mode === 'online' || G.mode === 'corr') && !G.spectator && G.opp?.id;
   bl.classList.toggle('hidden', !canBlock);
   if (canBlock) { bl.dataset.block = G.opp.id; bl.dataset.bname = G.opp.name; bl.innerHTML = `${ico('ban')} Bloquear a @${esc(G.opp.name)}`; }
+  const pf = $('#endProfile');
+  pf.classList.toggle('hidden', !canBlock);
+  if (canBlock) pf.textContent = `Ver el perfil de @${G.opp.name}`;
   if (G.tournament) $('#endRematch').textContent = 'Volver al torneo';
   G.record = rec;
   setTimeout(() => { if (G && G.over) $('#endModal').classList.remove('hidden'); }, 350);
@@ -1241,6 +1244,7 @@ $('#claimBtn').onclick = () => finishOnline('time', G.myColor === 'w' ? '1-0' : 
 
 $('#endClose').onclick = () => $('#endModal').classList.add('hidden');
 $('#endHome').onclick = () => $('#exitBtn').onclick();
+$('#endProfile').onclick = () => { const u = G && G.opp && G.opp.name; $('#exitBtn').onclick(); if (u) setTimeout(() => openProfile(u), 50); };
 $('#endAnalyze').onclick = () => { $('#endModal').classList.add('hidden'); openAnalysis(G.record, 'game'); };
 $('#endRematch').onclick = async () => {
   $('#endModal').classList.add('hidden');
@@ -2512,7 +2516,7 @@ function drawTournament() {
     ${t.status === 'finished' && joinedP.length ? `<div class="podium"><span class="p1">${ico('trophy')} ${esc(joinedP[0].username)}</span>${joinedP[1] ? `<span>2.º ${esc(joinedP[1].username)}</span>` : ''}${joinedP[2] ? `<span>3.º ${esc(joinedP[2].username)}</span>` : ''}</div>` : ''}
     <div class="card" style="margin-top:12px"><table class="standings">${players.map((p, i) => `<tr class="${p.id === me ? 'me' : ''}">
       <td>${p.joined ? i + 1 : ''}</td>
-      <td>${esc(p.username)} ${t.kind === 'arena' && p.streak >= 2 ? `<span class="fire" title="En racha: puntos dobles">${ico('flame')}</span>` : ''}${p.playing ? ' <span class="st">jugando</span>' : ''}${p.paused ? ' <span class="st">pausa</span>' : ''}
+      <td><span data-user="${esc(p.username)}">${esc(p.username)}</span> ${t.kind === 'arena' && p.streak >= 2 ? `<span class="fire" title="En racha: puntos dobles">${ico('flame')}</span>` : ''}${p.playing ? ' <span class="st">jugando</span>' : ''}${p.paused ? ' <span class="st">pausa</span>' : ''}
         <div class="st">${p.joined ? `${p.games} partidas · ${p.wins} G · ${p.draws} T` : 'invitado'}${p.online && !p.playing && t.kind === 'arena' ? ' · en línea' : ''}</div></td>
       <td class="sc">${p.joined ? pts(p.score) : ''}</td></tr>`).join('')}</table></div>
     ${myGames.length ? `<div class="card"><h3>Mis partidas</h3>${myGames.map((g) => {
@@ -2630,7 +2634,7 @@ function bindCompose(root, kind, postId) {
     } catch (e) { toast(e.message || 'No se pudo publicar'); btn.disabled = false; }
   };
 }
-const postHead = (p) => `<div class="posthead"><b class="pu">@${esc(p.username)}</b><span class="muted small">${fmtWhen(Date.parse(p.created_at))}</span></div>`;
+const postHead = (p) => `<div class="posthead"><b class="pu" data-user="${esc(p.username)}">@${esc(p.username)}</b><span class="muted small">${fmtWhen(Date.parse(p.created_at))}</span></div>`;
 const likeBtn = (it, kind) => `<button class="linklike like${it.liked ? ' on' : ''}" data-like="${it.id}" data-lk="${kind}" aria-label="Me gusta">${it.liked ? '♥' : '♡'} ${it.likes || 0}</button>`;
 function postFoot(p) {
   return `<div class="postfoot">${likeBtn(p, 'post')}<button class="linklike" data-thread="${p.id}">${p.reply_count ? p.reply_count + (p.reply_count === 1 ? ' respuesta' : ' respuestas') : 'Comentar'}</button>
@@ -3040,7 +3044,8 @@ async function refreshInbox() {
     const myTurn = games.filter((g) => ((g.sans || []).length % 2 === 0 ? g.white : g.black) === me).length;
     const inc = chs.filter((c) => c.incoming).length;
     setBadge('#onlineBadge', myTurn + inc);
-    setBadge('#friendsBadge', friends.filter((f) => f.incoming).length);
+    FR_INC = friends.filter((f) => f.incoming).length;
+    paintDmBadges();
   } catch (e) { console.warn(e); }
   finally { inboxBusy = false; }
 }
@@ -3116,7 +3121,7 @@ function renderFriends(list) {
   if (inc.length) h += '<div class="list-title">Solicitudes</div>' + inc.map((f) => `<div class="litem turn"><div class="grow" data-user="${esc(f.username)}"><b>@${esc(f.username)}</b><div class="small muted">${friendRatings(f)}</div></div>
     <button class="btn small primary" data-facc="${f.id}">Aceptar</button><button class="btn small ghost" data-fdec="${f.id}" aria-label="Rechazar">${ico('x')}</button><button class="btn small ghost" data-block="${f.id}" data-bname="${esc(f.username)}" title="Bloquear" aria-label="Bloquear">${ico('ban')}</button></div>`).join('');
   h += '<div class="list-title">Amigos</div>' + (acc.length ? acc.map((f) => `<div class="litem"><div class="grow" data-user="${esc(f.username)}"><b>@${esc(f.username)}</b><div class="small muted">${friendRatings(f)}</div></div>
-    <button class="btn small primary" data-chal="${esc(f.username)}">Desafiar</button><button class="btn small ghost fremx" data-frem="${f.id}" data-fname="${esc(f.username)}" title="Eliminar amigo" aria-label="Eliminar a @${esc(f.username)} de tus amigos">${ico('userminus')}</button></div>`).join('') : '<div class="empty">Agrega a tus amigos por su nombre de usuario.</div>');
+    <button class="btn small primary" data-chal="${esc(f.username)}">Desafiar</button><button class="btn small ghost" data-dm="${f.id}" data-dmname="${esc(f.username)}" title="Mensaje" aria-label="Escribirle a @${esc(f.username)}">${ico('chat')}</button><button class="btn small ghost fremx" data-frem="${f.id}" data-fname="${esc(f.username)}" title="Eliminar amigo" aria-label="Eliminar a @${esc(f.username)} de tus amigos">${ico('userminus')}</button></div>`).join('') : '<div class="empty">Agrega a tus amigos por su nombre de usuario.</div>');
   if (pend.length) h += '<div class="list-title">Enviadas</div>' + pend.map((f) => `<div class="litem"><div class="grow" data-user="${esc(f.username)}"><b>@${esc(f.username)}</b><div class="small muted">pendiente</div></div><button class="btn small ghost" data-frem="${f.id}">Cancelar</button></div>`).join('');
   h += `<div class="invite"><div class="grow"><b>¿Tus amigos aún no juegan aquí?</b><div class="small muted">Mándales el link; después los agregas por su usuario.</div></div>
     <button class="btn small" id="inviteBtn">${ico('share')}<span>Invitar</span></button></div>`;
@@ -3148,6 +3153,8 @@ document.addEventListener('click', async (e) => {
 }, true);
 $('#friendItems').onclick = async (e) => {
   const a = e.target.closest('[data-facc]'), d = e.target.closest('[data-fdec]'), r = e.target.closest('[data-frem]'), c = e.target.closest('[data-chal]');
+  const m = e.target.closest('[data-dm]');
+  if (m) { openDM(m.dataset.dm, m.dataset.dmname); return; }
   try {
     if (a) await rpc('respond_friend_request', { p_other: a.dataset.facc, p_accept: true });
     if (d) await rpc('respond_friend_request', { p_other: d.dataset.fdec, p_accept: false });
@@ -3166,11 +3173,14 @@ $('#addFriendBtn').onclick = async () => {
     $('#addFriend').value = ''; refreshInbox();
   } catch (e) { toast(errMsg(e)); }
 };
-bindSeg($('#friendsSeg'), 'list', (v) => {
+function pickFriendsSeg(v) {
   $('#friendsList').classList.toggle('hidden', v !== 'list');
   $('#friendsRank').classList.toggle('hidden', v !== 'rank');
+  $('#friendsMsgs').classList.toggle('hidden', v !== 'msgs');
   if (v === 'rank') renderRanking();
-});
+  if (v === 'msgs') { drawThreads(); refreshDMs(); }
+}
+bindSeg($('#friendsSeg'), 'list', pickFriendsSeg);
 let RANK_ROWS = null;
 state.lastSetup.rankCat ||= 'blitz';
 state.lastSetup.rankScope ||= 'global';
@@ -3237,7 +3247,7 @@ function drawProfile() {
   const av = p.avatar_url ? `<img src="${esc(p.avatar_url)}" alt="" referrerpolicy="no-referrer">` : `<div class="avatar">${esc((p.username || '?')[0].toUpperCase())}</div>`;
   const act = {
     me: `<button class="btn small" data-pv="share">${ico('share')}<span>Compartir mi perfil</span></button>`,
-    friend: `<button class="btn small primary" data-pv="chal">Desafiar</button>`,
+    friend: `<button class="btn small primary" data-pv="chal">Desafiar</button><button class="btn small" data-pv="dm">${ico('chat')}<span>Mensaje</span></button>`,
     none: `<button class="btn small primary" data-pv="add">Agregar amigo</button>`,
     pending_out: `<span class="small muted">Solicitud enviada</span>`,
     pending_in: `<button class="btn small primary" data-pv="accept">Aceptar solicitud</button>`,
@@ -3267,13 +3277,58 @@ function drawProfile() {
     <div class="row pvact">${act}${more}</div>
     <div class="list-title">Ratings</div>
     <div class="pvratings">${tiles}</div>
+    ${pvChartBlock(p)}
     <div class="list-title">Partidas online</div>
     <div class="stat wide">${rec.games ? `${wdlBar(rec)}<div class="sgrid">
       <div><b>${rec.games}</b><span>partidas</span></div><div><b>${rec.w}/${rec.d}/${rec.l}</b><span>G / T / P</span></div>
       <div><b>${Math.round(((rec.w + rec.d / 2) / rec.games) * 100)}%</b><span>de puntos</span></div></div>` : '<div class="small muted">Sin partidas online todavía.</div>'}${h2h}</div>
-    <div class="list-title">Últimas partidas</div>
-    ${games ? `<div class="hlist">${games}</div>` : `<div class="empty">${me ? 'Aún no juegas partidas online.' : 'Aún no juega partidas online.'}</div>`}`;
+    ${pvOpeningsBlock(p)}
+    <div class="list-title">${me ? 'Tus últimas partidas' : 'Últimas partidas'}</div>
+    ${!p.games_visible ? '<div class="empty">Las partidas de cada jugador son privadas: solo las ven él y sus rivales.</div>'
+      : games ? `<div class="hlist">${games}</div>` : '<div class="empty">Aún no juegas partidas online.</div>'}`;
   $('#userBody').onclick = onProfileClick;
+  const seg = $('#pvChartSeg');
+  if (seg) bindSeg(seg, PV.chartCat, (v) => { PV.chartCat = v; $('#pvChart').innerHTML = pvChartSvg(PV, v); });
+}
+// gráfico de la evolución del rating online, por ritmo
+function pvChartBlock(p) {
+  const cats = ['bala', 'blitz', 'rapidas', 'corr', '960'].filter((c) => p.history.some((h) => h.c === c));
+  if (!cats.length) return '';
+  if (!cats.includes(p.chartCat)) p.chartCat = cats.reduce((x, y) => (p.history.filter((h) => h.c === y).length > p.history.filter((h) => h.c === x).length ? y : x));
+  return `<div class="list-title">Evolución del rating</div>
+    ${cats.length > 1 ? `<div class="seg pvseg" id="pvChartSeg">${cats.map((c) => `<button data-v="${c}">${PV_KEYS[c]}</button>`).join('')}</div>` : ''}
+    <div class="pvchart" id="pvChart">${pvChartSvg(p, p.chartCat)}</div>`;
+}
+function pvChartSvg(p, cat) {
+  const first = p.history.find((h) => h.c === cat);
+  if (!first) return '';
+  // punto de partida: rating antes de la primera partida (1200) y luego el rating tras cada partida
+  const pts = [{ t: Date.parse(first.t) - 1, r: 1200 }, ...p.history.filter((h) => h.c === cat).map((h) => ({ t: Date.parse(h.t), r: h.r }))];
+  const W = 300, H = 110, pad = 6;
+  let lo = Math.min(...pts.map((x) => x.r)), hi = Math.max(...pts.map((x) => x.r));
+  if (hi - lo < 60) { const m = (hi + lo) / 2; lo = m - 30; hi = m + 30; }
+  const X = (i) => pad + (i / Math.max(1, pts.length - 1)) * (W - 2 * pad);   // por partida, no por fecha: se lee mejor con pocas partidas
+  const Y = (r) => pad + (1 - (r - lo) / (hi - lo)) * (H - 2 * pad);
+  const line = pts.map((x, i) => `${X(i).toFixed(1)},${Y(x.r).toFixed(1)}`).join(' ');
+  const last = pts.at(-1), best = Math.max(...pts.map((x) => x.r));
+  const d0 = new Date(pts[1].t).toLocaleDateString('es-CL', { day: 'numeric', month: 'short' }).replace('.', '');
+  return `<svg viewBox="0 0 ${W} ${H}" preserveAspectRatio="none" role="img" aria-label="Rating de ${PV_KEYS[cat]}: ${last.r} actual, máximo ${best}">
+      <polygon points="${X(0)},${H} ${line} ${X(pts.length - 1)},${H}" fill="var(--accent)" fill-opacity=".12"/>
+      <polyline points="${line}" fill="none" stroke="var(--accent)" stroke-width="2" stroke-linejoin="round" vector-effect="non-scaling-stroke"/>
+      <circle cx="${X(pts.length - 1)}" cy="${Y(last.r)}" r="3" fill="var(--accent)"/></svg>
+    <div class="pvchartlbl"><span>Actual <b>${last.r}</b></span><span>Máximo <b>${best}</b></span><span>${pts.length - 1} partida${pts.length === 2 ? '' : 's'} desde ${esc(d0)}</span></div>`;
+}
+// aperturas más jugadas con cada color
+function pvOpeningsBlock(p) {
+  if (!p.openings.length) return '';
+  const col = (c) => {
+    const xs = p.openings.filter((o) => o.color === c);
+    if (!xs.length) return `<div class="small muted">Sin partidas con ${c === 'w' ? 'blancas' : 'negras'}.</div>`;
+    return xs.map((o) => `<div class="pvop"><span class="grow">${esc(o.name)}</span><span class="small muted">${o.n} · ${Math.round(((o.w + o.d / 2) / o.n) * 100)}%</span></div>`).join('');
+  };
+  return `<div class="list-title">Aperturas más jugadas</div>
+    <div class="pvops"><div><div class="small muted pvopt">${cdot('w')} Con blancas</div>${col('w')}</div><div><div class="small muted pvopt">${cdot('b')} Con negras</div>${col('b')}</div></div>
+    <p class="muted small">Partidas y porcentaje de puntos en cada una.</p>`;
 }
 async function onProfileClick(e) {
   const b = e.target.closest('[data-pv]'), g = e.target.closest('[data-pvg]');
@@ -3296,6 +3351,7 @@ async function onProfileClick(e) {
       try { if (navigator.share) { await navigator.share({ title: 'AndesChess', text, url }); return; } } catch (err) { if (err && err.name === 'AbortError') return; }
       try { await navigator.clipboard.writeText(url); toast('Link copiado'); } catch { toast(url); }
     }
+    if (k === 'dm') { openDM(p.id, p.username); return; }
     if (k === 'chal') { goTab('online'); renderChallengeTargets(p.username); $('#createCh').scrollIntoView({ block: 'center' }); return; }
     if (k === 'add') {
       const r = await rpc('send_friend_request', { p_username: p.username });
@@ -3308,6 +3364,130 @@ async function onProfileClick(e) {
   } catch (err) { toast(errMsg(err)); }
 }
 $('#userBack').onclick = () => goTab(PV_BACK);
+
+// ---------------------------------------------------------------- mensajes directos
+// Conversaciones privadas entre amigos. Lista en Amigos → Mensajes; la conversación es su propia pantalla.
+let DM = null, DM_THREADS = [], DM_UNREAD = 0, FR_INC = 0, dmWatch = null, dmBusy = false;
+const DM_PAGE = 50;
+function startDMs() { stopDMs(); dmWatch = watchDMs(onDM); refreshDMs(); }
+function stopDMs() { if (dmWatch) { dmWatch.stop(); dmWatch = null; } DM_THREADS = []; DM_UNREAD = 0; paintDmBadges(); }
+const dmVisible = () => !!DM && $('#tab-dm').classList.contains('active') && $('#home').classList.contains('active') && !document.hidden;
+function paintDmBadges() {
+  setBadge('#friendsBadge', FR_INC + DM_UNREAD);
+  const b = $('#msgsBadge'); if (b) { b.textContent = DM_UNREAD; b.classList.toggle('hidden', !DM_UNREAD); }
+}
+async function refreshDMs() {
+  if (!loggedIn()) return;
+  try { DM_THREADS = await rpc('dm_threads'); } catch { return; }
+  DM_UNREAD = DM_THREADS.reduce((s, t) => s + (dmVisible() && t.other === DM.other ? 0 : t.unread), 0);
+  paintDmBadges();
+  if (!$('#friendsMsgs').classList.contains('hidden')) drawThreads();
+}
+function onDM(m) {
+  if (DM && (!m || m.a === DM.other || m.b === DM.other)) pollDm();
+  refreshDMs();
+}
+function drawThreads() {
+  const el = $('#dmThreads'); if (!el) return;
+  const friends = (FRIENDS || []).filter((f) => f.status === 'accepted');
+  const pick = friends.length ? `<div class="row dmnew"><select id="dmPick" aria-label="Amigo"><option value="">Escribirle a…</option>${friends.map((f) => `<option value="${f.id}">@${esc(f.username)}</option>`).join('')}</select></div>` : '';
+  el.innerHTML = pick + (DM_THREADS.length ? DM_THREADS.map((t) => {
+    const mine = t.last_sender === cloud.user.id;
+    const prev = (mine ? 'Tú: ' : '') + t.last_body.replace(/\s+/g, ' ');
+    const av = t.avatar_url ? `<img src="${esc(t.avatar_url)}" alt="" referrerpolicy="no-referrer">` : `<div class="avatar">${esc((t.username || '?')[0].toUpperCase())}</div>`;
+    return `<button class="dmthread${t.unread ? ' unread' : ''}" data-dmopen="${t.other}" data-dmname="${esc(t.username)}">${av}
+      <span class="grow"><b>@${esc(t.username)}</b><span class="dmprev">${esc(prev.length > 80 ? prev.slice(0, 79) + '…' : prev)}</span></span>
+      <span class="dmside"><span class="small muted">${fmtWhen(Date.parse(t.last_at))}</span>${t.unread ? `<i class="dmcount">${t.unread}</i>` : ''}</span></button>`;
+  }).join('') : `<div class="empty">Aún no tienes conversaciones.${friends.length ? ' Elige un amigo arriba para escribirle.' : ' Cuando tengas amigos podrás escribirles aquí.'}</div>`);
+  const sel = $('#dmPick');
+  if (sel) sel.onchange = () => { const f = friends.find((x) => x.id === sel.value); if (f) openDM(f.id, f.username); };
+  el.onclick = (e) => { const b = e.target.closest('[data-dmopen]'); if (b) openDM(b.dataset.dmopen, b.dataset.dmname); };
+}
+async function openDM(other, username) {
+  if (!loggedIn()) { openLogin(); return; }
+  const thread = DM_THREADS.find((t) => t.other === other);
+  DM = { other, username, msgs: [], more: false, canSend: thread ? thread.can_send : true };
+  show('home'); goTab('dm');
+  $('#dmName').textContent = '@' + username; $('#dmName').dataset.user = username;
+  $('#dmList').innerHTML = '<div class="muted small">Cargando…</div>';
+  $('#dmIn').value = ''; dmComposer();
+  try {
+    const rows = await rpc('dm_get', { p_other: other, p_limit: DM_PAGE });
+    if (!DM || DM.other !== other) return;
+    DM.more = rows.length === DM_PAGE;
+    addDmMsgs(rows, true);
+    rpc('dm_mark_read', { p_other: other }).then(refreshDMs).catch(() => {});
+  } catch (e) { $('#dmList').innerHTML = `<div class="empty">${esc(errMsg(e))}</div>`; }
+}
+function dmComposer() {
+  const ok = DM && DM.canSend;
+  $('#dmCompose').classList.toggle('hidden', !ok);
+  $('#dmLocked').classList.toggle('hidden', !!ok);
+}
+async function pollDm() {
+  if (!DM || dmBusy) return;
+  const last = DM.msgs.at(-1);
+  try {
+    const rows = await rpc('dm_get', { p_other: DM.other, p_after: last ? last.id : null, p_limit: 100 });
+    addDmMsgs(rows);
+    if (rows.length && dmVisible()) rpc('dm_mark_read', { p_other: DM.other }).then(refreshDMs).catch(() => {});
+  } catch {}
+}
+function addDmMsgs(rows, toBottom = false) {
+  const list = $('#dmList');
+  const atBottom = toBottom || list.scrollHeight - list.scrollTop - list.clientHeight < 80;
+  const seen = new Set(DM.msgs.map((m) => m.id));
+  for (const r of rows) if (!seen.has(r.id)) DM.msgs.push(r);
+  DM.msgs.sort((x, y) => x.id - y.id);
+  drawDm();
+  if (atBottom) list.scrollTop = list.scrollHeight;
+}
+function drawDm() {
+  const me = cloud.user.id;
+  let h = DM.more ? '<button class="btn small ghost dmolder" id="dmOlder">Ver mensajes anteriores</button>' : '';
+  let day = '';
+  if (!DM.msgs.length) h += `<div class="empty">Escríbele el primer mensaje a @${esc(DM.username)}.</div>`;
+  for (const m of DM.msgs) {
+    const d = new Date(m.created_at);
+    const dk = d.toLocaleDateString('es-CL', { weekday: 'long', day: 'numeric', month: 'long' });
+    if (dk !== day) { day = dk; h += `<div class="dmday">${esc(dk[0].toUpperCase() + dk.slice(1))}</div>`; }
+    h += `<div class="dmmsg ${m.sender === me ? 'me' : 'them'}"><div class="dmbody">${esc(m.body)}</div><span class="dmtime">${d.toLocaleTimeString('es-CL', { hour: '2-digit', minute: '2-digit' })}</span></div>`;
+  }
+  $('#dmList').innerHTML = h;
+  const o = $('#dmOlder');
+  if (o) o.onclick = async () => {
+    const list = $('#dmList'), before = list.scrollHeight;
+    try {
+      const rows = await rpc('dm_get', { p_other: DM.other, p_before: DM.msgs[0].id, p_limit: DM_PAGE });
+      DM.more = rows.length === DM_PAGE;
+      addDmMsgs(rows);
+      list.scrollTop = list.scrollHeight - before;
+    } catch (e) { toast(errMsg(e)); }
+  };
+}
+async function sendDm() {
+  const inp = $('#dmIn'), text = inp.value.trim();
+  if (!DM || !text || dmBusy) return;
+  dmBusy = true; $('#dmSend').disabled = true;
+  try {
+    const r = await rpc('dm_send', { p_to: DM.other, p_body: text });
+    inp.value = ''; inp.style.height = '';
+    addDmMsgs([r], true);
+    notify('dm', { id: r.id });
+    refreshDMs();
+  } catch (e) {
+    const msg = errMsg(e);
+    toast(msg);
+    if (/amigos|bloque|no puedes/i.test(msg)) { DM.canSend = false; dmComposer(); }
+  } finally { dmBusy = false; $('#dmSend').disabled = false; inp.focus(); }
+}
+$('#dmSend').onclick = sendDm;
+$('#dmIn').addEventListener('keydown', (e) => {
+  if (e.key === 'Enter' && !e.shiftKey && !e.isComposing && matchMedia('(pointer: fine)').matches) { e.preventDefault(); sendDm(); }
+});
+$('#dmIn').addEventListener('input', (e) => { const t = e.target; t.style.height = ''; t.style.height = Math.min(t.scrollHeight, 140) + 'px'; });
+$('#dmBack').onclick = () => { goTab('friends'); bindSeg($('#friendsSeg'), 'msgs', pickFriendsSeg); pickFriendsSeg('msgs'); };
+document.addEventListener('visibilitychange', () => { if (dmVisible()) pollDm(); });
 
 // ---------------------------------------------------------------- búsqueda de rival
 let SEEK = null;
@@ -3996,6 +4176,12 @@ async function boot() {
     history.replaceState(null, '', location.pathname + (keep.toString() ? '?' + keep : ''));
     setTimeout(() => openProfile(uq), 200);
   }
+  const dq = qs.get('dm');
+  if (dq) {
+    const keep = new URLSearchParams(location.search); keep.delete('dm');
+    history.replaceState(null, '', location.pathname + (keep.toString() ? '?' + keep : ''));
+    if (loggedIn()) setTimeout(async () => { try { const u = await rpc('user_profile', { p_username: dq }); if (u) openDM(u.id, u.username); } catch {} }, 300);
+  }
   const gq = qs.get('game'), tq = qs.get('tab');
   if (gq || tq || tourq) {
     const keep = new URLSearchParams(location.search); keep.delete('game'); keep.delete('tab'); keep.delete('tour');
@@ -4003,8 +4189,8 @@ async function boot() {
     if (gq && loggedIn()) openOnlineGame(gq); else if (tq) goTab(tq);
   }
 }
-function startInbox() { stopInbox(); inbox = watchInbox(refreshInbox); refreshInbox(); }
-function stopInbox() { if (inbox) { inbox.stop(); inbox = null; } setBadge('#onlineBadge', 0); setBadge('#friendsBadge', 0); }
+function startInbox() { stopInbox(); inbox = watchInbox(refreshInbox); refreshInbox(); startDMs(); }
+function stopInbox() { if (inbox) { inbox.stop(); inbox = null; } stopDMs(); FR_INC = 0; setBadge('#onlineBadge', 0); setBadge('#friendsBadge', 0); }
 boot();
 
 if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(() => {});

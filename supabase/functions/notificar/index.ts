@@ -1,7 +1,7 @@
 // Edge Function «notificar»: notificaciones push (Web Push) de AndesChess.
 // GET  → devuelve la clave pública VAPID (las claves se generan aquí la primera vez y se guardan
 //        en la tabla app_secrets, que solo puede leer el servidor).
-// POST → { type, id } envía un aviso: 'challenge' | 'start' | 'friend' | 'tournament' (a los invitados).
+// POST → { type, id } envía un aviso: 'challenge' | 'start' | 'friend' | 'tournament' (a los invitados) | 'dm' (mensaje directo).
 //        Las llamadas internas (desde «jugar») usan el encabezado x-internal y type 'move'.
 // Desplegar con «Verify JWT» desactivado: la sesión se verifica abajo.
 import { createClient } from 'npm:@supabase/supabase-js@2';
@@ -126,6 +126,14 @@ Deno.serve(async (req) => {
         sent += await sendTo(p.user_id, { title: `Torneo: ${t.name}`, body: `${who} te invita (${t.kind === 'arena' ? 'arena ' + t.tc : 'liga, ' + tcLabel(t.tc)}), ${when}`, url: APP + '?tour=' + t.id, tag: 'tour-' + t.id });
       }
       return json({ sent });
+    }
+    if (body.type === 'dm') {
+      const { data: m } = await admin.from('dm_messages').select('id, a, b, sender, body, created_at').eq('id', body.id).single();
+      if (!m || m.sender !== me || Date.now() - Date.parse(m.created_at) > 5 * 60 * 1000) return json({ sent: 0 });
+      const other = m.a === me ? m.b : m.a;
+      if (!(await allowed(me, other, 'dm-' + m.id))) return json({ sent: 0 });
+      const text = m.body.length > 120 ? m.body.slice(0, 117) + '…' : m.body;
+      return json({ sent: await sendTo(other, { title: `Mensaje de ${who}`, body: text, url: APP + '?dm=' + encodeURIComponent(who.replace(/^@/, '')), tag: 'dm-' + me }) });
     }
     return json({ message: 'Tipo desconocido' }, 400);
   } catch (e) {

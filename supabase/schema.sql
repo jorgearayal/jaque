@@ -3019,3 +3019,187 @@ begin
 end $$;
 revoke all on function public.user_profile(text) from public;
 grant execute on function public.user_profile(text) to anon, authenticated;
+
+-- ================================================================ perfil público v2: gráfico, aperturas y privacidad (dic-2026)
+-- Foto solo para amigos; rating de problemas, lista de partidas y aperturas solo para el propio jugador.
+create or replace function public.user_profile(p_username text)
+returns json language plpgsql stable security definer set search_path = public as $$
+declare me uuid := auth.uid(); p public.profiles; rel text := 'anon'; fr public.friendships; out json;
+begin
+  select * into p from profiles where lower(username) = lower(trim(leading '@' from coalesce(p_username, '')));
+  if not found then return null; end if;
+  if me is not null and me <> p.id and _blocked(me, p.id) then return null; end if;
+  if me is not null then
+    if me = p.id then rel := 'me';
+    else
+      select * into fr from friendships where a = least(me, p.id) and b = greatest(me, p.id);
+      rel := case when not found then 'none' when fr.status = 'accepted' then 'friend'
+                  when fr.requested_by = me then 'pending_out' else 'pending_in' end;
+    end if;
+  end if;
+  select json_build_object(
+    'id', p.id, 'username', p.username, 'since', p.created_at, 'relation', rel,
+    -- según la política de privacidad: la foto solo la ven los amigos; el rating de problemas es privado;
+    -- las partidas terminadas (lista y aperturas) solo las ve el propio jugador
+    'avatar_url', case when rel in ('me', 'friend') then p.avatar_url end,
+    'games_visible', rel = 'me',
+    'ratings', (select json_agg(json_build_object('key', k, 'r', r, 'g', g, 'prov', (select rd from _g2_state(p.g2, k, g)) > 110) order by ord)
+                  from (values (1, 'bala', p.r_bala, p.g_bala), (2, 'blitz', p.r_blitz, p.g_blitz), (3, 'rapidas', p.r_rapidas, p.g_rapidas),
+                               (4, 'corr', p.r_corr, p.g_corr), (5, '960', p.r_960, p.g_960), (6, 'pz', p.pz_r, p.pz_g)) v(ord, k, r, g)
+                 where k <> 'pz' or rel = 'me'),
+    'online', json_build_object('games', p.on_games, 'w', p.on_w, 'd', p.on_d, 'l', p.on_l),
+    'h2h', case when rel in ('friend', 'none', 'pending_out', 'pending_in') then (
+      select json_build_object(
+        'w', count(*) filter (where (g.result = '1-0') = (g.white = me) and g.result <> '1/2-1/2'),
+        'd', count(*) filter (where g.result = '1/2-1/2'),
+        'l', count(*) filter (where (g.result = '1-0') = (g.white = p.id) and g.result <> '1/2-1/2'))
+      from games g
+      where g.mode in ('online', 'corr') and g.status = 'finished' and coalesce(g.reason, '') <> 'abort'
+        and ((g.white = me and g.black = p.id) or (g.white = p.id and g.black = me))) end,
+    -- rating después de cada partida con rating (para el gráfico), últimas 300
+    'history', (select coalesce(json_agg(json_build_object('c', c, 't', t, 'r', r) order by t), '[]'::json) from (
+      select case when g.variant = '960' then '960' else _tc_cat(g.tc) end as c, g.ended_at as t,
+             case when g.white = p.id then g.white_rating + g.white_delta else g.black_rating + g.black_delta end as r
+        from games g
+       where g.mode in ('online', 'corr') and g.status = 'finished' and g.rated and (g.white = p.id or g.black = p.id)
+         and (g.variant is null or g.variant = '960') and g.ended_at is not null
+       order by g.ended_at desc limit 300) h),
+    -- aperturas más jugadas (familia, antes de los dos puntos) por color, con resultado
+    'openings', case when rel <> 'me' then '[]'::json else (select coalesce(json_agg(o order by o.n desc, o.name), '[]'::json) from (
+      select color, name, n, w, d, l from (
+        select color, name, count(*)::int as n,
+               count(*) filter (where sc = 1)::int as w, count(*) filter (where sc = 0.5)::int as d, count(*) filter (where sc = 0)::int as l,
+               row_number() over (partition by color order by count(*) desc, name) as rk
+          from (select case when g.white = p.id then 'w' else 'b' end as color, btrim(split_part(g.opening_name, ':', 1)) as name,
+                       case when g.result = '1/2-1/2' then 0.5 when (g.result = '1-0') = (g.white = p.id) then 1 else 0 end as sc
+                  from games g
+                 where g.mode in ('online', 'corr') and g.status = 'finished' and coalesce(g.reason, '') <> 'abort'
+                   and g.variant is null and g.opening_name is not null and (g.white = p.id or g.black = p.id)) z
+         group by color, name) y
+       where rk <= 4) o) end,
+    'recent', case when rel <> 'me' then '[]'::json else (select coalesce(json_agg(x order by x.ended_at desc), '[]'::json) from (
+      select g.id, g.ended_at, g.tc, g.variant, g.start_fen, g.result, g.reason, g.rated, g.sans, g.opening_name, g.opening_eco,
+             case when g.white = p.id then 'w' else 'b' end as color,
+             case when g.white = p.id then g.white_rating else g.black_rating end as rating,
+             case when g.white = p.id then g.white_delta else g.black_delta end as delta,
+             case when g.white = p.id then g.black_rating else g.white_rating end as opp_rating,
+             (select o.username from profiles o where o.id = case when g.white = p.id then g.black else g.white end) as opp
+        from games g
+       where g.mode in ('online', 'corr') and g.status = 'finished' and coalesce(g.reason, '') <> 'abort'
+         and (g.white = p.id or g.black = p.id)
+       order by g.ended_at desc nulls last
+       limit 15) x) end
+  ) into out;
+  return out;
+end $$;
+revoke all on function public.user_profile(text) from public;
+grant execute on function public.user_profile(text) to anon, authenticated;
+
+-- ================================================================ mensajes directos (dic-2026)
+-- Conversaciones privadas entre amigos. Cada mensaje guarda el par (a < b) de la conversación.
+-- Solo se puede escribir a amigos y nunca si alguno bloqueó al otro; lo ya conversado se sigue
+-- pudiendo leer. Límite: 20 mensajes por minuto y 400 por día. Al borrar una cuenta se borran sus conversaciones.
+create table if not exists public.dm_messages (
+  id bigint generated always as identity primary key,
+  a uuid not null references public.profiles(id) on delete cascade,
+  b uuid not null references public.profiles(id) on delete cascade,
+  sender uuid not null references public.profiles(id) on delete cascade,
+  body text not null check (length(body) between 1 and 1000),
+  created_at timestamptz not null default now(),
+  check (a < b), check (sender = a or sender = b)
+);
+create index if not exists dm_pair on public.dm_messages (a, b, id desc);
+create index if not exists dm_b on public.dm_messages (b, id desc);
+create index if not exists dm_sender on public.dm_messages (sender, created_at);
+alter table public.dm_messages enable row level security;
+drop policy if exists dm_read on public.dm_messages;
+create policy dm_read on public.dm_messages for select to authenticated
+  using ((select auth.uid()) = a or (select auth.uid()) = b);
+grant select on public.dm_messages to authenticated;
+grant select, insert, update, delete on public.dm_messages to service_role;
+
+-- hasta qué mensaje leyó cada uno en cada conversación
+create table if not exists public.dm_reads (
+  user_id uuid not null references public.profiles(id) on delete cascade,
+  other uuid not null references public.profiles(id) on delete cascade,
+  last_id bigint not null default 0,
+  primary key (user_id, other)
+);
+alter table public.dm_reads enable row level security;
+grant select, insert, update, delete on public.dm_reads to service_role;
+
+do $$ begin
+  begin alter publication supabase_realtime add table public.dm_messages; exception when duplicate_object then null; end;
+end $$;
+
+create or replace function public.dm_send(p_to uuid, p_body text) returns json
+language plpgsql security definer set search_path = public as $$
+declare me uuid := _require_me(); t text := btrim(p_body); n int; m public.dm_messages;
+begin
+  if p_to is null or p_to = me or not exists (select 1 from profiles where id = p_to) then raise exception 'Usuario inválido' using errcode = 'P0001'; end if;
+  if t is null or length(t) = 0 then raise exception 'Mensaje vacío' using errcode = 'P0001'; end if;
+  if length(t) > 1000 then raise exception 'Mensaje muy largo (máximo 1000 caracteres)' using errcode = 'P0001'; end if;
+  if _blocked(me, p_to) then raise exception 'No puedes enviar mensajes a este usuario' using errcode = 'P0001'; end if;
+  if not _is_friend(me, p_to) then raise exception 'Solo puedes escribirles a tus amigos' using errcode = 'P0001'; end if;
+  select count(*) into n from dm_messages where sender = me and created_at > now() - interval '1 minute';
+  if n >= 20 then raise exception 'Vas muy rápido: espera un poco' using errcode = 'P0001'; end if;
+  select count(*) into n from dm_messages where sender = me and created_at > now() - interval '1 day';
+  if n >= 400 then raise exception 'Llegaste al límite de mensajes de hoy' using errcode = 'P0001'; end if;
+  insert into dm_messages (a, b, sender, body) values (least(me, p_to), greatest(me, p_to), me, t) returning * into m;
+  insert into dm_reads (user_id, other, last_id) values (me, p_to, m.id)
+    on conflict (user_id, other) do update set last_id = greatest(dm_reads.last_id, excluded.last_id);
+  return json_build_object('id', m.id, 'sender', m.sender, 'body', m.body, 'created_at', m.created_at);
+end $$;
+
+-- mensajes de una conversación: los más recientes (o los anteriores a p_before, o los posteriores a p_after)
+create or replace function public.dm_get(p_other uuid, p_before bigint default null, p_after bigint default null, p_limit int default 50)
+returns table (id bigint, sender uuid, body text, created_at timestamptz)
+language sql stable security definer set search_path = public as $$
+  select x.id, x.sender, x.body, x.created_at from (
+    select m.id, m.sender, m.body, m.created_at from dm_messages m
+     where m.a = least(auth.uid(), p_other) and m.b = greatest(auth.uid(), p_other) and auth.uid() is not null
+       and (p_before is null or m.id < p_before) and (p_after is null or m.id > p_after)
+     order by m.id desc limit least(greatest(coalesce(p_limit, 50), 1), 100)) x
+  order by x.id
+$$;
+
+create or replace function public.dm_mark_read(p_other uuid) returns void
+language plpgsql security definer set search_path = public as $$
+declare me uuid := _require_me(); last bigint;
+begin
+  select max(id) into last from dm_messages where a = least(me, p_other) and b = greatest(me, p_other);
+  if last is null then return; end if;
+  insert into dm_reads (user_id, other, last_id) values (me, p_other, last)
+    on conflict (user_id, other) do update set last_id = greatest(dm_reads.last_id, excluded.last_id);
+end $$;
+
+-- lista de conversaciones con el último mensaje y cuántos no leídos
+create or replace function public.dm_threads()
+returns table (other uuid, username text, avatar_url text, last_id bigint, last_body text, last_sender uuid, last_at timestamptz,
+               unread int, can_send boolean)
+language sql stable security definer set search_path = public as $$
+  with me as (select auth.uid() as id),
+  pairs as (
+    select case when m.a = me.id then m.b else m.a end as other, max(m.id) as last_id
+      from dm_messages m, me where me.id in (m.a, m.b) group by 1)
+  select p.other, pr.username, pr.avatar_url, p.last_id, lm.body, lm.sender, lm.created_at,
+         (select count(*)::int from dm_messages u, me
+           where u.a = least(me.id, p.other) and u.b = greatest(me.id, p.other) and u.sender = p.other
+             and u.id > coalesce((select r.last_id from dm_reads r where r.user_id = me.id and r.other = p.other), 0)),
+         (select _is_friend(me.id, p.other) and not _blocked(me.id, p.other) from me)
+    from pairs p join profiles pr on pr.id = p.other join dm_messages lm on lm.id = p.last_id
+   order by p.last_id desc
+   limit 100
+$$;
+
+create or replace function public.dm_unread() returns int
+language sql stable security definer set search_path = public as $$
+  select coalesce(sum(unread), 0)::int from dm_threads()
+$$;
+
+do $$ declare f text; begin
+  foreach f in array array['public.dm_send(uuid,text)', 'public.dm_get(uuid,bigint,bigint,integer)', 'public.dm_mark_read(uuid)', 'public.dm_threads()', 'public.dm_unread()'] loop
+    execute format('revoke all on function %s from public, anon', f);
+    execute format('grant execute on function %s to authenticated', f);
+  end loop;
+end $$;
