@@ -3203,3 +3203,77 @@ do $$ declare f text; begin
     execute format('grant execute on function %s to authenticated', f);
   end loop;
 end $$;
+
+-- ================================================================ perfil público v3: partidas online terminadas públicas (dic-2026)
+create or replace function public.user_profile(p_username text)
+returns json language plpgsql stable security definer set search_path = public as $$
+declare me uuid := auth.uid(); p public.profiles; rel text := 'anon'; fr public.friendships; out json;
+begin
+  select * into p from profiles where lower(username) = lower(trim(leading '@' from coalesce(p_username, '')));
+  if not found then return null; end if;
+  if me is not null and me <> p.id and _blocked(me, p.id) then return null; end if;
+  if me is not null then
+    if me = p.id then rel := 'me';
+    else
+      select * into fr from friendships where a = least(me, p.id) and b = greatest(me, p.id);
+      rel := case when not found then 'none' when fr.status = 'accepted' then 'friend'
+                  when fr.requested_by = me then 'pending_out' else 'pending_in' end;
+    end if;
+  end if;
+  select json_build_object(
+    'id', p.id, 'username', p.username, 'since', p.created_at, 'relation', rel,
+    -- según la política de privacidad: la foto solo la ven los amigos; el rating de problemas es privado;
+    -- las partidas online terminadas (lista y aperturas) son públicas, como en Lichess
+    'avatar_url', case when rel in ('me', 'friend') then p.avatar_url end,
+    'games_visible', true,
+    'ratings', (select json_agg(json_build_object('key', k, 'r', r, 'g', g, 'prov', (select rd from _g2_state(p.g2, k, g)) > 110) order by ord)
+                  from (values (1, 'bala', p.r_bala, p.g_bala), (2, 'blitz', p.r_blitz, p.g_blitz), (3, 'rapidas', p.r_rapidas, p.g_rapidas),
+                               (4, 'corr', p.r_corr, p.g_corr), (5, '960', p.r_960, p.g_960), (6, 'pz', p.pz_r, p.pz_g)) v(ord, k, r, g)
+                 where k <> 'pz' or rel = 'me'),
+    'online', json_build_object('games', p.on_games, 'w', p.on_w, 'd', p.on_d, 'l', p.on_l),
+    'h2h', case when rel in ('friend', 'none', 'pending_out', 'pending_in') then (
+      select json_build_object(
+        'w', count(*) filter (where (g.result = '1-0') = (g.white = me) and g.result <> '1/2-1/2'),
+        'd', count(*) filter (where g.result = '1/2-1/2'),
+        'l', count(*) filter (where (g.result = '1-0') = (g.white = p.id) and g.result <> '1/2-1/2'))
+      from games g
+      where g.mode in ('online', 'corr') and g.status = 'finished' and coalesce(g.reason, '') <> 'abort'
+        and ((g.white = me and g.black = p.id) or (g.white = p.id and g.black = me))) end,
+    -- rating después de cada partida con rating (para el gráfico), últimas 300
+    'history', (select coalesce(json_agg(json_build_object('c', c, 't', t, 'r', r) order by t), '[]'::json) from (
+      select case when g.variant = '960' then '960' else _tc_cat(g.tc) end as c, g.ended_at as t,
+             case when g.white = p.id then g.white_rating + g.white_delta else g.black_rating + g.black_delta end as r
+        from games g
+       where g.mode in ('online', 'corr') and g.status = 'finished' and g.rated and (g.white = p.id or g.black = p.id)
+         and (g.variant is null or g.variant = '960') and g.ended_at is not null
+       order by g.ended_at desc limit 300) h),
+    -- aperturas más jugadas (familia, antes de los dos puntos) por color, con resultado
+    'openings', (select coalesce(json_agg(o order by o.n desc, o.name), '[]'::json) from (
+      select color, name, n, w, d, l from (
+        select color, name, count(*)::int as n,
+               count(*) filter (where sc = 1)::int as w, count(*) filter (where sc = 0.5)::int as d, count(*) filter (where sc = 0)::int as l,
+               row_number() over (partition by color order by count(*) desc, name) as rk
+          from (select case when g.white = p.id then 'w' else 'b' end as color, btrim(split_part(g.opening_name, ':', 1)) as name,
+                       case when g.result = '1/2-1/2' then 0.5 when (g.result = '1-0') = (g.white = p.id) then 1 else 0 end as sc
+                  from games g
+                 where g.mode in ('online', 'corr') and g.status = 'finished' and coalesce(g.reason, '') <> 'abort'
+                   and g.variant is null and g.opening_name is not null and (g.white = p.id or g.black = p.id)) z
+         group by color, name) y
+       where rk <= 4) o),
+    'recent', (select coalesce(json_agg(x order by x.ended_at desc), '[]'::json) from (
+      select g.id, g.ended_at, g.tc, g.variant, g.start_fen, g.result, g.reason, g.rated, g.sans, g.opening_name, g.opening_eco,
+             case when g.white = p.id then 'w' else 'b' end as color,
+             case when g.white = p.id then g.white_rating else g.black_rating end as rating,
+             case when g.white = p.id then g.white_delta else g.black_delta end as delta,
+             case when g.white = p.id then g.black_rating else g.white_rating end as opp_rating,
+             (select o.username from profiles o where o.id = case when g.white = p.id then g.black else g.white end) as opp
+        from games g
+       where g.mode in ('online', 'corr') and g.status = 'finished' and coalesce(g.reason, '') <> 'abort'
+         and (g.white = p.id or g.black = p.id)
+       order by g.ended_at desc nulls last
+       limit 15) x)
+  ) into out;
+  return out;
+end $$;
+revoke all on function public.user_profile(text) from public;
+grant execute on function public.user_profile(text) to anon, authenticated;
