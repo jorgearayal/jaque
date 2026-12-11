@@ -845,3 +845,18 @@ details.credits summary { cursor: pointer; padding: 10px 0; min-height: 44px; di
 .ana-review .moments li.missed { border-left-color: #e5d36b; }
 .ana-review .moments li.good { border-left-color: var(--good); }
 .ana-info .why { margin-top: 4px; font-size: 13px; line-height: 1.45; text-align: left; }
+
+/* perfil público */
+.pvhead img, .pvhead .avatar { width: 56px; height: 56px; }
+.pvact { gap: 8px; margin: 10px 0 4px; align-items: center; }
+.pvratings { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+.pvr { background: var(--surface); border-radius: 10px; padding: 10px 8px; text-align: center; display: grid; gap: 2px; }
+.pvr span { font-size: 12px; color: var(--muted); }
+.pvr b { font-size: 20px; }
+.pvr b i { font-style: normal; font-size: 13px; color: var(--muted); margin-left: 2px; }
+.pvr small { font-size: 11px; color: var(--muted); }
+.pvr.none b { color: var(--muted); }
+.pvh2h { margin-top: 8px; font-size: 13px; }
+.pvmine { width: 100%; margin-top: 8px; }
+table.rank tr[data-user], [data-user].grow { cursor: pointer; }
+.pvhead .grow { flex: 1 1 calc(100% - 72px); }

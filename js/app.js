@@ -414,6 +414,7 @@ function renderAccount() {
     const av = p.avatar_url ? `<img src="${esc(p.avatar_url)}" alt="" referrerpolicy="no-referrer">` : `<div class="avatar">${esc((p.username || '?')[0].toUpperCase())}</div>`;
     el.innerHTML = `${av}<div class="grow"><div class="uname">@${esc(p.username || '…')}</div><div class="muted small">${esc(acctSub(p))}</div></div>
       <div><button class="btn small" id="editUser">Cambiar usuario</button><button class="btn small ghost" id="logoutBtn">Salir</button></div>
+      ${p.username ? `<button class="btn small ghost pvmine" data-user="${esc(p.username)}">Ver mi perfil público ›</button>` : ''}
 `;
     $('#editUser').onclick = async () => {
       const v = prompt('Nuevo nombre de usuario (3 a 20 letras, números o _):', p.username);
@@ -3112,11 +3113,11 @@ function friendRatings(f) { return `<span class="rtrio">${['bala', 'blitz', 'rap
 function renderFriends(list) {
   const inc = list.filter((f) => f.incoming), pend = list.filter((f) => f.status === 'pending' && !f.incoming), acc = list.filter((f) => f.status === 'accepted');
   let h = '';
-  if (inc.length) h += '<div class="list-title">Solicitudes</div>' + inc.map((f) => `<div class="litem turn"><div class="grow"><b>@${esc(f.username)}</b><div class="small muted">${friendRatings(f)}</div></div>
+  if (inc.length) h += '<div class="list-title">Solicitudes</div>' + inc.map((f) => `<div class="litem turn"><div class="grow" data-user="${esc(f.username)}"><b>@${esc(f.username)}</b><div class="small muted">${friendRatings(f)}</div></div>
     <button class="btn small primary" data-facc="${f.id}">Aceptar</button><button class="btn small ghost" data-fdec="${f.id}" aria-label="Rechazar">${ico('x')}</button><button class="btn small ghost" data-block="${f.id}" data-bname="${esc(f.username)}" title="Bloquear" aria-label="Bloquear">${ico('ban')}</button></div>`).join('');
-  h += '<div class="list-title">Amigos</div>' + (acc.length ? acc.map((f) => `<div class="litem"><div class="grow"><b>@${esc(f.username)}</b><div class="small muted">${friendRatings(f)}</div></div>
+  h += '<div class="list-title">Amigos</div>' + (acc.length ? acc.map((f) => `<div class="litem"><div class="grow" data-user="${esc(f.username)}"><b>@${esc(f.username)}</b><div class="small muted">${friendRatings(f)}</div></div>
     <button class="btn small primary" data-chal="${esc(f.username)}">Desafiar</button><button class="btn small ghost fremx" data-frem="${f.id}" data-fname="${esc(f.username)}" title="Eliminar amigo" aria-label="Eliminar a @${esc(f.username)} de tus amigos">${ico('userminus')}</button></div>`).join('') : '<div class="empty">Agrega a tus amigos por su nombre de usuario.</div>');
-  if (pend.length) h += '<div class="list-title">Enviadas</div>' + pend.map((f) => `<div class="litem"><div class="grow"><b>@${esc(f.username)}</b><div class="small muted">pendiente</div></div><button class="btn small ghost" data-frem="${f.id}">Cancelar</button></div>`).join('');
+  if (pend.length) h += '<div class="list-title">Enviadas</div>' + pend.map((f) => `<div class="litem"><div class="grow" data-user="${esc(f.username)}"><b>@${esc(f.username)}</b><div class="small muted">pendiente</div></div><button class="btn small ghost" data-frem="${f.id}">Cancelar</button></div>`).join('');
   h += `<div class="invite"><div class="grow"><b>¿Tus amigos aún no juegan aquí?</b><div class="small muted">Mándales el link; después los agregas por su usuario.</div></div>
     <button class="btn small" id="inviteBtn">${ico('share')}<span>Invitar</span></button></div>`;
   $('#friendItems').innerHTML = h + '<div id="blockList"></div>';
@@ -3203,10 +3204,111 @@ function drawRankBody(rows, scope) {
     el.innerHTML = `<div class="empty">${scope === 'global' ? 'Aún nadie ha jugado online en este ritmo.' : 'Tus amigos aún no juegan en este ritmo.'}</div>`;
     return;
   }
-  el.innerHTML = `<table class="rank">${rows.map((r) => `<tr class="${r.is_me ? 'me' : ''}"><td class="n">${r.pos}</td>
+  el.innerHTML = `<table class="rank">${rows.map((r) => `<tr class="${r.is_me ? 'me' : ''}" data-user="${esc(r.username)}"><td class="n">${r.pos}</td>
     <td><b>@${esc(r.username)}</b><div class="small muted">${sub(r)}</div></td><td class="r">${r.rating}</td></tr>`).join('')}</table>
     <p class="muted small">Ajedrez clásico, solo partidas online${scope === 'global' ? ', entre quienes ya jugaron en este ritmo' : ''}.</p>`;
 }
+// ---------------------------------------------------------------- perfil público de un jugador
+// Se abre tocando un nombre (ranking, amigos), desde "Ver mi perfil público" o con el enlace ?u=usuario.
+let PV = null, PV_BACK = 'friends';
+const PV_KEYS = { bala: 'Bala', blitz: 'Blitz', rapidas: 'Rápidas', corr: 'Corresp.', 960: 'Chess960', pz: 'Problemas' };
+const profileUrl = (u) => `https://andeschess.cl/?u=${encodeURIComponent(u)}`;
+document.addEventListener('click', (e) => {
+  const u = e.target.closest('[data-user]');
+  if (!u || e.target.closest('button')) return;
+  e.preventDefault(); openProfile(u.dataset.user);
+});
+async function openProfile(username) {
+  const cur = $('.tab.active')?.id?.replace('tab-', '');
+  if (cur && cur !== 'user') PV_BACK = cur;
+  $('#tab-user').dataset.parent = document.getElementById('tab-' + PV_BACK)?.dataset.parent || PV_BACK;
+  goTab('user');
+  const body = $('#userBody');
+  body.innerHTML = '<div class="muted">Cargando perfil…</div>';
+  try {
+    PV = await rpc('user_profile', { p_username: username });
+    if (!PV) { body.innerHTML = `<div class="empty">No encontramos a @${esc(username)}.</div>`; return; }
+    drawProfile();
+  } catch (e) { body.innerHTML = `<div class="empty">${esc(errMsg(e))}</div>`; }
+}
+function drawProfile() {
+  const p = PV, me = p.relation === 'me';
+  const since = new Date(p.since).toLocaleDateString('es-CL', { month: 'long', year: 'numeric' });
+  const av = p.avatar_url ? `<img src="${esc(p.avatar_url)}" alt="" referrerpolicy="no-referrer">` : `<div class="avatar">${esc((p.username || '?')[0].toUpperCase())}</div>`;
+  const act = {
+    me: `<button class="btn small" data-pv="share">${ico('share')}<span>Compartir mi perfil</span></button>`,
+    friend: `<button class="btn small primary" data-pv="chal">Desafiar</button>`,
+    none: `<button class="btn small primary" data-pv="add">Agregar amigo</button>`,
+    pending_out: `<span class="small muted">Solicitud enviada</span>`,
+    pending_in: `<button class="btn small primary" data-pv="accept">Aceptar solicitud</button>`,
+    anon: `<button class="btn small primary loginBtn">Entra para agregarlo</button>`,
+  }[p.relation] || '';
+  const more = !me && p.relation !== 'anon' ? `<button class="btn small ghost" data-pv="block" title="Bloquear" aria-label="Bloquear a @${esc(p.username)}">${ico('ban')}</button>` : '';
+  const tiles = p.ratings.map((r) => `<div class="pvr${r.g ? '' : ' none'}"><span>${PV_KEYS[r.key]}</span>
+    <b>${r.g ? r.r : '–'}${r.g && r.prov ? '<i title="Provisorio: el sistema aún no está seguro de su nivel">?</i>' : ''}</b>
+    <small>${r.g ? `${r.g} ${r.key === 'pz' ? 'problema' : 'partida'}${r.g === 1 ? '' : 's'}` : 'sin partidas'}</small></div>`).join('');
+  const o = p.online, rec = { games: o.games, w: o.w, d: o.d, l: o.l };
+  const h2h = p.h2h && (p.h2h.w + p.h2h.d + p.h2h.l)
+    ? `<div class="pvh2h">Entre ustedes: <b>${p.h2h.w}</b> ganadas · <b>${p.h2h.d}</b> tablas · <b>${p.h2h.l}</b> perdidas <span class="muted">(desde tu lado)</span></div>` : '';
+  const games = p.recent.map((g, i) => {
+    const sc = g.result === '1/2-1/2' ? 'D' : (g.result === '1-0') === (g.color === 'w') ? 'W' : 'L';
+    const delta = g.rated && g.delta != null ? `<span class="hdelta ${g.delta >= 0 ? 'up' : 'down'}">${g.delta >= 0 ? '+' : ''}${g.delta}</span>` : '';
+    const when = new Date(g.ended_at).toLocaleDateString('es-CL', { day: 'numeric', month: 'short' }).replace('.', '');
+    const tags = [g.variant ? VARIANTS[g.variant]?.name : '', g.opening_name || ''].filter(Boolean).join(', ');
+    return `<div class="hitem" data-pvg="${i}"><div class="hres ${sc}">${{ W: 'G', L: 'P', D: '½' }[sc]}</div>
+      <div class="hmain"><b>${cdot(g.color)} vs @${esc(g.opp || '?')} ${g.opp_rating ? '(' + g.opp_rating + ')' : ''}</b>
+      ${tags ? `<div class="tagline">${esc(tags)}</div>` : ''}
+      <div class="small muted">${esc(REASONS[g.reason] || g.reason || '')} en la jugada ${Math.ceil((g.sans || []).length / 2)}</div></div>
+      <div class="hside">${delta}<span class="small muted">${when}</span><span class="small muted">${tcLabel(g.tc)}</span></div></div>`;
+  }).join('');
+  $('#userBody').innerHTML = `
+    <div class="card account pvhead">${av}<div class="grow"><div class="uname">@${esc(p.username)}</div>
+      <div class="muted small">En AndesChess desde ${esc(since)}</div></div></div>
+    <div class="row pvact">${act}${more}</div>
+    <div class="list-title">Ratings</div>
+    <div class="pvratings">${tiles}</div>
+    <div class="list-title">Partidas online</div>
+    <div class="stat wide">${rec.games ? `${wdlBar(rec)}<div class="sgrid">
+      <div><b>${rec.games}</b><span>partidas</span></div><div><b>${rec.w}/${rec.d}/${rec.l}</b><span>G / T / P</span></div>
+      <div><b>${Math.round(((rec.w + rec.d / 2) / rec.games) * 100)}%</b><span>de puntos</span></div></div>` : '<div class="small muted">Sin partidas online todavía.</div>'}${h2h}</div>
+    <div class="list-title">Últimas partidas</div>
+    ${games ? `<div class="hlist">${games}</div>` : `<div class="empty">${me ? 'Aún no juegas partidas online.' : 'Aún no juega partidas online.'}</div>`}`;
+  $('#userBody').onclick = onProfileClick;
+}
+async function onProfileClick(e) {
+  const b = e.target.closest('[data-pv]'), g = e.target.closest('[data-pvg]');
+  const p = PV; if (!p) return;
+  if (g) {
+    const x = p.recent[+g.dataset.pvg];
+    const opp = x.opp || '?', names = x.color === 'w' ? { w: p.username, b: opp } : { w: opp, b: p.username };
+    openAnalysis({
+      id: 'pv:' + x.id, spectator: true, mode: 'online', myColor: x.color, names, opp: { name: opp, rating: x.opp_rating },
+      date: Date.parse(x.ended_at), tc: x.tc, result: x.result, reason: REASONS[x.reason] || x.reason || '', sans: x.sans || [],
+      opening: x.opening_name, eco: x.opening_eco, ...(x.variant ? { variant: x.variant, startFen: x.start_fen } : {}),
+    }, 'profile');
+    return;
+  }
+  if (!b) return;
+  const k = b.dataset.pv;
+  try {
+    if (k === 'share') {
+      const url = profileUrl(p.username), text = `Mi perfil de ajedrez en AndesChess: @${p.username}`;
+      try { if (navigator.share) { await navigator.share({ title: 'AndesChess', text, url }); return; } } catch (err) { if (err && err.name === 'AbortError') return; }
+      try { await navigator.clipboard.writeText(url); toast('Link copiado'); } catch { toast(url); }
+    }
+    if (k === 'chal') { goTab('online'); renderChallengeTargets(p.username); $('#createCh').scrollIntoView({ block: 'center' }); return; }
+    if (k === 'add') {
+      const r = await rpc('send_friend_request', { p_username: p.username });
+      if (r === 'enviada') notify('friend', { username: p.username });
+      toast({ enviada: 'Solicitud enviada', aceptada: '¡Ahora son amigos!' }[r] || r);
+      refreshInbox(); openProfile(p.username);
+    }
+    if (k === 'accept') { await rpc('respond_friend_request', { p_other: p.id, p_accept: true }); toast('¡Ahora son amigos!'); refreshInbox(); openProfile(p.username); }
+    if (k === 'block') { await blockUser(p.id, p.username); goTab(PV_BACK); }
+  } catch (err) { toast(errMsg(err)); }
+}
+$('#userBack').onclick = () => goTab(PV_BACK);
+
 // ---------------------------------------------------------------- búsqueda de rival
 let SEEK = null;
 state.lastSetup.seekTc ||= '5+0';
@@ -3619,6 +3721,7 @@ $('#anaBack').onclick = () => {
   stopLive(); if (liveEngine) { liveEngine.terminate(); liveEngine = null; }
   if (A && A.from === 'game' && G) { show('game'); $('#endModal').classList.remove('hidden'); }
   else if (A && A.from === 'famous') { show('home'); goTab('masters'); }
+  else if (A && A.from === 'profile') { show('home'); goTab('user'); }
   else if (A && A.from === 'mistakes') { show('home'); goTab('mistakes'); }
   else if (A && A.from === 'analyze') { show('home'); goTab('analyze'); }
   else if (A && A.from === 'home') { renderHome(); goTab('play'); show('home'); }
@@ -3887,6 +3990,12 @@ async function boot() {
   // desde una notificación
   const tourq = qs.get('tour');
   if (tourq && loggedIn()) setTimeout(() => openTournament(tourq), 300);
+  const uq = qs.get('u');
+  if (uq) {
+    const keep = new URLSearchParams(location.search); keep.delete('u');
+    history.replaceState(null, '', location.pathname + (keep.toString() ? '?' + keep : ''));
+    setTimeout(() => openProfile(uq), 200);
+  }
   const gq = qs.get('game'), tq = qs.get('tab');
   if (gq || tq || tourq) {
     const keep = new URLSearchParams(location.search); keep.delete('game'); keep.delete('tab'); keep.delete('tour');

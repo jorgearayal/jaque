@@ -2966,3 +2966,56 @@ end $function$;
 revoke all on function public._g2_state(jsonb, text, int) from public, anon, authenticated;
 revoke all on function public._g2_calc(int, float8, float8, int, float8, numeric) from public, anon, authenticated;
 revoke all on function public._g2_save(uuid, text, float8, float8) from public, anon, authenticated;
+
+-- ================================================================ perfil público (dic-2026)
+-- Datos públicos de un jugador: usuario, foto, fecha de ingreso, ratings online y de problemas
+-- (con marca de provisorio según Glicko-2), récord online, relación con quien mira, historial
+-- directo entre ambos y sus últimas partidas online terminadas.
+-- No muestra el nombre real (display_name), el correo ni los ratings contra el bot.
+-- Si alguno de los dos bloqueó al otro, el perfil no existe para quien mira.
+create or replace function public.user_profile(p_username text)
+returns json language plpgsql stable security definer set search_path = public as $$
+declare me uuid := auth.uid(); p public.profiles; rel text := 'anon'; fr public.friendships; out json;
+begin
+  select * into p from profiles where lower(username) = lower(trim(leading '@' from coalesce(p_username, '')));
+  if not found then return null; end if;
+  if me is not null and me <> p.id and _blocked(me, p.id) then return null; end if;
+  if me is not null then
+    if me = p.id then rel := 'me';
+    else
+      select * into fr from friendships where a = least(me, p.id) and b = greatest(me, p.id);
+      rel := case when not found then 'none' when fr.status = 'accepted' then 'friend'
+                  when fr.requested_by = me then 'pending_out' else 'pending_in' end;
+    end if;
+  end if;
+  select json_build_object(
+    'id', p.id, 'username', p.username, 'avatar_url', p.avatar_url, 'since', p.created_at, 'relation', rel,
+    'ratings', (select json_agg(json_build_object('key', k, 'r', r, 'g', g, 'prov', (select rd from _g2_state(p.g2, k, g)) > 110) order by ord)
+                  from (values (1, 'bala', p.r_bala, p.g_bala), (2, 'blitz', p.r_blitz, p.g_blitz), (3, 'rapidas', p.r_rapidas, p.g_rapidas),
+                               (4, 'corr', p.r_corr, p.g_corr), (5, '960', p.r_960, p.g_960), (6, 'pz', p.pz_r, p.pz_g)) v(ord, k, r, g)),
+    'online', json_build_object('games', p.on_games, 'w', p.on_w, 'd', p.on_d, 'l', p.on_l),
+    'h2h', case when rel in ('friend', 'none', 'pending_out', 'pending_in') then (
+      select json_build_object(
+        'w', count(*) filter (where (g.result = '1-0') = (g.white = me) and g.result <> '1/2-1/2'),
+        'd', count(*) filter (where g.result = '1/2-1/2'),
+        'l', count(*) filter (where (g.result = '1-0') = (g.white = p.id) and g.result <> '1/2-1/2'))
+      from games g
+      where g.mode in ('online', 'corr') and g.status = 'finished' and coalesce(g.reason, '') <> 'abort'
+        and ((g.white = me and g.black = p.id) or (g.white = p.id and g.black = me))) end,
+    'recent', (select coalesce(json_agg(x order by x.ended_at desc), '[]'::json) from (
+      select g.id, g.ended_at, g.tc, g.variant, g.start_fen, g.result, g.reason, g.rated, g.sans, g.opening_name, g.opening_eco,
+             case when g.white = p.id then 'w' else 'b' end as color,
+             case when g.white = p.id then g.white_rating else g.black_rating end as rating,
+             case when g.white = p.id then g.white_delta else g.black_delta end as delta,
+             case when g.white = p.id then g.black_rating else g.white_rating end as opp_rating,
+             (select o.username from profiles o where o.id = case when g.white = p.id then g.black else g.white end) as opp
+        from games g
+       where g.mode in ('online', 'corr') and g.status = 'finished' and coalesce(g.reason, '') <> 'abort'
+         and (g.white = p.id or g.black = p.id)
+       order by g.ended_at desc nulls last
+       limit 15) x)
+  ) into out;
+  return out;
+end $$;
+revoke all on function public.user_profile(text) from public;
+grant execute on function public.user_profile(text) to anon, authenticated;

@@ -17,7 +17,7 @@ const accOf = (loss) => Math.max(0, Math.min(100, 103.1668 * Math.exp(-0.04354 *
 export function buildReview(rec, data, fmt = (s) => s) {
   const sans = rec.sans || [];
   if (!data || !data.evals || data.evals.length < sans.length + 1 || !sans.length) return null;
-  const me = rec.famous ? null : rec.myColor || null;
+  const me = rec.famous || rec.spectator ? null : rec.myColor || null;
 
   // posiciones y jugadas
   const c = new Chess(rec.startFen || undefined);
