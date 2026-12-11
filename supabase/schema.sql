@@ -2752,3 +2752,217 @@ begin
 end $$;
 revoke all on function public.comm_push_data(text,text,uuid,uuid) from public;
 grant execute on function public.comm_push_data(text,text,uuid,uuid) to anon, authenticated;
+
+-- ================================================================ rating Glicko-2 (dic-2026)
+-- Reemplaza el Elo de K fijo por Glicko-2 (el sistema de Lichess) en todos los ratings con cuenta:
+-- online por ritmo, Chess960, contra el bot por ritmo y problemas.
+-- El rating sigue en las mismas columnas de profiles (r_*, b_*, r_960, pz_r); la desviación (RD) y la
+-- volatilidad de cada rating se guardan en profiles.g2 = { clave: { rd, vol, at } }.
+-- Claves: bala, blitz, rapidas, corr, 960, b_bala, b_blitz, b_rapidas, b_corr, pz.
+-- Un rating es provisorio mientras su RD sea mayor que 110 (igual que Lichess).
+
+alter table public.profiles add column if not exists g2 jsonb not null default '{}'::jsonb;
+
+-- Estado actual (RD y volatilidad) de un rating. Si no existe, parte de la cantidad de partidas ya
+-- jugadas con el Elo anterior. La RD crece con el tiempo sin jugar (de 50 a 350 en unos 2 años).
+create or replace function public._g2_state(p_g2 jsonb, p_key text, p_games int, out rd float8, out vol float8)
+language plpgsql stable set search_path = public, pg_temp as $$
+declare e jsonb := p_g2 -> p_key; days float8;
+begin
+  if e is null then
+    rd := greatest(90, 350 - 25 * coalesce(p_games, 0));
+    vol := 0.09;
+  else
+    days := greatest(0, extract(epoch from now() - (e ->> 'at')::timestamptz) / 86400);
+    rd := least(350, sqrt(power((e ->> 'rd')::float8, 2) + 164 * days));
+    vol := (e ->> 'vol')::float8;
+  end if;
+end $$;
+
+-- Una partida contra un rival (Glickman, "Example of the Glicko-2 system"), τ = 0.75.
+-- Devuelve el cambio de rating (entero) y la nueva RD y volatilidad.
+create or replace function public._g2_calc(p_r int, p_rd float8, p_vol float8, p_opp_r int, p_opp_rd float8, p_score numeric,
+                                           out delta int, out rd float8, out vol float8)
+language plpgsql immutable set search_path = public, pg_temp as $$
+declare
+  q constant float8 := 173.7178; tau constant float8 := 0.75; eps constant float8 := 0.000001;
+  mu float8 := (p_r - 1500) / q; phi float8 := p_rd / q;
+  muj float8 := (p_opp_r - 1500) / q; phij float8 := p_opp_rd / q;
+  g float8; e float8; v float8; dlt float8; a float8; big_a float8; big_b float8; c float8;
+  fa float8; fb float8; fc float8; k int; sig float8; phistar float8; phinew float8; munew float8; i int := 0;
+begin
+  g := 1 / sqrt(1 + 3 * phij * phij / (pi() * pi()));
+  e := 1 / (1 + exp(-g * (mu - muj)));
+  v := 1 / (g * g * e * (1 - e));
+  dlt := v * g * (p_score - e);
+  -- nueva volatilidad (método de Illinois)
+  a := ln(p_vol * p_vol);
+  big_a := a;
+  if dlt * dlt > phi * phi + v then
+    big_b := ln(dlt * dlt - phi * phi - v);
+  else
+    k := 1;
+    while (exp(a - k * tau) * (dlt * dlt - phi * phi - v - exp(a - k * tau)) / (2 * power(phi * phi + v + exp(a - k * tau), 2))
+           - (a - k * tau - a) / (tau * tau)) < 0 and k < 100 loop
+      k := k + 1;
+    end loop;
+    big_b := a - k * tau;
+  end if;
+  fa := exp(big_a) * (dlt * dlt - phi * phi - v - exp(big_a)) / (2 * power(phi * phi + v + exp(big_a), 2)) - (big_a - a) / (tau * tau);
+  fb := exp(big_b) * (dlt * dlt - phi * phi - v - exp(big_b)) / (2 * power(phi * phi + v + exp(big_b), 2)) - (big_b - a) / (tau * tau);
+  while abs(big_b - big_a) > eps and i < 100 loop
+    c := big_a + (big_a - big_b) * fa / (fb - fa);
+    fc := exp(c) * (dlt * dlt - phi * phi - v - exp(c)) / (2 * power(phi * phi + v + exp(c), 2)) - (c - a) / (tau * tau);
+    if fc * fb <= 0 then big_a := big_b; fa := fb; else fa := fa / 2; end if;
+    big_b := c; fb := fc; i := i + 1;
+  end loop;
+  sig := least(0.1, exp(big_a / 2));
+  phistar := sqrt(phi * phi + sig * sig);
+  phinew := 1 / sqrt(1 / (phistar * phistar) + 1 / v);
+  munew := mu + phinew * phinew * g * (p_score - e);
+  delta := round(q * munew + 1500 - p_r)::int;
+  rd := greatest(45, least(350, q * phinew));
+  vol := sig;
+end $$;
+
+-- Guarda la RD y volatilidad nuevas de un rating.
+create or replace function public._g2_save(p_user uuid, p_key text, p_rd float8, p_vol float8) returns void
+language sql set search_path = public, pg_temp as $$
+  update profiles set g2 = g2 || jsonb_build_object(p_key, jsonb_build_object('rd', round(p_rd::numeric, 2), 'vol', round(p_vol::numeric, 6), 'at', now()))
+   where id = p_user
+$$;
+
+-- ---------------------------------------------------------------- partidas online (normal y 960)
+create or replace function public._finish(p_game uuid, p_result text, p_reason text, p_rated boolean)
+ returns void language plpgsql security definer set search_path to 'public' as $function$
+declare g public.games; pw public.profiles; pb public.profiles; sw numeric; dw int := 0; db int := 0; v_rated boolean;
+        cat text; k text; rw int; rb int; nw int; nb int; sw_ record; sb_ record; nwr record; nbr record;
+begin
+  select * into g from games where id = p_game for update;
+  if g.status <> 'active' then return; end if;
+  v_rated := p_rated and coalesce(array_length(g.sans, 1), 0) >= 2 and g.white is not null and g.black is not null;
+  if v_rated then
+    select * into pw from profiles where id = g.white for update;
+    select * into pb from profiles where id = g.black for update;
+    sw := case p_result when '1-0' then 1 when '0-1' then 0 else 0.5 end;
+    if g.variant = '960' then
+      k := '960'; rw := pw.r_960; rb := pb.r_960; nw := pw.g_960; nb := pb.g_960;
+    else
+      cat := _tc_cat(g.tc); k := cat;
+      rw := case cat when 'bala' then pw.r_bala when 'blitz' then pw.r_blitz when 'rapidas' then pw.r_rapidas else pw.r_corr end;
+      rb := case cat when 'bala' then pb.r_bala when 'blitz' then pb.r_blitz when 'rapidas' then pb.r_rapidas else pb.r_corr end;
+      nw := case cat when 'bala' then pw.g_bala when 'blitz' then pw.g_blitz when 'rapidas' then pw.g_rapidas else pw.g_corr end;
+      nb := case cat when 'bala' then pb.g_bala when 'blitz' then pb.g_blitz when 'rapidas' then pb.g_rapidas else pb.g_corr end;
+    end if;
+    -- ambos cálculos usan el estado previo de los dos jugadores
+    select * into sw_ from _g2_state(pw.g2, k, nw);
+    select * into sb_ from _g2_state(pb.g2, k, nb);
+    select * into nwr from _g2_calc(rw, sw_.rd, sw_.vol, rb, sb_.rd, sw);
+    select * into nbr from _g2_calc(rb, sb_.rd, sb_.vol, rw, sw_.rd, 1 - sw);
+    dw := greatest(100, rw + nwr.delta) - rw;
+    db := greatest(100, rb + nbr.delta) - rb;
+    perform _g2_save(g.white, k, nwr.rd, nwr.vol);
+    perform _g2_save(g.black, k, nbr.rd, nbr.vol);
+    if g.variant = '960' then
+      update profiles set r_960 = r_960 + dw, g_960 = g_960 + 1,
+             w_960 = w_960 + (sw = 1)::int, d_960 = d_960 + (sw = 0.5)::int, l_960 = l_960 + (sw = 0)::int where id = g.white;
+      update profiles set r_960 = r_960 + db, g_960 = g_960 + 1,
+             w_960 = w_960 + (sw = 0)::int, d_960 = d_960 + (sw = 0.5)::int, l_960 = l_960 + (sw = 1)::int where id = g.black;
+    else
+      perform _apply_online(g.white, cat, dw, sw);
+      perform _apply_online(g.black, cat, db, 1 - sw);
+    end if;
+  end if;
+  if g.mode = 'online' and g.base_ms is not null and coalesce(array_length(g.sans, 1), 0) >= 1 then
+    if coalesce(array_length(g.sans, 1), 0) % 2 = 0 then
+      g.white_ms := greatest(0, g.white_ms - (extract(epoch from (now() - g.last_move_at)) * 1000)::int);
+    else
+      g.black_ms := greatest(0, g.black_ms - (extract(epoch from (now() - g.last_move_at)) * 1000)::int);
+    end if;
+  end if;
+  update games set status = 'finished', result = p_result, reason = p_reason, rated = v_rated,
+    white_delta = case when v_rated then dw end, black_delta = case when v_rated then db end,
+    white_ms = g.white_ms, black_ms = g.black_ms,
+    draw_offer = null, ended_at = now(), updated_at = now()
+   where id = p_game;
+end $function$;
+
+-- ---------------------------------------------------------------- contra el bot (RD del bot fija en 60)
+create or replace function public.record_bot_game(p_sans text[], p_result text, p_reason text, p_color text, p_level integer, p_level_elo integer, p_tc text, p_opening_eco text, p_opening_name text, p_pgn text, p_client_id text DEFAULT NULL::text)
+ returns games language plpgsql security definer set search_path to 'public' as $function$
+declare me uuid := _require_me(); p public.profiles; g public.games; score numeric; d int := 0; v_rated boolean;
+        cat text; r int; n int; recent int; lvl_elo int; st record; nr record;
+begin
+  if p_result not in ('1-0', '0-1', '1/2-1/2') or p_color not in ('w', 'b') then raise exception 'Datos inválidos'; end if;
+  -- el ELO del rival se deriva del nivel en el servidor (no se confía en el cliente)
+  lvl_elo := case p_level when 1 then 450 when 2 then 700 when 3 then 950 when 4 then 1150 when 5 then 1350
+                          when 6 then 1600 when 7 then 1900 when 8 then 2200 when 9 then 2600 when 10 then 3000 end;
+  if lvl_elo is null then raise exception 'Nivel inválido'; end if;
+  perform _check_bot_payload(p_sans, p_reason, p_tc, p_opening_eco, p_opening_name, p_pgn, p_client_id, p_level);
+  if p_client_id is not null then
+    select * into g from games where owner = me and client_id = p_client_id;
+    if found then return g; end if;
+  end if;
+  select count(*) into recent from games where owner = me and mode = 'bot' and created_at > now() - interval '1 day';
+  if recent >= 150 then raise exception 'Límite diario de partidas contra el bot alcanzado' using errcode = 'P0001'; end if;
+  cat := _tc_cat(p_tc);
+  select * into p from profiles where id = me for update;
+  r := case cat when 'bala' then p.b_bala when 'blitz' then p.b_blitz when 'rapidas' then p.b_rapidas else p.b_corr end;
+  n := case cat when 'bala' then p.bg_bala when 'blitz' then p.bg_blitz when 'rapidas' then p.bg_rapidas else p.bg_corr end;
+  score := case when p_result = '1/2-1/2' then 0.5 when (p_result = '1-0') = (p_color = 'w') then 1 else 0 end;
+  v_rated := (coalesce(array_length(p_sans, 1), 0) >= 10 or p_reason = 'Jaque mate')
+             and (select count(*) from games where owner = me and mode = 'bot' and rated and created_at > now() - interval '1 day') < 40;
+  if v_rated then
+    select * into st from _g2_state(p.g2, 'b_' || cat, n);
+    select * into nr from _g2_calc(r, st.rd, st.vol, lvl_elo, 60, score);
+    d := greatest(100, r + nr.delta) - r;
+    perform _g2_save(me, 'b_' || cat, nr.rd, nr.vol);
+    update profiles set
+      b_bala    = case when cat = 'bala'    then b_bala + d    else b_bala end,
+      b_blitz   = case when cat = 'blitz'   then b_blitz + d   else b_blitz end,
+      b_rapidas = case when cat = 'rapidas' then b_rapidas + d else b_rapidas end,
+      b_corr    = case when cat = 'corr'    then b_corr + d    else b_corr end,
+      bg_bala = bg_bala + (cat = 'bala')::int, bg_blitz = bg_blitz + (cat = 'blitz')::int,
+      bg_rapidas = bg_rapidas + (cat = 'rapidas')::int, bg_corr = bg_corr + (cat = 'corr')::int,
+      bot_games = bot_games + 1,
+      bot_w = bot_w + (score = 1)::int, bot_d = bot_d + (score = 0.5)::int, bot_l = bot_l + (score = 0)::int
+     where id = me;
+  end if;
+  insert into games (mode, owner, white, black, level, tc, sans, status, result, reason, rated,
+                     white_rating, black_rating, white_delta, black_delta, opening_eco, opening_name, pgn, ended_at, client_id)
+  values ('bot', me, case when p_color = 'w' then me end, case when p_color = 'b' then me end, p_level, p_tc, p_sans,
+          'finished', p_result, p_reason, v_rated,
+          case when p_color = 'w' then r else lvl_elo end,
+          case when p_color = 'b' then r else lvl_elo end,
+          case when p_color = 'w' and v_rated then d end, case when p_color = 'b' and v_rated then d end,
+          p_opening_eco, p_opening_name, p_pgn, now(), p_client_id)
+  returning * into g;
+  return g;
+end $function$;
+
+-- ---------------------------------------------------------------- problemas (RD del problema fija en 80)
+create or replace function public.record_puzzle(p_id text, p_rating integer, p_ok boolean)
+ returns json language plpgsql security definer set search_path to 'public' as $function$
+declare me uuid := _require_me(); p public.profiles; d int := 0; n int; pr int; st record; nr record;
+begin
+  select rating into pr from puzzles where id = p_id;
+  if pr is null then raise exception 'Problema desconocido' using errcode = 'P0001'; end if;
+  select count(*) into n from puzzle_attempts where user_id = me and created_at > now() - interval '1 hour';
+  if n >= 120 then raise exception 'Demasiados problemas seguidos: descansa un rato' using errcode = 'P0001'; end if;
+  select * into p from profiles where id = me for update;
+  if exists (select 1 from puzzle_attempts where user_id = me and puzzle_id = p_id) then
+    return json_build_object('rating', p.pz_r, 'delta', 0, 'first', false);
+  end if;
+  select * into st from _g2_state(p.g2, 'pz', p.pz_g);
+  select * into nr from _g2_calc(p.pz_r, st.rd, st.vol, pr, 80, case when p_ok then 1 else 0 end);
+  d := greatest(100, p.pz_r + nr.delta) - p.pz_r;
+  perform _g2_save(me, 'pz', nr.rd, nr.vol);
+  insert into puzzle_attempts (user_id, puzzle_id, ok, rating_before, delta) values (me, p_id, p_ok, p.pz_r, d);
+  update profiles set pz_r = pz_r + d, pz_g = pz_g + 1, pz_ok = pz_ok + p_ok::int where id = me;
+  return json_build_object('rating', p.pz_r + d, 'delta', d, 'first', true);
+end $function$;
+
+-- las funciones internas no se pueden llamar desde la app
+revoke all on function public._g2_state(jsonb, text, int) from public, anon, authenticated;
+revoke all on function public._g2_calc(int, float8, float8, int, float8, numeric) from public, anon, authenticated;
+revoke all on function public._g2_save(uuid, text, float8, float8) from public, anon, authenticated;

@@ -833,3 +833,15 @@ details.credits summary { cursor: pointer; padding: 10px 0; min-height: 44px; di
 .notif .notxt { font-size: 15px; line-height: 1.35; }
 .notif.unread { box-shadow: inset 3px 0 0 var(--accent); padding-left: 12px; }
 .notif.unread .notxt { font-weight: 700; }
+
+/* revisión de la partida en palabras */
+.ana-review { margin-top: 8px; padding: 12px; background: var(--surface); border-radius: 10px; font-size: 13.5px; line-height: 1.5; text-align: left; }
+.ana-review h3 { margin: 0 0 6px; font-size: 15px; }
+.ana-review p { margin: 0; }
+.ana-review .moments { list-style: none; margin: 10px 0 0; padding: 0; display: grid; gap: 6px; }
+.ana-review .moments li { padding: 8px 10px; background: var(--surface2); border-left: 3px solid var(--muted); border-radius: 6px; cursor: pointer; }
+.ana-review .moments li.blunder { border-left-color: #f06b66; }
+.ana-review .moments li.mistake { border-left-color: #f0a24c; }
+.ana-review .moments li.missed { border-left-color: #e5d36b; }
+.ana-review .moments li.good { border-left-color: var(--good); }
+.ana-info .why { margin-top: 4px; font-size: 13px; line-height: 1.45; text-align: left; }

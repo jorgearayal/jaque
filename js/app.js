@@ -2,6 +2,7 @@ import { Chess } from '../vendor/chess.js';
 import { Chessground } from '../vendor/chessground.min.js';
 import { Engine, LEVELS, configureLevel, botMove } from './engine.js';
 import { analyzeGame, uciToSan, fmtEval, winPct } from './analysis.js';
+import { buildReview } from './review.js';
 import { classify } from './openings.js';
 import { loadBook, esName as bookEs, linesFor, bookMove, mainLine } from './book.js';
 import { cloud, initCloud, loggedIn, signInGoogle, sendEmailCode, verifyEmailCode, signOut, rpc, callFn, deleteAccount, pushSupported, pushState, enablePush, disablePush, notify, refreshProfile, syncTime, serverToLocal, watchGame, watchChat, watchInbox, onAuthChange, fetchNews, notifyComm } from './cloud.js';
@@ -186,6 +187,16 @@ function ratings() {
   return { bot, online: {} };
 }
 
+// Glicko-2: un rating es provisorio mientras su desviación (RD) sea mayor que 110, como en Lichess.
+// Sin cuenta (o sin RD guardada todavía) se usa la regla anterior: menos de 10 partidas.
+const PROV_TIP = '<i title="Provisorio: el sistema aún no está seguro de tu nivel">?</i>';
+function provisional(key, games) {
+  const e = loggedIn() && cloud.profile && cloud.profile.g2 && cloud.profile.g2[key];
+  if (!e) return (games || 0) < 10;
+  const days = Math.max(0, (Date.now() - Date.parse(e.at)) / 864e5);
+  return Math.min(350, Math.sqrt(e.rd * e.rd + 164 * days)) > 110;
+}
+
 // ================================================================ inicio
 function renderChips() {
   const r = ratings();
@@ -349,7 +360,7 @@ function statBody(s, extra = '', showBest = true) {
 
 function stat960(p) {
   const g = p.g_960 || 0;
-  return `<div class="stat wide"><div class="muted small">Chess960 online</div><div class="big">${p.r_960 ?? 1200}${g < 10 ? '<i title="Provisional: menos de 10 partidas">?</i>' : ''}</div>
+  return `<div class="stat wide"><div class="muted small">Chess960 online</div><div class="big">${p.r_960 ?? 1200}${provisional('960', g) ? PROV_TIP : ''}</div>
     <div class="small muted">${g ? `${g} partida${g === 1 ? "" : "s"} · ${p.w_960} G · ${p.d_960} T · ${p.l_960} P` : 'Aún sin partidas: desafía a un amigo a Chess960'}</div></div>`;
 }
 async function renderStats(refetch = true) {
@@ -358,7 +369,7 @@ async function renderStats(refetch = true) {
   const r = ratings();
   const logged = loggedIn() && r.online.blitz;
   const rows = logged ? (STATS || []) : localStats();
-  const prov = (c, pool = r.online) => (pool[c].g < 10 ? '<i title="Provisional: menos de 10 partidas">?</i>' : '');
+  const prov = (c, pool = r.online) => (provisional(pool === r.bot ? 'b_' + c : c, pool[c].g) ? PROV_TIP : '');
   const ratingHead = (pool, kind) => (cat === 'all'
     ? `<div class="catr">${CATS.map((c) => `<div><span>${catShort(c.id)}</span><b>${pool[c.id].r}${prov(c.id, pool)}</b>${trendTag(catTrend(kind, c.id))}</div>`).join('')}</div>`
     : `<div class="big">${pool[cat].r}${prov(cat, pool)}${trendTag(catTrend(kind, cat))}</div>`);
@@ -377,7 +388,7 @@ async function renderStats(refetch = true) {
     <div class="stat wide"><div class="muted small">Contra el computador</div>${bot}</div>
     ${logged && cloud.profile ? stat960(cloud.profile) : ''}
 `;
-  if (el.querySelector('.stat i[title^="Provisional"]')) el.insertAdjacentHTML('beforeend', '<p class="provnote"><i>?</i> Rating provisorio: se ajusta más rápido hasta que juegues 10 partidas en ese ritmo.</p>');
+  if (el.querySelector('.stat i[title^="Provisorio"]')) el.insertAdjacentHTML('beforeend', '<p class="provnote"><i>?</i> Rating provisorio: todavía se mueve harto con cada partida. Se estabiliza a medida que juegas en ese ritmo, y vuelve a moverse más si pasas mucho tiempo sin jugar.</p>');
   bindSeg($('#statCat'), cat, (v) => { state.lastSetup.statCat = v; save(); renderStats(false); });
 
   if (refetch && logged) {
@@ -2003,7 +2014,7 @@ function drawPzMenu(list) {
   $('#puzzlesBody').innerHTML = `<div id="pzMenu">
     <h2>Problemas</h2>
     <div class="pzstats">
-      <div><b>${r}${g < 10 ? '<i>?</i>' : ''}</b><span>rating</span></div>
+      <div><b>${r}${provisional('pz', g) ? '<i>?</i>' : ''}</b><span>rating</span></div>
       <div><b class="streakn">${ico('flame')} ${streak}</b><span>${streak === 1 ? 'día seguido' : 'días seguidos'}</span></div>
       <div><b>${Math.max(state.pz.bestRun || 0, cloud.profile?.pz_best_run || 0)}</b><span>mejor racha</span></div>
     </div>
@@ -3416,6 +3427,7 @@ function openAnalysis(rec, from) {
   renderAnaMoves();
   gotoPly(A.ply);
   $('#anaSummary').innerHTML = '';
+  $('#anaReview').innerHTML = ''; $('#anaReview').classList.add('hidden');
   $('#evalGraph').innerHTML = '';
   if (rec.famous && !rec.analysis && state.famAna && state.famAna[rec.id]) rec.analysis = state.famAna[rec.id];
   if (rec.analysis) { A.data = rec.analysis; afterAnalysis(); return; }
@@ -3465,7 +3477,19 @@ async function runAnalysis() {
   } catch (e) { console.error(e); toast('No se pudo analizar: ' + errMsg(e)); }
   finally { $('#anaProgress').classList.add('hidden'); }
 }
-function afterAnalysis() { renderAnaMoves(); renderGraph(); renderSummary(); gotoPly(A.ply); }
+function afterAnalysis() { renderAnaMoves(); renderGraph(); renderSummary(); renderReview(); gotoPly(A.ply); }
+// revisión en palabras: resumen y momentos clave (se pueden tocar para ir a la jugada)
+function renderReview() {
+  const el = $('#anaReview');
+  let r = null;
+  try { r = buildReview(A.rec, A.data, fig); } catch (e) { console.error(e); }
+  A.review = r;
+  if (!r) { el.classList.add('hidden'); el.innerHTML = ''; return; }
+  el.classList.remove('hidden');
+  el.innerHTML = `<h3>Revisión de la partida</h3><p>${r.summary.join(' ')}</p>
+    ${r.moments.length ? `<ul class="moments">${r.moments.map((m) => `<li class="${m.kind}" data-ply="${m.ply}">${m.text}</li>`).join('')}</ul>` : ''}`;
+  el.onclick = (e) => { const li = e.target.closest('li[data-ply]'); if (li) gotoPly(+li.dataset.ply); };
+}
 function renderSummary() {
   const s = A.data.summary, rec = A.rec;
   const names = rec.names || { w: rec.myColor === 'w' ? myName() : rec.opp.name, b: rec.myColor === 'b' ? myName() : rec.opp.name };
@@ -3515,13 +3539,14 @@ function gotoPly(ply) {
     setEvalBar(ev);
     if (ply > 0) {
       const m = A.data.moves[ply - 1];
-      const prev = new Chess(); for (let i = 0; i < ply - 1; i++) prev.move(sans[i]);
+      const prev = new Chess(A.rec.startFen || undefined); for (let i = 0; i < ply - 1; i++) prev.move(sans[i]);
       const num = Math.ceil(ply / 2) + (ply % 2 ? '.' : '...');
       const tag = m.cls ? `<span class="tag ${m.cls}">${{ blunder: 'Error grave', mistake: 'Error', inaccuracy: 'Imprecisión' }[m.cls]}</span>`
         : m.isBest ? '<span class="tag best">Mejor jugada</span>' : '<span class="muted">Buena</span>';
       info = `<b>${num} ${fig(sans[ply - 1])}</b> · ${tag} · ${fmtEval(ev.cpW, ev.mate)}`;
       if (m.cls && m.best) {
-        info += `<br><span class="muted">Mejor era</span> <b>${fig(uciToSan(prev.fen(), m.best))}</b>`;
+        const why = A.review && A.review.byPly[ply];
+        info += why ? `<div class="why">${why}</div>` : `<br><span class="muted">Mejor era</span> <b>${fig(uciToSan(prev.fen(), m.best))}</b>`;
         shapes.push({ orig: m.best.slice(0, 2), dest: m.best.slice(2, 4), brush: 'green' });
         shapes.push({ orig: last.from, dest: last.to, brush: 'red' });
       }
