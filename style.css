@@ -909,3 +909,12 @@ table.rank tr[data-user], [data-user].grow { cursor: pointer; }
 .usrow img, .usrow .avatar { width: 32px; height: 32px; border-radius: 50%; object-fit: cover; flex: 0 0 auto; font-size: 14px; }
 .usrow .grow { flex: 1; min-width: 0; display: grid; }
 .usnone { padding: 10px 12px; }
+
+/* emojis en mensajes */
+.emobtn { min-width: 44px; min-height: 44px; padding: 0; font-size: 22px; flex: 0 0 auto; }
+.dmemoji { max-height: 210px; overflow-y: auto; background: var(--surface); border: 1px solid var(--surface2); border-radius: 12px; padding: 6px 8px; margin-top: 6px; }
+.dmemoji .emg { font-size: 11px; color: var(--muted); margin: 6px 2px 2px; }
+.dmemoji .emrow { display: grid; grid-template-columns: repeat(auto-fill, minmax(40px, 1fr)); }
+.dmemoji button { background: none; border: 0; font-size: 24px; height: 44px; border-radius: 8px; cursor: pointer; }
+.dmemoji button:hover, .dmemoji button:focus-visible { background: var(--surface2); }
+.chatopts { flex-wrap: wrap; }

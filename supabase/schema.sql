@@ -3403,3 +3403,22 @@ begin
 end $$;
 revoke all on function public.search_users(text, int) from public, anon;
 grant execute on function public.search_users(text, int) to authenticated;
+
+-- ================================================================ chat de partida: más reacciones con emojis (dic-2026)
+create or replace function public.send_chat(p_game uuid, p_text text)
+ returns void language plpgsql security definer set search_path to 'public' as $function$
+declare me uuid := _require_me(); g public.games; other uuid; n int; t text := btrim(p_text);
+begin
+  select * into g from games where id = p_game;
+  if not found or me not in (g.white, g.black) then raise exception 'Partida no encontrada'; end if;
+  if t is null or length(t) = 0 or length(t) > 80 then raise exception 'Mensaje inválido'; end if;
+  other := case when me = g.white then g.black else g.white end;
+  if _blocked(me, other) then raise exception 'No puedes enviar mensajes a este usuario' using errcode = 'P0001'; end if;
+  if t not in ('👍', '😮', '😅', '🔥', '🤝', '😂', '😱', '👏', '🙏', '😎', '🤔', '😬', '👋', '♟️', '¡Buena!', 'Gracias', 'Buena partida', 'Uf…', 'Revancha?')
+     and not _is_friend(me, other) then
+    raise exception 'Con rivales que no son tus amigos solo puedes usar reacciones' using errcode = 'P0001';
+  end if;
+  select count(*) into n from game_chat where user_id = me and created_at > now() - interval '1 minute';
+  if n >= 12 then raise exception 'Vas muy rápido: espera un poco' using errcode = 'P0001'; end if;
+  insert into game_chat (game_id, user_id, text) values (p_game, me, t);
+end $function$;

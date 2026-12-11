@@ -135,7 +135,8 @@
     <div class="tab" id="tab-dm" data-parent="friends">
       <div class="dmhead"><button class="btn ghost small back" id="dmBack">‹ Mensajes</button><b id="dmName" data-user=""></b></div>
       <div class="dmlist" id="dmList" aria-live="polite"></div>
-      <div class="dmcompose" id="dmCompose"><textarea id="dmIn" rows="1" maxlength="1000" placeholder="Escribe un mensaje" aria-label="Mensaje"></textarea><button class="btn primary" id="dmSend">Enviar</button></div>
+      <div class="dmemoji hidden" id="dmEmoji" role="dialog" aria-label="Emojis"></div>
+      <div class="dmcompose" id="dmCompose"><button class="btn ghost emobtn" id="dmEmojiBtn" type="button" aria-label="Emojis" aria-expanded="false" aria-controls="dmEmoji">😊</button><textarea id="dmIn" rows="1" maxlength="1000" placeholder="Escribe un mensaje" aria-label="Mensaje"></textarea><button class="btn primary" id="dmSend">Enviar</button></div>
       <p class="muted small hidden" id="dmLocked">Solo puedes escribirles a tus amigos. Puedes leer lo que ya conversaron.</p>
     </div>
     <div class="tab" id="tab-user" data-parent="friends"><button class="btn ghost small back" id="userBack">‹ Volver</button><div id="userBody"></div></div>

@@ -1062,7 +1062,8 @@ async function openOnlineGame(id) {
 }
 
 // ---------------------------------------------------------------- chat en la partida
-const REACTIONS = ['👍', '😮', '😅', '🔥', '🤝', '¡Buena!', 'Gracias', 'Buena partida', 'Uf…', 'Revancha?'];
+// deben coincidir con la lista del servidor (send_chat): son las únicas permitidas con rivales que no son amigos
+const REACTIONS = ['👍', '😮', '😅', '🔥', '🤝', '😂', '😱', '👏', '🙏', '😎', '🤔', '😬', '👋', '♟️', '¡Buena!', 'Gracias', 'Buena partida', 'Uf…', 'Revancha?'];
 function startChat(row, oppId) {
   const bar = $('#chatBar');
   const isFriend = FRIENDS.some((f) => f.id === oppId && f.status === 'accepted');
@@ -3576,7 +3577,7 @@ async function sendDm() {
   dmBusy = true; $('#dmSend').disabled = true;
   try {
     const r = await rpc('dm_send', { p_to: DM.other, p_body: text });
-    inp.value = ''; inp.style.height = '';
+    inp.value = ''; inp.style.height = ''; $('#dmEmoji').classList.add('hidden');
     addDmMsgs([r], true);
     notify('dm', { id: r.id });
     refreshDMs();
@@ -3586,6 +3587,28 @@ async function sendDm() {
     if (/amigos|bloque|no puedes/i.test(msg)) { DM.canSend = false; dmComposer(); }
   } finally { dmBusy = false; $('#dmSend').disabled = false; inp.focus(); }
 }
+// selector de emojis para los mensajes directos
+const DM_EMOJIS = [
+  ['Caras', '😀 😁 😂 🤣 😅 😊 😉 😍 😘 😎 🤓 🤔 😏 😬 😮 😱 😢 😭 😡 🤯 🥳 😴 🙄 🤐'],
+  ['Gestos', '👍 👎 👏 🙌 🙏 🤝 👋 💪 ✌️ 🤞 👌 🫡 ❤️ 💔 🔥 ✨ 💯 ⚡'],
+  ['Ajedrez', '♟️ ♞ ♝ ♜ ♛ ♚ 👑 🏆 🥇 🥈 🥉 ⏱️ 🧠 🎯 ⚔️ 🛡️ 🪤 🐢 🚀'],
+  ['Otros', '☕ 🍕 🍻 🎉 🎂 🇨🇱 ⚽ 📚 💤 ✅ ❌ ❓ ❗ 👀'],
+];
+$('#dmEmojiBtn').onclick = () => {
+  const el = $('#dmEmoji');
+  if (!el.innerHTML) el.innerHTML = DM_EMOJIS.map(([g, s]) => `<div class="emg">${g}</div><div class="emrow">${s.split(' ').map((e) => `<button type="button" data-emo="${e}" aria-label="${e}">${e}</button>`).join('')}</div>`).join('');
+  el.classList.toggle('hidden');
+  $('#dmEmojiBtn').setAttribute('aria-expanded', String(!el.classList.contains('hidden')));
+};
+$('#dmEmoji').addEventListener('click', (e) => {
+  const b = e.target.closest('[data-emo]'); if (!b) return;
+  const inp = $('#dmIn'), s = inp.selectionStart ?? inp.value.length, en = inp.selectionEnd ?? s;
+  if (inp.value.length + b.dataset.emo.length > 1000) return;
+  inp.value = inp.value.slice(0, s) + b.dataset.emo + inp.value.slice(en);
+  const pos = s + b.dataset.emo.length;
+  inp.setSelectionRange(pos, pos);
+  inp.dispatchEvent(new Event('input'));
+});
 $('#dmSend').onclick = sendDm;
 $('#dmIn').addEventListener('keydown', (e) => {
   if (e.key === 'Enter' && !e.shiftKey && !e.isComposing && matchMedia('(pointer: fine)').matches) { e.preventDefault(); sendDm(); }
@@ -3689,7 +3712,7 @@ async function syncExt(force = false) {
   if (!loggedIn() || (!force && Date.now() - EXT_SYNCED < 60000)) return false;
   EXT_SYNCED = Date.now();
   let rows;
-  try { rows = await rpc('ext_list'); } catch { return false; }
+  try { rows = (await rpc('ext_list')) || []; } catch { return false; }
   const cloudIds = new Set(rows.map((g) => g.id));
   const have = new Map(EXT.games.map((g) => [g.id, g]));
   let added = 0;
