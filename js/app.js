@@ -4488,6 +4488,7 @@ async function applyStartLevel(key) {
 function maybeOnboard() {
   if (state.onboarded || hasPlayed() || localStorage.getItem('jaque.pendingInv')) { if (!state.onboarded && hasPlayed()) { state.onboarded = 1; save(); } return; }
   openSheet(`<div class="onb"><div class="onbhi">♟️</div><h2>¡Bienvenido a AndesChess!</h2>
+    <p>Juega, aprende de tus propios errores y desafía a tus amigos. Gratis y sin anuncios.</p>
     <p class="muted">Para empezar a tu medida: ¿cómo juegas?</p>
     ${Object.entries(START_LEVELS).map(([k, L]) => `<button class="onbopt" data-lv="${k}"><b>${L.t}</b><span>${L.s}</span></button>`).join('')}
     <button class="linkbtn" data-close>Saltar</button></div>`, (box) => {
@@ -4654,9 +4655,38 @@ async function acceptInvite(code) {
 }
 
 // ---------------------------------------------------------------- métricas (solo administradores)
+// visitas anónimas: un identificador al azar por navegador (no es la cuenta ni la IP), una vez al día
+function logVisit() {
+  if (!cloud.enabled || navigator.doNotTrack === '1' || navigator.globalPrivacyControl) return;
+  try {
+    const day = todayKey();
+    if (localStorage.getItem('jaque.vday') === day) return;
+    let vid = localStorage.getItem('jaque.vid'); const first = !vid;
+    if (!vid) { vid = crypto.randomUUID(); localStorage.setItem('jaque.vid', vid); }
+    let ref = null;
+    try { const h = document.referrer ? new URL(document.referrer).hostname : ''; if (h && h !== location.hostname) ref = h; } catch {}
+    const ps = new URLSearchParams(location.search);
+    if (!ref && ps.get('ref')) ref = ps.get('ref').slice(0, 40);
+    rpc('log_visit', { p_vid: vid, p_first: first, p_ref: ref, p_mobile: matchMedia('(pointer:coarse)').matches, p_pwa: matchMedia('(display-mode: standalone)').matches || navigator.standalone === true })
+      .then(() => localStorage.setItem('jaque.vday', day)).catch(() => {});
+  } catch {}
+}
 async function openFunnel() {
-  let f;
-  try { f = await rpc('admin_funnel', { p_days: 30 }); } catch (e) { toast(errMsg(e)); return; }
+  let f, v = null;
+  try { [f, v] = await Promise.all([rpc('admin_funnel', { p_days: 30 }), rpc('admin_visits', { p_days: 30 }).catch(() => null)]); } catch (e) { toast(errMsg(e)); return; }
+  const rt = (x) => (x && x.base ? `${Math.round((x.back / x.base) * 100)}% <span class="muted">(${x.back} de ${x.base})</span>` : '<span class="muted">aún sin datos</span>');
+  const vis = v ? `<div class="list-title">Visitas · últimos 30 días</div>
+    <table class="funnel"><tr><td>Visitantes distintos</td><td><b>${v.visitors}</b></td><td class="muted">hoy ${v.today}</td></tr>
+      <tr><td>Primera visita</td><td><b>${v.new_visitors}</b></td><td></td></tr>
+      <tr><td>Desde el teléfono</td><td><b>${v.mobile_pct ?? '–'}%</b></td><td class="muted">app instalada ${v.pwa_pct ?? '–'}%</td></tr>
+      <tr><td>Volvieron en 7 días (visitantes)</td><td colspan="2">${rt(v.v_ret7)}</td></tr>
+      <tr><td>Volvieron entre el día 8 y 30</td><td colspan="2">${rt(v.v_ret30)}</td></tr>
+      <tr><td>Cuentas activas 7 / 30 días</td><td colspan="2"><b>${v.active7}</b> / <b>${v.active30}</b></td></tr>
+      <tr><td>Cuentas que volvieron en 7 días</td><td colspan="2">${rt(v.u_ret7)}</td></tr>
+      <tr><td>Cuentas que volvieron entre el día 8 y 30</td><td colspan="2">${rt(v.u_ret30)}</td></tr></table>
+    ${v.refs.length ? `<div class="small muted">Llegaron desde: ${v.refs.map((r) => `${esc(r.ref)} (${r.n})`).join(' · ')}</div>` : ''}
+    <table class="funnel"><tr><th>Día</th><th>Visitantes</th><th>Nuevos</th><th>Con cuenta</th></tr>
+      ${v.by_day.map((d) => `<tr><td>${new Date(d.day + 'T12:00').toLocaleDateString('es-CL', { day: 'numeric', month: 'short' })}</td><td>${d.n}</td><td>${d.nw}</td><td>${d.lg}</td></tr>`).join('')}</table>` : '';
   const pct = (n) => (f.users ? Math.round((n / f.users) * 100) + '%' : '–');
   const r = (t, n, p = true) => `<tr><td>${t}</td><td><b>${n}</b></td><td class="muted">${p ? pct(n) : ''}</td></tr>`;
   openSheet(`<div class="sheethead"><b>Embudo · últimos 30 días</b><button class="btn ghost small" data-close aria-label="Cerrar">✕</button></div>
@@ -4667,13 +4697,15 @@ async function openFunnel() {
     <div class="list-title">Por día de registro</div>
     <table class="funnel"><tr><th>Día</th><th>Nuevas</th><th>Jugaron</th><th>Volvieron</th><th>Semana</th></tr>
       ${f.by_day.map((d) => `<tr><td>${new Date(d.d0 + 'T12:00').toLocaleDateString('es-CL', { day: 'numeric', month: 'short' })}</td><td>${d.n}</td><td>${d.game0}</td><td>${d.d1}</td><td>${d.d7}</td></tr>`).join('')}</table>
-    <p class="small muted">"Volvieron" cuenta a quienes abrieron la app con su cuenta. Los días activos se registran desde el 11 de diciembre de 2026.</p>`);
+    ${vis}
+    <p class="small muted">"Volvieron" cuenta a quienes abrieron la app con su cuenta. Los días activos se registran desde el 11 de diciembre de 2026; las visitas, desde el 11 de diciembre de 2026 (no se cuentan navegadores con «No rastrear»).</p>`);
 }
 
 // ================================================================ arranque
 async function boot() {
   renderHome();
   await initCloud();
+  setTimeout(logVisit, 1500);
   onAuthChange(async () => {
     if (loggedIn()) {
       await refreshProfile().catch(() => {}); syncTime(); startInbox();

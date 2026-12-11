@@ -3945,3 +3945,77 @@ end $$;
 revoke all on function public._reports_cleanup() from public, anon, authenticated;
 drop trigger if exists reports_cleanup on public.profiles;
 create trigger reports_cleanup after delete on public.profiles for each row execute function public._reports_cleanup();
+-- ================================================================ visitas anónimas y retención (dic-2026)
+-- Cada navegador genera un identificador al azar (no es la cuenta ni la IP) y avisa una vez al día que abrió
+-- la app. Solo se guarda el día, ese identificador, si es su primera visita, desde qué sitio llegó (solo el
+-- dominio), si es teléfono o computador y si abrió la app instalada. Sirve para contar visitas y retención.
+create table if not exists public.visits (
+  day date not null,
+  vid uuid not null,
+  first boolean not null default false,
+  ref text check (ref is null or length(ref) <= 80),
+  mobile boolean,
+  pwa boolean,
+  logged boolean not null default false,
+  primary key (day, vid)
+);
+create index if not exists visits_vid on public.visits (vid);
+alter table public.visits enable row level security;
+revoke all on public.visits from anon, authenticated;
+
+create or replace function public.log_visit(p_vid uuid, p_first boolean default false, p_ref text default null, p_mobile boolean default null, p_pwa boolean default null)
+returns void language plpgsql security definer set search_path = public as $$
+declare d date := (now() at time zone 'America/Santiago')::date;
+begin
+  if p_vid is null then return; end if;
+  -- tope de seguridad: no más de 20.000 filas por día
+  if (select count(*) from visits where day = d) >= 20000 then return; end if;
+  insert into visits (day, vid, first, ref, mobile, pwa, logged)
+  values (d, p_vid, coalesce(p_first, false), nullif(left(lower(regexp_replace(coalesce(p_ref, ''), '^www\.', '')), 80), ''), p_mobile, p_pwa, auth.uid() is not null)
+  on conflict (day, vid) do update set logged = visits.logged or excluded.logged;
+end $$;
+revoke all on function public.log_visit(uuid, boolean, text, boolean, boolean) from public;
+grant execute on function public.log_visit(uuid, boolean, text, boolean, boolean) to anon, authenticated;
+
+-- visitas y retención para administradores
+create or replace function public.admin_visits(p_days int default 30) returns json
+language plpgsql stable security definer set search_path = public as $$
+declare me uuid := _require_me(); n int := greatest(1, least(coalesce(p_days, 30), 365)); today date := (now() at time zone 'America/Santiago')::date;
+begin
+  if not coalesce((select is_admin from profiles where id = me), false) then raise exception 'Solo administradores' using errcode = 'P0001'; end if;
+  return json_build_object(
+    'visitors', (select count(distinct vid) from visits where day > today - n),
+    'new_visitors', (select count(*) from visits where day > today - n and first),
+    'today', (select count(*) from visits where day = today),
+    'mobile_pct', (select round(100.0 * count(*) filter (where mobile) / nullif(count(*), 0)) from visits where day > today - n),
+    'pwa_pct', (select round(100.0 * count(*) filter (where pwa) / nullif(count(*), 0)) from visits where day > today - n),
+    'by_day', (select coalesce(json_agg(x order by x.day desc), '[]'::json) from (
+        select day, count(*) n, count(*) filter (where first) nw, count(*) filter (where logged) lg from visits where day > today - least(n, 14) group by day) x),
+    'refs', (select coalesce(json_agg(x order by x.n desc), '[]'::json) from (
+        select ref, count(*) n from visits where day > today - n and first and ref is not null group by ref order by count(*) desc limit 8) x),
+    -- retención de visitantes nuevos: volvieron entre el día 1 y 7, y entre el 8 y 30
+    'v_ret7', (select json_build_object('base', count(*), 'back', count(*) filter (where exists (select 1 from visits w where w.vid = v.vid and w.day between v.day + 1 and v.day + 7)))
+                from visits v where v.first and v.day between today - n and today - 7),
+    'v_ret30', (select json_build_object('base', count(*), 'back', count(*) filter (where exists (select 1 from visits w where w.vid = v.vid and w.day between v.day + 8 and v.day + 30)))
+                from visits v where v.first and v.day between today - greatest(n, 60) and today - 30),
+    -- retención de cuentas: días activos con cuenta (desde el 11-12-2026)
+    'u_ret7', (select json_build_object('base', count(*), 'back', count(*) filter (where exists (select 1 from user_days x where x.user_id = p.id and x.day between (p.created_at at time zone 'America/Santiago')::date + 1 and (p.created_at at time zone 'America/Santiago')::date + 7)))
+                from profiles p where (p.created_at at time zone 'America/Santiago')::date between greatest(today - 90, date '2026-12-11') and today - 7),
+    'u_ret30', (select json_build_object('base', count(*), 'back', count(*) filter (where exists (select 1 from user_days x where x.user_id = p.id and x.day between (p.created_at at time zone 'America/Santiago')::date + 8 and (p.created_at at time zone 'America/Santiago')::date + 30)))
+                from profiles p where (p.created_at at time zone 'America/Santiago')::date between greatest(today - 120, date '2026-12-11') and today - 30),
+    'active7', (select count(distinct user_id) from user_days where day > today - 7),
+    'active30', (select count(distinct user_id) from user_days where day > today - 30)
+  );
+end $$;
+revoke all on function public.admin_visits(int) from public, anon;
+grant execute on function public.admin_visits(int) to authenticated;
+
+-- limpieza: visitas de más de 400 días
+create or replace function public._visits_cleanup() returns void language sql security definer set search_path = public as $$
+  delete from visits where day < (now() at time zone 'America/Santiago')::date - 400;
+$$;
+revoke all on function public._visits_cleanup() from public, anon, authenticated;
+do $$ begin
+  perform cron.unschedule(jobid) from cron.job where jobname = 'jaque-visitas-limpieza';
+  perform cron.schedule('jaque-visitas-limpieza', '41 7 * * 1', 'select public._visits_cleanup()');
+end $$;
