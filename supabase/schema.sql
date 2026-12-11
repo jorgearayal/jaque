@@ -3328,3 +3328,53 @@ revoke all on function public.next_puzzles(int, int, text, text[]) from public;
 revoke all on function public.daily_puzzle() from public;
 grant execute on function public.next_puzzles(int, int, text, text[]) to anon, authenticated;
 grant execute on function public.daily_puzzle() to anon, authenticated;
+
+-- ================================================================ partidas importadas en la cuenta (dic-2026)
+-- Antes las importadas de chess.com/Lichess quedaban solo en el navegador (en iPhone, Safari y la app instalada
+-- no comparten almacenamiento). Ahora, con cuenta, se guardan también aquí. Solo las ve su dueño; máximo 600.
+create table if not exists public.ext_games (
+  user_id uuid not null references public.profiles(id) on delete cascade,
+  id text not null,
+  src text not null,
+  played_at timestamptz not null,
+  data jsonb not null,
+  updated_at timestamptz not null default now(),
+  primary key (user_id, id)
+);
+create index if not exists ext_games_user_date on public.ext_games (user_id, played_at desc);
+alter table public.ext_games enable row level security;
+grant select, insert, update, delete on public.ext_games to service_role;
+
+create or replace function public.ext_save(p_games jsonb) returns int
+language plpgsql security definer set search_path = public as $$
+declare me uuid := _require_me(); n int;
+begin
+  if jsonb_typeof(p_games) <> 'array' or jsonb_array_length(p_games) > 200 then raise exception 'Datos inválidos' using errcode = 'P0001'; end if;
+  insert into ext_games (user_id, id, src, played_at, data)
+  select me, left(e->>'id', 80), left(coalesce(e->>'src', '?'), 20), to_timestamp(coalesce((e->>'date')::bigint, 0) / 1000.0), e
+    from jsonb_array_elements(p_games) e
+   where e->>'id' ~ '^(cc|li):' and length(e::text) <= 30000 and jsonb_typeof(e->'sans') = 'array'
+  on conflict (user_id, id) do update set data = excluded.data, updated_at = now();
+  get diagnostics n = row_count;
+  delete from ext_games where user_id = me and id in (
+    select id from ext_games where user_id = me order by played_at desc offset 600);
+  return n;
+end $$;
+
+create or replace function public.ext_list() returns jsonb
+language sql stable security definer set search_path = public as $$
+  select coalesce(jsonb_agg(data order by played_at desc), '[]'::jsonb)
+    from (select data, played_at from ext_games where user_id = auth.uid() order by played_at desc limit 600) x
+$$;
+
+create or replace function public.ext_clear() returns void
+language sql security definer set search_path = public as $$
+  delete from ext_games where user_id = auth.uid()
+$$;
+
+do $$ declare f text; begin
+  foreach f in array array['public.ext_save(jsonb)', 'public.ext_list()', 'public.ext_clear()'] loop
+    execute format('revoke all on function %s from public, anon', f);
+    execute format('grant execute on function %s to authenticated', f);
+  end loop;
+end $$;

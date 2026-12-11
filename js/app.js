@@ -3618,14 +3618,48 @@ let HISTORY = null;
 function resultCode(g) { return g.myScore === 1 ? 'W' : g.myScore === 0 ? 'L' : 'D'; }
 
 // ---------- Importar partidas de chess.com / Lichess ----------
+// Guarda las importadas en este navegador. Devuelve false si el navegador no dejó guardar (sin espacio).
 function saveExt() {
   EXT.games.sort((a, b) => b.date - a.date);
   if (EXT.games.length > EXT_MAX) EXT.games.length = EXT_MAX;
-  try { localStorage.setItem('jaque.ext', JSON.stringify(EXT)); }
+  try { localStorage.setItem('jaque.ext', JSON.stringify(EXT)); return true; }
   catch { // sin espacio: soltar los análisis más antiguos y reintentar
     EXT.games.slice(EXT.games.length >> 1).forEach((g) => { delete g.analysis; });
-    setSession('ext', EXT);
+    try { localStorage.setItem('jaque.ext', JSON.stringify(EXT)); return true; } catch { return false; }
   }
+}
+// Con cuenta, las importadas también se guardan en la nube: así aparecen en cualquier dispositivo
+// (en iPhone, Safari y la app instalada no comparten lo guardado en el teléfono).
+const extForCloud = (g) => { const { pgn, ...rest } = g; return rest; };
+async function extUpload(games, log) {
+  if (!loggedIn() || !games.length) return true;
+  try {
+    for (let i = 0; i < games.length; i += 100) {
+      log && log(`Guardando en tu cuenta… ${Math.min(i + 100, games.length)} de ${games.length}`);
+      await rpc('ext_save', { p_games: games.slice(i, i + 100).map(extForCloud) });
+    }
+    return true;
+  } catch (e) { console.warn(e); return false; }
+}
+let EXT_SYNCED = 0;
+async function syncExt(force = false) {
+  if (!loggedIn() || (!force && Date.now() - EXT_SYNCED < 60000)) return false;
+  EXT_SYNCED = Date.now();
+  let rows;
+  try { rows = await rpc('ext_list'); } catch { return false; }
+  const cloudIds = new Set(rows.map((g) => g.id));
+  const have = new Map(EXT.games.map((g) => [g.id, g]));
+  let added = 0;
+  for (const g of rows) {
+    const mine = have.get(g.id);
+    if (mine) { if (!mine.analysis && g.analysis) { mine.analysis = g.analysis; mine.acc = g.acc; } continue; }
+    g.pgn = buildPgn(g); EXT.games.push(g); added++;
+  }
+  // las que estaban solo en este teléfono (importadas antes de existir la copia en la cuenta) se suben
+  const onlyHere = EXT.games.filter((g) => !cloudIds.has(g.id));
+  if (onlyHere.length) extUpload(onlyHere);
+  if (added) { if (!EXT.at) EXT.at = Date.now(); saveExt(); }
+  return added > 0;
 }
 function openImport() {
   const months = state.lastSetup.extMonths || 3;
@@ -3664,15 +3698,20 @@ function openImport() {
         if (nuevas % 50 === 0) { log(`Ordenando aperturas… ${nuevas}`); await new Promise((r) => setTimeout(r)); }
       }
       EXT.cc = cc; EXT.li = li; EXT.at = Date.now();
-      saveExt();
+      const savedHere = saveExt();
+      const fresh = EXT.games.filter((g) => !have.has(g.id));
+      const savedCloud = await extUpload(fresh, log);
       btn.disabled = false;
-      log([nuevas ? `${nuevas} partidas nuevas importadas.` : found.length ? 'No había partidas nuevas.' : 'No encontré partidas en ese período.', ...errs].join(' '));
+      const where = loggedIn() ? (savedCloud ? ' Quedaron guardadas en tu cuenta: las verás en Yo → Historial desde cualquier dispositivo.' : ' No pude guardarlas en tu cuenta; vuelve a tocar Actualizar con conexión.')
+        : savedHere ? ' Están en Yo → Historial de este navegador.' : '';
+      const warn = !savedHere && !(loggedIn() && savedCloud) ? ' Ojo: tu navegador no dejó guardarlas (sin espacio o en modo privado); se perderán al cerrar. Entra con tu cuenta para guardarlas en la nube.' : '';
+      log([nuevas ? `${nuevas} partidas nuevas importadas.${where}${warn}` : found.length ? 'No había partidas nuevas.' : 'No encontré partidas en ese período.', ...errs].join(' '));
       if (nuevas) { toast(`${nuevas} partidas importadas`); renderHistory(); }
     };
     const clr = m.querySelector('#imClear');
     if (clr) clr.onclick = () => {
       if (clr.dataset.sure !== '1') { clr.dataset.sure = '1'; clr.textContent = 'Toca otra vez para confirmar'; return; }
-      EXT.games = []; EXT.at = 0; saveExt(); closeSheet(); toast('Partidas importadas quitadas'); renderHistory();
+      EXT.games = []; EXT.at = 0; saveExt(); if (loggedIn()) rpc('ext_clear').catch(() => {}); closeSheet(); toast('Partidas importadas quitadas'); renderHistory();
     };
   });
 }
@@ -3693,6 +3732,7 @@ async function renderHistory() {
   if (EXT.games.length) games = [...games, ...EXT.games].sort((a, b) => b.date - a.date);
   HISTORY_ALL = games;
   drawHistory(pendingUpload);
+  if (loggedIn()) syncExt().then((added) => { if (added) renderHistory(); });
 }
 let HISTORY_ALL = [];
 state.lastSetup.histCat ||= 'all';
@@ -3798,7 +3838,7 @@ async function analyzeRec(rec, onProgress, engine = getAnaEngine()) {
   }
   const stored = state.games.find((g) => g.id === rec.id || g.cloudId === rec.id);
   if (stored) { stored.analysis = compact; stored.acc = rec.acc; save(); }
-  if (rec.mode === 'ext') saveExt();
+  if (rec.mode === 'ext') { saveExt(); const g = EXT.games.find((x) => x.id === rec.id); if (g) extUpload([g]); }
   if (loggedIn()) {
     const cid = rec.cloud ? rec.id : rec.cloudId;
     if (cid) rpc('save_analysis', { p_game: cid, p_analysis: compact }).catch(() => {});
@@ -4251,7 +4291,7 @@ async function boot() {
     if (gq && loggedIn()) openOnlineGame(gq); else if (tq) goTab(tq);
   }
 }
-function startInbox() { stopInbox(); inbox = watchInbox(refreshInbox); refreshInbox(); startDMs(); }
+function startInbox() { stopInbox(); inbox = watchInbox(refreshInbox); refreshInbox(); startDMs(); syncExt(true); }
 function stopInbox() { if (inbox) { inbox.stop(); inbox = null; } stopDMs(); FR_INC = 0; setBadge('#onlineBadge', 0); setBadge('#friendsBadge', 0); }
 boot();
 
