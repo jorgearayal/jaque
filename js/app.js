@@ -4,7 +4,7 @@ import { Engine, LEVELS, configureLevel, botMove } from './engine.js';
 import { analyzeGame, uciToSan, fmtEval, winPct } from './analysis.js';
 import { classify } from './openings.js';
 import { loadBook, esName as bookEs, linesFor, bookMove, mainLine } from './book.js';
-import { cloud, initCloud, loggedIn, signInGoogle, sendEmailCode, verifyEmailCode, signOut, rpc, callFn, deleteAccount, pushSupported, pushState, enablePush, disablePush, notify, refreshProfile, syncTime, serverToLocal, watchGame, watchChat, watchInbox, onAuthChange, fetchNews } from './cloud.js';
+import { cloud, initCloud, loggedIn, signInGoogle, sendEmailCode, verifyEmailCode, signOut, rpc, callFn, deleteAccount, pushSupported, pushState, enablePush, disablePush, notify, refreshProfile, syncTime, serverToLocal, watchGame, watchChat, watchInbox, onAuthChange, fetchNews, notifyComm } from './cloud.js';
 import { DRILL_GROUPS, DRILLS, goalText } from './drills.js';
 import { importChesscom, importLichess } from './importer.js';
 import { VChess, VARIANTS, fen960 } from './vchess.js';
@@ -2613,8 +2613,8 @@ function bindCompose(root, kind, postId) {
     btn.disabled = true;
     try {
       if (kind === 'post') { await rpc('create_post', { p_body: t }); box.value = ''; cnt.textContent = `0/${max}`; WALL = null; renderWall(); }
-      else if (kind === 'comment') { await rpc('create_comment', { p_post: postId, p_body: t }); box.value = ''; cnt.textContent = `0/${max}`; renderThread($('#commWall'), postId); }
-      else { await rpc('create_reply', { p_thread: postId, p_body: t }); box.value = ''; cnt.textContent = `0/${max}`; renderForumThread($('#commForum'), postId); }
+      else if (kind === 'comment') { await rpc('create_comment', { p_post: postId, p_body: t }); notifyComm('comment', postId); box.value = ''; cnt.textContent = `0/${max}`; renderThread($('#commWall'), postId); }
+      else { await rpc('create_reply', { p_thread: postId, p_body: t }); notifyComm('reply', postId); box.value = ''; cnt.textContent = `0/${max}`; renderForumThread($('#commForum'), postId); }
     } catch (e) { toast(e.message || 'No se pudo publicar'); btn.disabled = false; }
   };
 }

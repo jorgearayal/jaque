@@ -224,3 +224,6 @@ export async function fetchNews() {
   if (error) throw error;
   return (data && data.items) || [];
 }
+
+// Comunidad: push al dueño del contenido cuando comentan tu publicación o responden tu tema.
+export function notifyComm(type, id) { callFn('notificar_comunidad', { type, id }).catch(() => {}); }

@@ -2726,3 +2726,29 @@ language sql stable security definer set search_path = public as $$
 $$;
 revoke all on function public.list_notifications(int) from public, anon;
 grant execute on function public.list_notifications(int) to authenticated;
+
+-- ===================== Comunidad: push (notificar_comunidad) =====================
+-- RPC protegida por secreto que entrega los datos de envío al edge function.
+create or replace function public.comm_push_data(p_secret text, p_kind text, p_ref_id uuid, p_actor uuid)
+returns jsonb language plpgsql security definer set search_path = public as $$
+declare owner_id uuid; res jsonb;
+begin
+  if p_secret is distinct from (select v from public.app_secrets where k='news_secret') then
+    raise exception 'no autorizado' using errcode='P0001'; end if;
+  if p_kind not in ('comment','reply') then return null; end if;
+  owner_id := case p_kind
+    when 'comment' then (select author from public.posts where id=p_ref_id and not hidden)
+    when 'reply'   then (select author from public.forum_threads where id=p_ref_id and not hidden)
+    else null end;
+  if owner_id is null or owner_id = p_actor then return null; end if;
+  select jsonb_build_object(
+    'actor', (select username from public.profiles where id=p_actor),
+    'vapid_public', (select v from public.app_secrets where k='vapid_public'),
+    'vapid_private', (select v from public.app_secrets where k='vapid_private'),
+    'subs', coalesce((select jsonb_agg(jsonb_build_object('endpoint',endpoint,'p256dh',p256dh,'auth',auth))
+                      from public.push_subs where user_id=owner_id), '[]'::jsonb)
+  ) into res;
+  return res;
+end $$;
+revoke all on function public.comm_push_data(text,text,uuid,uuid) from public;
+grant execute on function public.comm_push_data(text,text,uuid,uuid) to anon, authenticated;
