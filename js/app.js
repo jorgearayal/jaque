@@ -4289,6 +4289,7 @@ $('#anaBack').onclick = () => {
   else if (A && A.from === 'mistakes') { show('home'); goTab('mistakes'); }
   else if (A && A.from === 'analyze') { show('home'); goTab('analyze'); }
   else if (A && A.from === 'studies') { show('home'); goTab('studies'); }
+  else if (A && A.from === 'insights') { show('home'); goTab('insights'); }
   else if (A && A.from === 'home') { renderHome(); goTab('play'); show('home'); }
   else if (A && A.from === 'tournament') { show('home'); if (LAST_TOUR) openTournament(LAST_TOUR); else goTab('online'); }
   else { renderHome(); goTab('history'); show('home'); }
@@ -5177,6 +5178,245 @@ function habitFindings(H) {
   if (best && best.vs > base.vs + 7) out.push(`Tu mejor momento: <b>${best.t.toLowerCase()}</b>, con ${Math.round(best.pct)}% de los puntos (${best.n} partidas).`);
   return out;
 }
+// ---- utilidades comunes a ventajas, aperturas y piezas
+// evaluación desde el punto de vista del jugador, en centipeones (mate = ±1000)
+function evMe(g, i) {
+  const e = g.analysis?.evals?.[i]; if (!e) return null;
+  let v = e.mate != null && e.mate !== 0 ? (e.mate > 0 ? 1000 : -1000) : e.cpW;
+  if (v == null) return null;
+  v = Math.max(-1000, Math.min(1000, v));
+  return g.myColor === 'w' ? v : -v;
+}
+const fmtEv = (v) => (v == null ? '—' : Math.abs(v) >= 1000 ? (v > 0 ? 'mate' : 'mate en contra') : (v > 0 ? '+' : '') + (v / 100).toFixed(1).replace('.', ','));
+const moveNo = (ply) => `${Math.floor(ply / 2) + 1}${ply % 2 ? '…' : '.'}`;
+const mineAt = (g, ply) => (ply % 2 === 0) === (g.myColor === 'w');
+const gWhen = (g) => new Date(g.date).toLocaleDateString('es-CL', { day: 'numeric', month: 'short', year: '2-digit' });
+const gOpp = (g) => esc(g.opp?.name || 'Rival');
+const resTxt = (g) => (g.myScore === 1 ? 'ganaste' : g.myScore === 0 ? 'perdiste' : 'tablas');
+const anaGames = () => EXT.games.filter((g) => g.analysis?.evals && g.sans?.length >= 16 && !g.startFen && g.myColor);
+
+// ---------------------------------------------------------------- 3) ventajas que no conviertes
+function advantageStats(games) {
+  const thrown = [], comeback = [];
+  let reached = 0, reachedWon = 0;
+  for (const g of games) {
+    const n = g.sans.length;
+    let peak = -1e9, peakPly = -1, low = 1e9;
+    for (let i = 12; i <= n; i++) {
+      const v = evMe(g, i); if (v == null) continue;
+      if (mineAt(g, i) && v > peak) { peak = v; peakPly = i; }
+      low = Math.min(low, v);
+    }
+    if (peak >= 300) {
+      reached++; if (g.myScore === 1) reachedWon++;
+      if (g.myScore < 1) {
+        // la jugada tuya que más ventaja botó después del máximo
+        let worst = null;
+        for (let i = peakPly; i < n; i++) {
+          if (!mineAt(g, i)) continue;
+          const a = evMe(g, i), b = evMe(g, i + 1); if (a == null || b == null) continue;
+          if (!worst || a - b > worst.drop) worst = { ply: i, drop: a - b, before: a, after: b };
+        }
+        thrown.push({ g, peak, peakPly, worst });
+      }
+    }
+    if (low <= -300 && g.myScore >= 0.5) comeback.push({ g, low });
+  }
+  thrown.sort((a, b) => b.g.date - a.g.date);
+  return { reached, reachedWon, thrown, comeback };
+}
+function trainFrom(g, ply) {
+  const top = LEVELS[LEVELS.length - 1];
+  const sans = g.sans.slice(0, ply);
+  track('advantage_train', {});
+  startBotGame(g.myColor, top.id, 'none', { practice: true, sans, startSans: sans });
+  toast(`Estabas ganando: conviértela contra el bot más fuerte (${top.elo}).`, 3500);
+}
+let INS_ADV = [];
+function paneAdvantage() {
+  const A = advantageStats(anaGames());
+  INS_ADV = A.thrown;
+  if (!A.reached) return '<div class="empty">En tus partidas analizadas no llegaste a una ventaja clara (+3). Analiza más partidas desde tu diagnóstico.</div>';
+  const conv = pct(A.reachedWon, A.reached);
+  const pts = A.thrown.reduce((s, t) => s + (1 - t.g.myScore), 0);
+  return `<p class="muted small">Partidas donde llegaste a +3 o más (como tener una pieza de ventaja) y no ganaste. Desde cada una puedes jugar la posición ganadora contra el bot más fuerte.</p>
+    <div class="insfind"><p>Convertiste <b>${conv}%</b> de las ${A.reached} partidas en que estuviste claramente ganado.${A.thrown.length ? ` Dejaste escapar <b>${A.thrown.length}</b> ${A.thrown.length === 1 ? 'partida' : 'partidas'}: ${pts % 1 ? pts.toFixed(1).replace('.', ',') : pts} puntos perdidos.` : ''}</p>
+    ${A.comeback.length ? `<p>Al revés, salvaste o ganaste <b>${A.comeback.length}</b> partidas en las que estuviste −3 o peor.</p>` : ''}</div>
+    ${A.thrown.slice(0, 25).map((t, k) => {
+      const w = t.worst, g = t.g;
+      return `<div class="advrow"><div class="row between small"><b>${gWhen(g)} · vs ${gOpp(g)}</b><span class="muted">${resTxt(g)}</span></div>
+        <div class="small">${t.peak >= 1000 ? 'Tenías mate' : `Llegaste a <b>${fmtEv(t.peak)}</b>`} en tu jugada ${Math.floor(t.peakPly / 2) + 1}${w && w.drop >= 150 ? `, y la dejaste escapar con <b>${moveNo(w.ply)} ${fig(esc(g.sans[w.ply]))}</b> (de ${fmtEv(w.before)} a ${fmtEv(w.after)}).` : '.'}</div>
+        <div class="row gap" style="margin-top:6px"><button class="btn small primary" data-adv="${k}">Gánala desde ahí</button><button class="btn small" data-advv="${k}">Ver partida</button></div></div>`;
+    }).join('')}`;
+}
+
+// ---------------------------------------------------------------- 4) tu repertorio real
+let BOOK_PREFIX = null;
+async function bookPrefixes() {
+  if (BOOK_PREFIX) return BOOK_PREFIX;
+  const d = await loadBook();
+  const set = new Set();
+  for (const l of d.lines) for (let k = 1; k <= l.sans.length; k++) set.add(l.sans.slice(0, k).join(' '));
+  return (BOOK_PREFIX = set);
+}
+function bookDepth(set, sans) { let k = 0; while (k < sans.length && set.has(sans.slice(0, k + 1).join(' '))) k++; return k; }
+async function repertoireStats(games) {
+  const set = await bookPrefixes(), book = await loadBook().catch(() => null);
+  const by = new Map();
+  for (const g of games) {
+    if (!g.opening) continue;
+    const name = g.opening.split(',')[0];   // familia: variante principal
+    const k = bookDepth(set, g.sans);
+    const key = g.myColor + '|' + name;
+    const o = by.get(key) || { color: g.myColor, name, es: book ? bookEs(book, name) : name, n: 0, s: 0, depth: 0, meFirst: 0, ev10: 0, nev: 0, dev: new Map(), games: [] };
+    o.n++; o.s += g.myScore; o.depth += k; o.games.push({ g, k });
+    if (k < g.sans.length && mineAt(g, k)) {
+      o.meFirst++;
+      const san = g.sans[k], d = o.dev.get(san) || { san, n: 0, ev: 0, ne: 0, line: g.sans.slice(0, k + 1) };
+      d.n++; const v = evMe(g, k + 1); if (v != null) { d.ev += v; d.ne++; }
+      o.dev.set(san, d);
+    }
+    const v = evMe(g, Math.min(20, g.sans.length)); if (v != null) { o.ev10 += Math.max(-600, Math.min(600, v)); o.nev++; }
+    by.set(key, o);
+  }
+  return [...by.values()].filter((o) => o.n >= 3).map((o) => {
+    const devs = [...o.dev.values()].filter((d) => d.ne).map((d) => ({ ...d, avg: d.ev / d.ne })).sort((a, b) => b.n - a.n);
+    return { ...o, pct: (o.s / o.n) * 100, depthAvg: o.depth / o.n / 2, ev10: o.nev ? o.ev10 / o.nev : null, devs };
+  }).sort((a, b) => b.n - a.n);
+}
+async function paneRepertoire() {
+  const R = await repertoireStats(anaGames());
+  if (!R.length) return '<div class="empty">Necesitamos al menos 3 partidas analizadas por apertura. Analiza más partidas desde tu diagnóstico.</div>';
+  INS_REP = R;
+  const bad = R.filter((o) => o.ev10 != null && o.n >= 4).sort((a, b) => a.ev10 - b.ev10)[0];
+  const badDev = R.flatMap((o) => o.devs.filter((d) => d.n >= 2 && d.avg <= -60).map((d) => ({ o, d }))).sort((a, b) => a.d.avg - b.d.avg)[0];
+  const row = (o, i) => {
+    const d = o.devs[0];
+    return `<div class="reprow"><div class="row between small"><b>${esc(o.es)}</b><span>${o.n} partidas · <b>${Math.round(o.pct)}%</b></span></div>
+      <div class="small muted">Sales del libro en la jugada ${o.depthAvg.toFixed(1).replace('.', ',')} en promedio · evaluación en la jugada 10: <b class="${o.ev10 != null && o.ev10 < -50 ? 'neg' : o.ev10 > 50 ? 'pos' : ''}">${fmtEv(o.ev10 == null ? null : Math.round(o.ev10))}</b></div>
+      ${d ? `<div class="small">Tu desvío más común: <b>${moveNo(d.line.length - 1)} ${fig(esc(d.san))}</b> (${d.n} ${d.n === 1 ? 'vez' : 'veces'}, queda ${fmtEv(Math.round(d.avg))}) <button class="btn small ghost" data-rep="${i}">Ver</button></div>` : ''}</div>`;
+  };
+  const W = R.map((o, i) => [o, i]).filter(([o]) => o.color === 'w'), B = R.map((o, i) => [o, i]).filter(([o]) => o.color === 'b');
+  return `<p class="muted small">Dónde sales de la teoría en cada apertura que juegas, cómo queda la posición y tus resultados (puntos obtenidos). Solo aperturas con 3 partidas analizadas o más.</p>
+    ${bad || badDev ? `<div class="insfind">${bad && bad.ev10 < -40 ? `<p>Tu apertura más incómoda: <b>${esc(bad.es)}</b> ${bad.color === 'w' ? 'con blancas' : 'con negras'}. En la jugada 10 estás en promedio <b>${fmtEv(Math.round(bad.ev10))}</b>.</p>` : ''}
+      ${badDev ? `<p>Revisa <b>${moveNo(badDev.d.line.length - 1)} ${fig(esc(badDev.d.san))}</b> en ${esc(badDev.o.es)}: la jugaste ${badDev.d.n} veces al salir del libro y quedas en promedio <b>${fmtEv(Math.round(badDev.d.avg))}</b>.</p>` : ''}</div>` : ''}
+    ${W.length ? `<div class="list-title">Con blancas</div>${W.map(([o, i]) => row(o, i)).join('')}` : ''}
+    ${B.length ? `<div class="list-title">Con negras</div>${B.map(([o, i]) => row(o, i)).join('')}` : ''}`;
+}
+let INS_REP = [];
+
+// ---------------------------------------------------------------- 5) tus puntos ciegos con piezas
+const PNAME = { p: 'peón', n: 'caballo', b: 'alfil', r: 'torre', q: 'dama', k: 'rey' };
+const pieceOfSan = (san) => (/^[KQRBN]/.test(san) ? san[0].toLowerCase() : san.startsWith('O') ? 'k' : 'p');
+function blindStats(games) {
+  const per = {}; for (const p of 'pnbrqk') per[p] = { moves: 0, err: 0 };
+  const hang = {}; let hangN = 0;
+  let missN = 0, missBack = 0, missLong = 0, playedN = 0, playedBack = 0;
+  let nearKing = 0, errN = 0;
+  for (const g of games) {
+    const c = new Chess(), mv = g.analysis.moves || [], ev = g.analysis.evals || [];
+    for (let i = 0; i < g.sans.length; i++) {
+      const mine = mineAt(g, i);
+      const bp = mine && isErr(mv[i]) && mv[i].best ? c.get(mv[i].best.slice(0, 2)) : null;   // pieza de la jugada buena
+      let m; try { m = c.move(g.sans[i]); } catch { break; }
+      if (!mine) continue;
+      const p = pieceOfSan(g.sans[i]);
+      per[p].moves++; playedN++;
+      const back = (r1, r2) => (g.myColor === 'w' ? r2 < r1 : r2 > r1);
+      if (p !== 'p' && back(+m.from[1], +m.to[1])) playedBack++;
+      if (!isErr(mv[i])) continue;
+      per[p].err++; errN++;
+      // la jugada buena que no viste
+      const best = mv[i].best;
+      if (best && best !== m.from + m.to + (m.promotion || '')) {
+        missN++;
+        const f = best.slice(0, 2), t = best.slice(2, 4);
+        if (bp && bp.type !== 'p' && back(+f[1], +t[1])) missBack++;
+        if (bp && (bp.type === 'b' || bp.type === 'q') && Math.abs(f.charCodeAt(0) - t.charCodeAt(0)) >= 4 && Math.abs(f.charCodeAt(0) - t.charCodeAt(0)) === Math.abs(+f[1] - +t[1])) missLong++;
+      }
+      // lo que castiga el rival: si captura, qué pieza dejaste colgada; si llega cerca de tu rey
+      const reply = ev[i + 1]?.best;
+      if (reply) {
+        const tgt = c.get(reply.slice(2, 4));
+        if (tgt && tgt.color === g.myColor) { hang[tgt.type] = (hang[tgt.type] || 0) + 1; hangN++; }
+        const ks = c.board().flat().find((x) => x && x.type === 'k' && x.color === g.myColor)?.square;
+        if (ks && Math.max(Math.abs(ks.charCodeAt(0) - reply.charCodeAt(2)), Math.abs(+ks[1] - +reply[3])) <= 2) nearKing++;
+      }
+    }
+  }
+  const pieces = Object.entries(per).filter(([, o]) => o.moves >= 30).map(([p, o]) => ({ p, t: PNAME[p][0].toUpperCase() + PNAME[p].slice(1), ...o, rate: (o.err / o.moves) * 100 }));
+  const hangs = Object.entries(hang).map(([p, n]) => ({ p, t: PNAME[p][0].toUpperCase() + PNAME[p].slice(1), n })).sort((a, b) => b.n - a.n);
+  return { pieces, hangs, hangN, missN, missBack, missLong, playedN, playedBack, nearKing, errN };
+}
+function paneBlind() {
+  const S = blindStats(anaGames());
+  if (S.errN < 10) return '<div class="empty">Necesitamos más errores para encontrar patrones (al menos 10). Analiza más partidas desde tu diagnóstico.</div>';
+  const out = [];
+  const avg = S.pieces.reduce((s, o) => s + o.err, 0) / Math.max(1, S.pieces.reduce((s, o) => s + o.moves, 0)) * 100;
+  const worstP = [...S.pieces].sort((a, b) => b.rate - a.rate)[0];
+  if (worstP && worstP.rate > avg * 1.3) out.push(`Te equivocas más al mover <b>${PNAME[worstP.p] === 'dama' ? 'la dama' : PNAME[worstP.p] === 'torre' ? 'las torres' : 'los ' + PNAME[worstP.p] + (worstP.p === 'p' ? 'es' : 's')}</b>: ${worstP.rate.toFixed(1).replace('.', ',')} errores cada 100 jugadas, contra ${avg.toFixed(1).replace('.', ',')} en promedio.`);
+  if (S.hangs[0] && S.hangN >= 8) out.push(`La pieza que más dejas a merced del rival: <b>${PNAME[S.hangs[0].p]}</b> (${pct(S.hangs[0].n, S.hangN)}% de las veces que tu error permite una captura).`);
+  const backRate = S.missN ? S.missBack / S.missN : 0, playBack = S.playedN ? S.playedBack / S.playedN : 0;
+  if (S.missN >= 10 && backRate >= 0.15 && backRate > playBack * 1.5) out.push(`El <b>${Math.round(backRate * 100)}%</b> de las jugadas buenas que no viste eran <b>retrocesos</b> de una pieza, aunque solo el ${Math.round(playBack * 100)}% de tus jugadas lo son. Revisa también las jugadas hacia atrás.`);
+  if (S.missN >= 10 && S.missLong / S.missN >= 0.12) out.push(`El <b>${pct(S.missLong, S.missN)}%</b> de las jugadas buenas que no viste eran de alfil o dama por una diagonal larga.`);
+  if (S.errN >= 10 && S.nearKing / S.errN >= 0.35) out.push(`En el <b>${pct(S.nearKing, S.errN)}%</b> de tus errores, el castigo del rival llega junto a tu rey: cuida la seguridad de tu rey antes de atacar.`);
+  return `<p class="muted small">Patrones en tus ${S.errN} errores graves: con qué pieza fallas, qué pieza pierdes y qué tipo de jugada no ves.</p>
+    ${out.length ? `<div class="insfind">${out.map((t) => `<p>${t}</p>`).join('')}</div>` : '<div class="insfind"><p>No aparece un punto ciego claro: tus errores se reparten entre piezas y tipos de jugada.</p></div>'}
+    <div class="list-title">Errores graves cada 100 jugadas, según la pieza que mueves</div>
+    ${insBars(S.pieces, (o) => o.rate, (o) => o.rate.toFixed(1).replace('.', ','), (o) => `${o.moves} jugadas`)}
+    ${S.hangs.length ? `<div class="list-title">Qué pieza queda a merced del rival después de tu error</div>${insBars(S.hangs.map((o) => ({ ...o, v: pct(o.n, S.hangN) })), (o) => o.v, (o) => o.v + '%', (o) => `${o.n} veces`)}` : ''}
+    <div class="insnums"><div><b>${pct(S.missBack, S.missN)}%</b><span>de las jugadas que no viste eran retrocesos</span></div><div><b>${pct(S.missLong, S.missN)}%</b><span>eran diagonales largas</span></div><div><b>${pct(S.nearKing, S.errN)}%</b><span>de los castigos llegan junto a tu rey</span></div></div>`;
+}
+
+// ---------------------------------------------------------------- 6) informe mensual
+const MES = ['enero', 'febrero', 'marzo', 'abril', 'mayo', 'junio', 'julio', 'agosto', 'septiembre', 'octubre', 'noviembre', 'diciembre'];
+function monthlyStats(games) {
+  const by = new Map();
+  for (const g of games) {
+    if (!g.date) continue;
+    const d = new Date(g.date), key = d.getFullYear() * 100 + d.getMonth();
+    const o = by.get(key) || { key, y: d.getFullYear(), m: d.getMonth(), n: 0, s: 0, na: 0, acc: 0, err: 0, ng: [], rating: {}, trouble: 0, nclk: 0 };
+    o.n++; o.s += g.myScore;
+    if (g.analysis?.moves) {
+      o.na++; if (typeof g.acc === 'number') o.acc += g.acc;
+      o.err += g.analysis.moves.filter((m, i) => mineAt(g, i) && isErr(m)).length; o.ng.push(g);
+    }
+    if (g.clk && TC_BASE(g.tc)) { o.nclk++; const { base } = TC_BASE(g.tc); const mins = g.clk.filter((_, i) => mineAt(g, i)); if (mins.length && Math.min(...mins) / 10 < base * 0.1) o.trouble++; }
+    const fam = tcFam(g.tc), src = g.src;
+    if (fam && g.myRating) { const k = src + ' ' + fam; (o.rating[k] ||= []).push([g.date, g.myRating]); }
+    by.set(key, o);
+  }
+  return [...by.values()].sort((a, b) => b.key - a.key).map((o) => {
+    const D = o.ng.length >= 3 ? diagnose(o.ng) : null;
+    const rat = {}; for (const [k, xs] of Object.entries(o.rating)) { xs.sort((a, b) => a[0] - b[0]); rat[k] = xs.at(-1)[1]; }
+    return { ...o, pct: (o.s / o.n) * 100, accAvg: o.na ? o.acc / o.na : null, errPer: o.na ? o.err / o.na : null, top: D?.list[0]?.kind || null, rat, troublePct: o.nclk >= 5 ? pct(o.trouble, o.nclk) : null };
+  });
+}
+function paneMonthly() {
+  const M = monthlyStats(EXT.games.filter((g) => g.sans?.length >= 10)).slice(0, 12);
+  if (!M.length) return '<div class="empty">Todavía no hay partidas importadas.</div>';
+  const cur = M[0], prev = M.find((o, i) => i > 0 && o.na >= 5);
+  const lines = [];
+  if (prev && cur.na >= 5) {
+    if (cur.errPer != null && prev.errPer != null) {
+      const d = cur.errPer - prev.errPer;
+      lines.push(Math.abs(d) < 0.15 ? `Tus errores graves se mantienen en <b>${cur.errPer.toFixed(1).replace('.', ',')}</b> por partida.` :
+        `Tus errores graves ${d < 0 ? 'bajaron' : 'subieron'} de ${prev.errPer.toFixed(1).replace('.', ',')} a <b>${cur.errPer.toFixed(1).replace('.', ',')}</b> por partida respecto de ${MES[prev.m]}.`);
+    }
+    if (cur.accAvg != null && prev.accAvg != null && Math.abs(cur.accAvg - prev.accAvg) >= 1) lines.push(`Tu precisión ${cur.accAvg > prev.accAvg ? 'subió' : 'bajó'} de ${Math.round(prev.accAvg)}% a <b>${Math.round(cur.accAvg)}%</b>.`);
+    if (cur.top && prev.top && cur.top !== prev.top) lines.push(`Tu error más repetido cambió: de ${MIST_PATTERNS[prev.top].t.toLowerCase()} a <b>${MIST_PATTERNS[cur.top].t.toLowerCase()}</b>.`);
+    else if (cur.top) lines.push(`Tu error más repetido sigue siendo <b>${MIST_PATTERNS[cur.top].t.toLowerCase()}</b>.`);
+  }
+  const ratKeys = [...new Set(M.flatMap((o) => Object.keys(o.rat)))].filter((k) => M.filter((o) => o.rat[k]).length >= 2);
+  return `<p class="muted small">Cómo evoluciona tu juego mes a mes. Los errores y la precisión salen de las partidas analizadas de cada mes.</p>
+    ${lines.length ? `<div class="insfind"><p><b>${MES[cur.m][0].toUpperCase() + MES[cur.m].slice(1)}${cur.y !== new Date().getFullYear() ? ' ' + cur.y : ''}</b>${cur.m === new Date().getMonth() ? ' (hasta hoy)' : ''}</p>${lines.map((t) => `<p>${t}</p>`).join('')}</div>` : ''}
+    <div class="montbl"><table><thead><tr><th>Mes</th><th>Partidas</th><th>Puntos</th><th>Precisión</th><th>Errores/partida</th><th>Apuro</th></tr></thead><tbody>
+    ${M.map((o) => `<tr><td>${MES[o.m].slice(0, 3)} ${String(o.y).slice(2)}</td><td>${o.n}${o.na < o.n ? `<span class="muted"> (${o.na})</span>` : ''}</td><td>${Math.round(o.pct)}%</td><td>${o.accAvg != null ? Math.round(o.accAvg) + '%' : '—'}</td><td>${o.errPer != null ? o.errPer.toFixed(1).replace('.', ',') : '—'}</td><td>${o.troublePct != null ? o.troublePct + '%' : '—'}</td></tr>`).join('')}
+    </tbody></table></div>
+    <div class="muted small">Entre paréntesis, las analizadas. «Apuro»: partidas en que bajaste del 10% del reloj.</div>
+    ${ratKeys.length ? `<div class="list-title">Tu rating al cierre de cada mes</div><div class="montbl"><table><thead><tr><th>Mes</th>${ratKeys.map((k) => `<th>${esc(k)}</th>`).join('')}</tr></thead><tbody>${M.map((o) => `<tr><td>${MES[o.m].slice(0, 3)} ${String(o.y).slice(2)}</td>${ratKeys.map((k) => `<td>${o.rat[k] || '—'}</td>`).join('')}</tr>`).join('')}</tbody></table></div>` : ''}`;
+}
+
 // ---- pantalla
 function insBars(rows, val, fmt, note) {
   const max = Math.max(1, ...rows.map(val));
@@ -5201,9 +5441,25 @@ async function renderInsights() {
   body.innerHTML = `<h2 style="margin-bottom:4px">Tu juego en detalle</h2>
     <div class="muted small">${games.length} partidas importadas · ${analyzed} analizadas · ${withClk} con tiempos</div>
     ${fams.length > 1 ? `<div class="seg insfam" id="insFam"><button data-v="">Todas</button>${fams.map((f) => `<button data-v="${f}">${f}</button>`).join('')}</div>` : ''}
-    <div class="seg" id="insSeg" style="margin-top:10px"><button data-v="clock">Reloj</button><button data-v="habits">Hábitos</button></div>
+    <div class="seg insseg" id="insSeg" style="margin-top:10px"><button data-v="clock">Reloj</button><button data-v="habits">Hábitos</button><button data-v="adv">Ventajas</button><button data-v="rep">Aperturas</button><button data-v="blind">Piezas</button><button data-v="month">Mes a mes</button></div>
     <div id="insPane"></div>`;
-  const pane = () => {
+  const pane = async () => {
+    const extra = { adv: paneAdvantage, blind: paneBlind, month: paneMonthly, rep: paneRepertoire }[INS_SEG];
+    if (extra) {
+      $('#insPane').innerHTML = '<div class="muted small" style="margin-top:12px">Calculando…</div>';
+      await new Promise((r) => setTimeout(r, 30));
+      const seg = INS_SEG, html = await extra();
+      if (seg !== INS_SEG) return;
+      $('#insPane').innerHTML = html;
+      $$('#insPane [data-adv]').forEach((b) => (b.onclick = () => { const x = INS_ADV[+b.dataset.adv]; trainFrom(x.g, x.peakPly); }));
+      $$('#insPane [data-advv]').forEach((b) => (b.onclick = () => { const x = INS_ADV[+b.dataset.advv], ply = x.worst ? x.worst.ply + 1 : x.peakPly; openAnalysis(x.g, 'insights'); A.ply = ply; gotoPly(ply); }));
+      $$('#insPane [data-rep]').forEach((b) => (b.onclick = () => {
+        const o = INS_REP[+b.dataset.rep], d = o.devs[0], k = d.line.length - 1;
+        const it = o.games.find((x) => x.k === k && x.g.sans[k] === d.san); if (!it) return;
+        openAnalysis(it.g, 'insights'); A.ply = k + 1; gotoPly(k + 1);
+      }));
+      return;
+    }
     if (INS_SEG === 'clock') {
       if (!S.n) {
         $('#insPane').innerHTML = `<div class="empty">${withClk ? 'Todavía no hay partidas con tiempos que estén analizadas. Analízalas desde tu diagnóstico (Analizar más).' : 'Tus partidas importadas no tienen los tiempos de cada jugada.'}</div>${needClk ? '<button class="btn primary big" id="insClk">Traer los tiempos de tus partidas</button>' : ''}`;
@@ -5211,8 +5467,8 @@ async function renderInsights() {
         $('#insPane').innerHTML = `<p class="muted small">Cruza el tiempo que te quedaba en cada jugada con la calidad de esa jugada, en ${S.n} partidas con tiempos y análisis.</p>
           ${cf.length ? `<div class="insfind">${cf.map((t) => `<p>${t}</p>`).join('')}</div>` : '<div class="insfind"><p>Tu manejo del reloj no muestra un problema claro: tus errores no se concentran en el apuro de tiempo.</p></div>'}
           <div class="list-title">Errores graves cada 100 jugadas, según el reloj que te quedaba</div>
-          ${insBars(S.buckets.filter((b) => b.moves >= 10), (b) => b.rate, (b) => b.rate.toFixed(1), (b) => `${b.moves} jugadas`)}
-          ${S.fast.moves >= 20 && S.slow.moves >= 20 ? `<div class="list-title">Sin apuro: jugadas al instante vs. pensadas</div>${insBars([{ ...S.fast, t: 'Al instante' }, { ...S.slow, t: 'Pensadas' }], (b) => b.rate, (b) => b.rate.toFixed(1), (b) => `errores c/100 · ${b.moves} jugadas`)}` : ''}
+          ${insBars(S.buckets.filter((b) => b.moves >= 10), (b) => b.rate, (b) => b.rate.toFixed(1).replace('.', ','), (b) => `${b.moves} jugadas`)}
+          ${S.fast.moves >= 20 && S.slow.moves >= 20 ? `<div class="list-title">Sin apuro: jugadas al instante vs. pensadas</div>${insBars([{ ...S.fast, t: 'Al instante' }, { ...S.slow, t: 'Pensadas' }], (b) => b.rate, (b) => b.rate.toFixed(1).replace('.', ','), (b) => `errores c/100 · ${b.moves} jugadas`)}` : ''}
           <div class="list-title">Dónde gastas tu tiempo</div>
           ${insBars([{ t: 'Apertura (jugadas 1–10)', v: S.phase[0] }, { t: 'Medio juego (11–30)', v: S.phase[1] }, { t: 'Final (31 en adelante)', v: S.phase[2] }], (r) => r.v, (r) => Math.round(r.v * 100) + '%')}
           <div class="insnums"><div><b>${pct(S.trouble, S.n)}%</b><span>partidas con apuro de tiempo</span></div><div><b>${pct(S.timeLoss, S.losses)}%</b><span>de tus derrotas son por tiempo</span></div>${S.at20 ? `<div><b>${Math.round(S.at20.me * 100)}% / ${Math.round(S.at20.op * 100)}%</b><span>reloj en la jugada 20: tú / rival</span></div>` : ''}</div>

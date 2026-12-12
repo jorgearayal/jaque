@@ -1042,3 +1042,14 @@ table.rank tr[data-user], [data-user].grow { cursor: pointer; }
 .insnums div { display: flex; flex-direction: column; } .insnums b { font-size: 20px; font-weight: 800; } .insnums span { color: var(--muted); font-size: 12px; }
 .seg.insfam { margin-top: 10px; }
 .trow.insteaser { margin-top: 12px; border-top: 1px solid var(--line); }
+
+.seg.insseg { overflow-x: auto; flex-wrap: nowrap; scrollbar-width: none; -webkit-overflow-scrolling: touch; }
+.seg.insseg::-webkit-scrollbar { display: none; }
+.seg.insseg button { flex: none; white-space: nowrap; }
+.advrow, .reprow { padding: 10px 0; border-top: 1px solid var(--line); display: flex; flex-direction: column; gap: 3px; }
+.reprow .btn.ghost { padding: 2px 8px; min-height: 0; }
+b.neg { color: var(--bad-text); } b.pos { color: var(--good); }
+.montbl { overflow-x: auto; margin: 8px 0 4px; }
+.montbl table { width: 100%; border-collapse: collapse; font-size: 14px; font-variant-numeric: tabular-nums; }
+.montbl th { text-align: left; color: var(--muted); font-weight: 600; font-size: 12px; padding: 6px 8px 6px 0; white-space: nowrap; }
+.montbl td { padding: 7px 8px 7px 0; border-top: 1px solid var(--line); white-space: nowrap; }
