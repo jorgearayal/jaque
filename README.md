@@ -8,6 +8,11 @@ Ajedrez para el celular (PWA instalable, sin servidor propio).
 - **Amigos y ranking** entre amigos.
 - **Notificaciones push**: desafíos, solicitudes de amistad, partida lista y «te toca» en correspondencia.
 - **Jugadas validadas en el servidor** (Edge Function `jugar`), límites anti-spam y borrado de cuenta desde la app.
+- **Entrenar | Estudiar**: la pestaña separa la práctica con resultado de lo que se aprende a tu ritmo.
+- **Plan semanal**: 5 sesiones de 10 minutos por semana, con foco en los errores que más repites (tus errores pendientes, problemas del foco y dos desafíos).
+- **Cálculo**: problemas contra el reloj (3 minutos) y problemas a ciegas (memorizas la posición y resuelves sin ver las piezas).
+- **Lecciones**: estructuras de peones, planes típicos y finales teóricos (cuadrado, oposición, Lucena, Philidor), con ejercicios verificados con Stockfish (`vendor/lessons.json`).
+- **Mis estudios**: capítulos con variantes, comentarios y flechas; importar y exportar PGN (compatible con Lichess), guardado en la cuenta y link para compartir en modo lectura.
 - **Cursos de aperturas y práctica**: aprende líneas y practícalas contra el bot desde la propia app.
 - **Reloj**: bala (1+0, 1+1, 2+1), blitz (3+0, 3+2, 5+0, 5+3), rápidas (10+0, 10+5, 15+10, 30+0), sin reloj y correspondencia (1, 3 o 7 días por jugada).
 - **Análisis post-partida**: evaluación por jugada, gráfico, barra de evaluación, imprecisiones/errores/errores graves, mejor jugada sugerida y precisión de cada jugador.

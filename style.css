@@ -688,7 +688,10 @@ details.credits summary { cursor: pointer; padding: 10px 0; min-height: 44px; di
 @media (min-width: 1000px) and (min-height: 560px) {
   /* Entrenar: grilla de 2 columnas */
   #tab-train { max-width: 940px; }
-  #tab-train #trainHub { display: grid; grid-template-columns: 1fr 1fr; column-gap: 48px; }
+  #tab-train #trainHub, #tab-train #studyHub { display: grid; grid-template-columns: 1fr 1fr; column-gap: 48px; }
+  #tab-train #trainHub.hidden, #tab-train #studyHub.hidden { display: none; }
+  #tab-train .trainlist > .list-title, #tab-train .trainlist > p, #tab-train #planCard { grid-column: 1 / -1; }
+  #tab-train .seg.trainseg { max-width: 940px; }
   #tab-train .trow { min-height: 72px; }
 
   /* Online: dos columnas de tarjetas (el flujo va en .whenlogin, que es
@@ -959,3 +962,42 @@ table.rank tr[data-user], [data-user].grow { cursor: pointer; }
 #morePlay { display: flex; flex-direction: column; }
 #fbBody, #repReason { width: 100%; box-sizing: border-box; font: inherit; font-size: 16px; color: var(--text); background: var(--surface); border: 1px solid var(--line); border-radius: 10px; padding: 10px; margin: 4px 0 10px; resize: vertical; }
 #fbContact { width: 100%; box-sizing: border-box; margin-bottom: 10px; }
+
+/* ---- Entrenar | Estudiar */
+.seg.trainseg { margin: 2px 0 10px; gap: 22px !important; }
+.seg.trainseg button { font-stretch: 78%; font-weight: 800; font-size: 26px; min-height: 48px; }
+.plan { border-top: 2px solid var(--text); padding: 12px 0 14px; margin-bottom: 4px; display: flex; flex-direction: column; gap: 8px; }
+.plan .plan-h { font-stretch: 80%; font-weight: 800; font-size: 19px; }
+.plan .good { color: var(--good); }
+.plandays { display: grid; grid-template-columns: repeat(7, 1fr); gap: 6px; }
+.plandays span { text-align: center; padding: 6px 0; border-radius: 8px; background: var(--surface); color: var(--muted); font-size: 13px; font-weight: 700; border: 1px solid var(--line); }
+.plandays span.on { background: var(--accent); color: var(--accent-ink); border-color: var(--accent); }
+.plandays span.today { outline: 2px solid var(--accent); outline-offset: 1px; }
+.plan .btn .ic { width: 18px; height: 18px; vertical-align: -3px; }
+.bigclock { font-variant-numeric: tabular-nums; font-weight: 800; font-size: 20px; }
+.bigclock.low { color: var(--bad-text); }
+.blindline { min-height: 22px; margin-top: 8px; font-size: 14px; text-align: center; color: var(--muted); }
+.blindline b { color: var(--text); margin: 0 2px; } .blindline b.me { color: var(--accent); }
+.lesprog { height: 4px; border-radius: 4px; background: var(--line); overflow: hidden; margin-bottom: 10px; }
+.lesprog i { display: block; height: 100%; background: var(--accent); transition: width .25s ease; }
+.lestext { margin: 12px 0 4px; font-size: 16px; line-height: 1.45; }
+.lesq { margin: 12px 0 8px; font-size: 17px; font-weight: 700; line-height: 1.35; }
+.lesopts { display: flex; flex-direction: column; gap: 8px; }
+.lesopts .btn { text-align: left; justify-content: flex-start; white-space: normal; min-height: 48px; }
+.lesopts .btn.ok { background: var(--good); color: #111; border-color: var(--good); }
+.lesopts .btn.bad { background: var(--bad); color: #fff; border-color: var(--bad); }
+.stnav { justify-content: center; margin-top: 8px; }
+.stnav .btn { min-width: 48px; }
+.stmoves { margin: 10px 0; padding: 10px 12px; border-radius: 10px; background: var(--surface); line-height: 1.9; font-size: 15px; max-height: 34vh; overflow-y: auto; }
+.stm { cursor: pointer; padding: 2px 4px; border-radius: 5px; white-space: nowrap; }
+.stm i { font-style: normal; color: var(--muted); margin-right: 2px; }
+.stm.cur { background: var(--accent); color: var(--accent-ink); }
+.stm.cur i { color: inherit; }
+.stm.start { color: var(--muted); font-size: 13px; }
+.stc { color: #9fc4e8; margin: 0 4px; font-size: 14px; }
+.stvar { color: var(--muted); font-size: 14px; }
+.stvar .stm { color: var(--muted); } .stvar .stm.cur { color: var(--accent-ink); }
+.stcomment.ro { margin: 4px 0 10px; padding: 10px 12px; border-left: 3px solid var(--accent); font-size: 15px; line-height: 1.4; }
+#stComment { width: 100%; }
+#stComment, #stPgn, #chFen { width: 100%; resize: vertical; background: var(--surface2); border: 1px solid var(--field-line); color: var(--text); border-radius: 10px; padding: 10px 12px; font: inherit; font-size: 16px; }
+#stComment:focus, #stPgn:focus, #chFen:focus { outline: 2px solid var(--accent); outline-offset: -1px; }

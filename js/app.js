@@ -549,6 +549,7 @@ const TAB_HOOKS = {
   friends: () => refreshInbox(),
 };
 function goTab(name) {
+  if (name === 'study' || name === 'trainhub') { setTrainSeg(name === 'study' ? 'study' : 'train'); name = 'train'; }
   name = NAV_DEFAULT[name] && !document.getElementById('tab-' + name)?.dataset.parent ? NAV_DEFAULT[name] : name;
   const tab = document.getElementById('tab-' + name);
   if (!tab) return;
@@ -1426,7 +1427,7 @@ function visFinish() {
 // ---------------------------------------------------------------- tablero de problemas (común a Problemas y Mis errores)
 // p = { id, fen, moves:[uci…], opp:true si moves[0] es la jugada del rival que se anima primero }
 let PZ = null, pzCg = null;
-window.__jaque = { get PZ() { return PZ; }, get G() { return G; }, move: (u) => userMove(u) };   // para pruebas automáticas
+window.__jaque = { get PZ() { return PZ; }, get G() { return G; }, get ST() { return ST; }, move: (u) => userMove(u), pz: (o, d) => pzUserMove(o, d), st: (o, d) => stUserMove(o, d), pgn: (t) => parsePgnChapters(t), stPgn: () => ST && stPgn(ST.study, ST.ci) };   // para pruebas automáticas
 function pzBoard() {
   const el = $('#pzBoard');
   if (pzCg && pzCg.__el === el) return pzCg;
@@ -1453,7 +1454,14 @@ const pzNote = (i) => PZ.p.notes?.[i] ? `<span class="pznote">${esc(PZ.p.notes[i
 function pzPlay(uci) {
   const m = PZ.chess.move({ from: uci.slice(0, 2), to: uci.slice(2, 4), promotion: uci[4] || 'q' });
   moveSound(m, PZ.chess);
+  PZ.onMove?.(m);
   return m;
+}
+// cada pantalla con tablero de problemas usa los mismos id (#pzBoard, #pzMsg…): al abrir una, se vacían las demás
+const PZ_HOSTS = ['#puzzlesBody', '#mistakesBody', '#coursesBody', '#sessBody', '#calcBody', '#lessonsBody'];
+function pzClaim(host) {
+  for (const h of PZ_HOSTS) { const el = $(h); if (h !== host && el && el.querySelector('#pzBoard')) el.innerHTML = ''; }
+  pzCg = null;
 }
 // arranca un problema dentro de `host` (debe contener #pzBoard, #pzMsg y #pzBar); cb(ok) al resolverse o fallar la primera vez
 function startPuzzle(p, cb) {
@@ -1463,7 +1471,7 @@ function startPuzzle(p, cb) {
   pzBoard().cancelMove?.();
   pzSync();
   pzMsg(`${PZ.color === 'w' ? 'Juegan blancas' : 'Juegan negras'}: ${p.mate ? `mate en ${p.n}` : 'encuentra la mejor jugada'}`);
-  if (p.opp) setTimeout(() => { if (PZ && PZ.p === p) { const u = p.moves[0]; pzPlay(u); PZ.step = 1; PZ.lastUci = u; PZ.busy = false; pzSync(u); const n = pzNote(0); if (n) pzMsg(n); } }, 650);
+  if (p.opp) setTimeout(() => { if (PZ && PZ.p === p && !PZ.done) { const u = p.moves[0]; pzPlay(u); PZ.step = 1; PZ.lastUci = u; PZ.busy = false; pzSync(u); const n = pzNote(0); if (n) pzMsg(n); } }, p.delay ?? 650);
 }
 function pzMsg(t, cls = '') { const el = $('#pzMsg'); if (el) { el.innerHTML = t; el.className = 'pzmsg ' + cls; } }
 function pzReport(ok) { if (PZ.reported) return; PZ.reported = true; PZ.cb?.(ok); }
@@ -1475,7 +1483,7 @@ function pzUserMove(from, to) {
   if (piece && piece.type === 'p' && (to[1] === '8' || to[1] === '1')) uci += exp && exp.startsWith(uci) && exp[4] ? exp[4] : 'q';
   const test = new Chess(PZ.chess.fen());
   let mv; try { mv = test.move({ from, to, promotion: uci[4] }); } catch { pzSync(); return; }
-  const ok = uci === exp || (exp && uci.slice(0, 4) === exp.slice(0, 4) && !exp[4]) || test.isCheckmate();
+  const ok = uci === exp || (exp && uci.slice(0, 4) === exp.slice(0, 4) && !exp[4]) || test.isCheckmate() || !!PZ.p.alt?.[PZ.step]?.includes(uci);
   if (!ok) {
     PZ.failed = true;
     beep(180, 0.12, 'square', 0.12); vibrate(60);
@@ -1908,6 +1916,7 @@ function courseSession(items, learn, onExit) {
   if (!items.length) { toast('No hay líneas para repasar ahora'); return onExit(); }
   $('#coursesBack').classList.add('hidden');
   let k = 0, okN = 0;
+  pzClaim('#coursesBody');
   $('#coursesBody').innerHTML = `<div class="row between"><h2 style="margin:0" id="crsTitle"></h2><span class="muted small" id="pzInfo"></span></div>
     <div class="pzmsg" id="pzMsg"></div>
     <div class="boardbox small"><div id="pzBoard" class="board"></div></div>
@@ -2097,6 +2106,7 @@ function drawPzThemes() {
   $('#puzzlesBody').onclick = (e) => { const b = e.target.closest('[data-pzth]'); if (b) pzSession('theme', b.dataset.pzth); };
 }
 function pzLayout(title) {
+  pzClaim('#puzzlesBody');
   $('#puzzlesBody').innerHTML = `<div class="row between"><h2 style="margin:0">${title}</h2><span class="muted small" id="pzInfo"></span></div>
     <div class="pzmsg" id="pzMsg"></div>
     <div class="boardbox small"><div id="pzBoard" class="board"></div></div>
@@ -2312,6 +2322,7 @@ function drawMistakes() {
 }
 function mistakesSession(items) {
   let i = 0, okN = 0;
+  pzClaim('#mistakesBody');
   $('#mistakesBody').innerHTML = `<div class="row between"><h2 style="margin:0">Mis errores</h2><span class="muted small" id="pzInfo"></span></div>
     <div class="pzmsg" id="pzMsg"></div>
     <div class="boardbox small"><div id="pzBoard" class="board"></div></div>
@@ -2329,14 +2340,7 @@ function mistakesSession(items) {
     const g = x.game;
     $('#pzInfo').textContent = `${i} / ${items.length}`;
     $('#pzSrc').innerHTML = `${new Date(g.date).toLocaleDateString('es-CL', { day: '2-digit', month: 'short' })} vs ${esc(g.opp?.name || '')} · jugaste <b>${fig(x.played)}</b> (${x.cls === 'blunder' ? 'error grave' : 'error'})`;
-    startPuzzle(x, (ok) => {
-      const s = (state.mist[x.key] ||= { tries: 0, ok: false, streak: 0 });
-      s.tries++;
-      if (ok) { okN++; s.ok = true; s.streak = (s.streak || 0) + 1; s.due = Date.now() + Math.min(30, 2 ** s.streak) * DAY; }
-      else { s.ok = false; s.streak = 0; s.due = Date.now(); }
-      save();
-      window.dispatchEvent(new CustomEvent('jaque:mistake', { detail: { ok } }));
-    });
+    startPuzzle(x, (ok) => { if (ok) okN++; mistRecord(x, ok); });
     pzMsg(`${PZ.color === 'w' ? 'Juegas con blancas' : 'Juegas con negras'}: ¿cuál era la buena?`);
     PZ.renderBar = () => {
       $('#pzBar').innerHTML = PZ.done
@@ -4221,6 +4225,7 @@ $('#anaBack').onclick = () => {
   else if (A && A.from === 'profile') { show('home'); goTab('user'); }
   else if (A && A.from === 'mistakes') { show('home'); goTab('mistakes'); }
   else if (A && A.from === 'analyze') { show('home'); goTab('analyze'); }
+  else if (A && A.from === 'studies') { show('home'); goTab('studies'); }
   else if (A && A.from === 'home') { renderHome(); goTab('play'); show('home'); }
   else if (A && A.from === 'tournament') { show('home'); if (LAST_TOUR) openTournament(LAST_TOUR); else goTab('online'); }
   else { renderHome(); goTab('history'); show('home'); }
@@ -4701,6 +4706,819 @@ async function openFunnel() {
     <p class="small muted">"Volvieron" cuenta a quienes abrieron la app con su cuenta. Los días activos se registran desde el 11 de diciembre de 2026; las visitas, desde el 11 de diciembre de 2026 (no se cuentan navegadores con «No rastrear»).</p>`);
 }
 
+// ================================================================ Entrenar | Estudiar
+// Entrenar = práctica corta con resultado (problemas, errores, cálculo, finales, visión).
+// Estudiar = contenido a tu ritmo (lecciones, cursos, maestros, estudios propios, repertorio, análisis).
+state.lastSetup.trainSeg ||= 'train';
+function setTrainSeg(v) {
+  if (v !== 'train' && v !== 'study') v = 'train';
+  if (state.lastSetup.trainSeg !== v) { state.lastSetup.trainSeg = v; save(); }
+  $('#trainHub').classList.toggle('hidden', v !== 'train');
+  $('#studyHub').classList.toggle('hidden', v !== 'study');
+  $$('#trainSeg button').forEach((b) => b.classList.toggle('on', b.dataset.v === v));
+}
+$('#trainSeg').onclick = (e) => { const b = e.target.closest('button[data-v]'); if (b) { setTrainSeg(b.dataset.v); TAB_HOOKS.train(); } };
+$$('#tab-train [data-ic]').forEach((b) => b.insertAdjacentHTML('afterbegin', ico(b.dataset.ic)));
+setTrainSeg(state.lastSetup.trainSeg);
+{
+  const base = TAB_HOOKS.train;
+  TAB_HOOKS.train = () => {
+    setTrainSeg(state.lastSetup.trainSeg);
+    base();
+    drawPlanCard(); planFocus().then(drawPlanCard).catch(() => {});
+    const set = (id, txt, hot) => { const el = $('#' + id); if (el) { el.textContent = txt; el.classList.toggle('hot', !!hot); } };
+    set('hubCalc', state.calc.storm ? `Récord ${state.calc.storm}` : '');
+    set('hubStudies', STUDIES.length ? `${STUDIES.length} ${STUDIES.length === 1 ? 'estudio' : 'estudios'}` : '');
+    loadLessons().then((L) => { const n = L.lessons.filter((l) => state.lessons[l.id]?.done).length; set('hubLessons', `${n} de ${L.lessons.length}`); }).catch(() => {});
+  };
+}
+
+// ---------------------------------------------------------------- plan semanal y sesión de 10 minutos
+// Cada semana (lunes a domingo, hora de Chile) el plan fija un foco con el diagnóstico de tus partidas
+// y pide 5 sesiones. Una sesión mezcla tus errores pendientes, problemas del foco y dos desafíos.
+const PLAN_GOAL = 5, SESS_MS = 10 * 60000;
+const WEEK_DAYS = ['L', 'M', 'M', 'J', 'V', 'S', 'D'];
+function weekStart() {
+  const x = new Date(todayKey() + 'T12:00:00Z');
+  x.setUTCDate(x.getUTCDate() - ((x.getUTCDay() + 6) % 7));
+  return x.toISOString().slice(0, 10);
+}
+function weekDays(wk) { return [...Array(7)].map((_, i) => { const x = new Date(wk + 'T12:00:00Z'); x.setUTCDate(x.getUTCDate() + i); return x.toISOString().slice(0, 10); }); }
+function curPlan() {
+  const wk = weekStart();
+  if (!state.plan || state.plan.wk !== wk) { state.plan = { wk, focus: null, days: {} }; save(); }
+  return state.plan;
+}
+let PLAN_BUSY = null;
+async function planFocus() {
+  const P = curPlan();
+  if (P.focus && P.focus.length) return P.focus;
+  if (P.checked && Date.now() - P.checked < 30 * 60000 && P.focus) return P.focus;
+  PLAN_BUSY ||= (async () => {
+    MIST_GAMES ||= await myGamesForMistakes().catch(() => []);
+    const D = diagnose(MIST_GAMES);
+    P.focus = D.games >= 3 && D.errors >= 3 ? D.list.slice(0, 2).map((b) => b.kind) : [];
+    P.checked = Date.now(); save();
+  })().finally(() => { PLAN_BUSY = null; });
+  await PLAN_BUSY;
+  return P.focus;
+}
+function drawPlanCard() {
+  const el = $('#planCard'); if (!el) return;
+  const P = curPlan(), days = weekDays(P.wk), today = todayKey();
+  const n = days.filter((d) => P.days[d]).length, doneToday = !!P.days[today];
+  const focus = (P.focus || []).filter((k) => MIST_PATTERNS[k]);
+  const ftxt = focus.map((k) => MIST_PATTERNS[k].t.toLowerCase()).join(' y ');
+  el.innerHTML = `<div class="plan">
+    <div class="row between"><b class="plan-h">Tu plan de la semana</b><span class="small muted">${Math.min(n, PLAN_GOAL)} de ${PLAN_GOAL} sesiones</span></div>
+    <div class="plandays" aria-label="Días con sesión esta semana">${days.map((d, i) => `<span class="${P.days[d] ? 'on' : ''}${d === today ? ' today' : ''}">${P.days[d] ? '✓' : WEEK_DAYS[i]}</span>`).join('')}</div>
+    <div class="small planfocus">${focus.length ? `Foco: <b>${esc(ftxt)}</b>, según los errores de tus partidas.` : P.focus ? 'Foco: táctica general. Con 3 partidas tuyas analizadas, el plan se ajusta a tus errores.' : '<span class="muted">Revisando tus partidas…</span>'}</div>
+    <button class="btn ${doneToday ? '' : 'primary'} big" id="planGo">${ico('timer')} ${doneToday ? 'Hacer otra sesión' : 'Sesión de hoy · 10 minutos'}</button>
+    ${n >= PLAN_GOAL ? '<div class="small good" style="margin-top:6px">¡Cumpliste la meta de esta semana!</div>' : ''}
+  </div>`;
+  $('#planGo').onclick = () => { if (SESS) { clearInterval(sessTick); SESS = null; } $('#sessBody').innerHTML = ''; goTab('session'); };
+}
+// marca un error propio como corregido o pendiente (repetición espaciada); lo usan Mis errores y la sesión
+function mistRecord(x, ok) {
+  const s = (state.mist[x.key] ||= { tries: 0, ok: false, streak: 0 });
+  s.tries++;
+  if (ok) { s.ok = true; s.streak = (s.streak || 0) + 1; s.due = Date.now() + Math.min(30, 2 ** s.streak) * DAY; }
+  else { s.ok = false; s.streak = 0; s.due = Date.now(); }
+  save();
+  window.dispatchEvent(new CustomEvent('jaque:mistake', { detail: { ok } }));
+}
+let SESS = null, sessTick = null;
+async function buildSession() {
+  const focus = await planFocus().catch(() => []);
+  MIST_GAMES ||= await myGamesForMistakes().catch(() => []);
+  const now = Date.now();
+  const due = mistakesFrom(MIST_GAMES).filter((x) => { const s = state.mist[x.key]; return !s || !s.ok || (s.due && s.due <= now); })
+    .sort((x, y) => (state.mist[x.key] ? 1 : 0) - (state.mist[y.key] ? 1 : 0) || y.date - x.date).slice(0, 3);
+  const ths = focus.length ? focus.flatMap((k) => MIST_PATTERNS[k].th) : ['fork', 'pin', 'hangingPiece', 'mateIn2', 'discoveredAttack', 'skewer', 'deflection'];
+  const theme = [...Array(10 - due.length - 2)].map((_, i) => ({ kind: 'theme', th: ths[i % ths.length] }));
+  // los errores propios se reparten entre los problemas del foco
+  const items = [];
+  theme.forEach((t, i) => { items.push(t); if (due[i]) items.push({ kind: 'mist', x: due[i] }); });
+  return [...items, ...due.slice(theme.length).map((x) => ({ kind: 'mist', x })), { kind: 'hard' }, { kind: 'hard' }];
+}
+function sessLayout(title, clock = true) {
+  pzClaim('#sessBody');
+  $('#sessBody').innerHTML = `<div class="row between"><h2 style="margin:0">${title}</h2>${clock ? '<span class="bigclock" id="sessClock">10:00</span>' : ''}</div>
+    <div class="muted small" id="pzInfo"></div>
+    <div class="pzmsg" id="pzMsg"></div>
+    <div class="boardbox small"><div id="pzBoard" class="board"></div></div>
+    <div class="muted small center" id="pzSrc" style="margin-top:6px"></div>
+    <div class="pzbar" id="pzBar"></div>`;
+}
+async function startSession() {
+  clearInterval(sessTick); SESS = null; PZ = null;
+  sessLayout('Sesión de hoy');
+  pzMsg('<span class="muted">Preparando tu sesión…</span>');
+  const items = await buildSession();
+  const S = SESS = { items, i: 0, ok: 0, done: 0, start: Date.now(), end: Date.now() + SESS_MS, seen: new Set() };
+  track('session_start', { n: items.length });
+  sessTick = setInterval(() => {
+    if (SESS !== S) return clearInterval(sessTick);
+    const left = Math.max(0, S.end - Date.now()), el = $('#sessClock');
+    if (el) { el.textContent = fmtClock(left).replace(/\.\d$/, ''); el.classList.toggle('low', left < 60000); }
+    if (!left && !S.timeUp) { S.timeUp = true; if (!PZ || PZ.done) sessFinish(); else toast('Se acabó el tiempo: termina este problema'); }
+  }, 500);
+  sessNext();
+}
+async function sessNext() {
+  const S = SESS; if (!S) return;
+  if (S.i >= S.items.length || S.timeUp) return sessFinish();
+  const it = S.items[S.i++];
+  let p = null;
+  if (it.kind === 'mist') p = it.x;
+  else {
+    pzMsg('<span class="muted">Buscando problema…</span>');
+    const xs = await fetchPuzzles(it.kind === 'hard' ? { rating: pzRating().r + 200, count: 3, exclude: [...S.seen] } : { theme: it.th, count: 3, exclude: [...S.seen] }).catch(() => []);
+    if (SESS !== S) return;
+    p = xs.find((x) => !S.seen.has(x.id) && !state.pz.ids[x.id]) || xs.find((x) => !S.seen.has(x.id));
+  }
+  if (!p) return sessNext();
+  S.seen.add(p.id);
+  const label = it.kind === 'mist' ? 'Un error de tus partidas' : it.kind === 'hard' ? 'Desafío: sobre tu nivel' : 'Foco de la semana';
+  $('#pzInfo').textContent = `${S.i} de ${S.items.length} · ${label}${it.kind === 'mist' ? '' : ` · problema ${p.r}`}`;
+  $('#pzSrc').innerHTML = it.kind === 'mist' ? `${new Date(p.game.date).toLocaleDateString('es-CL', { day: '2-digit', month: 'short' })} vs ${esc(p.game.opp?.name || '')} · jugaste <b>${fig(p.played)}</b>` : p.lichess ? 'De una partida real · Lichess' : '';
+  startPuzzle(p, async (ok) => {
+    if (SESS !== S) return;
+    S.done++; if (ok) S.ok++;
+    if (it.kind === 'mist') mistRecord(p, ok);
+    else { if (p.lichess) $('#pzSrc').textContent = `Temas: ${p.src} · Lichess`; await recordPuzzle(p, ok); }
+    if (S.done >= 5) sessMarkDay(S);
+  });
+  if (it.kind === 'mist') pzMsg(`${PZ.color === 'w' ? 'Juegas con blancas' : 'Juegas con negras'}: ¿cuál era la buena?`);
+  PZ.renderBar = () => {
+    const bar = $('#pzBar'); if (!bar || SESS !== S) return;
+    const last = S.timeUp || S.i >= S.items.length;
+    bar.innerHTML = PZ.done
+      ? `<button class="btn primary" id="sessNx">${last ? 'Ver resumen' : 'Siguiente'}</button>${it.kind === 'mist' ? '<button class="btn" id="sessAna">Ver partida</button>' : ''}`
+      : '<button class="btn" id="pzHint">Pista</button><button class="btn" id="pzSol">Ver solución</button><button class="btn" id="sessStop">Terminar</button>';
+    $('#sessNx') && ($('#sessNx').onclick = sessNext);
+    $('#sessAna') && ($('#sessAna').onclick = () => { openAnalysis(p.game, 'mistakes'); A.ply = p.ply; gotoPly(p.ply); });
+    $('#pzHint') && ($('#pzHint').onclick = pzHint);
+    $('#pzSol') && ($('#pzSol').onclick = pzShowSolution);
+    $('#sessStop') && ($('#sessStop').onclick = sessFinish);
+  };
+  PZ.renderBar();
+}
+function sessMarkDay(S) {
+  const P = curPlan(), t = todayKey(), first = !P.days[t];
+  P.days[t] = { n: Math.max(P.days[t]?.n || 0, S.done), ok: Math.max(P.days[t]?.ok || 0, S.ok) };
+  save();
+  if (first && !S.marked) { S.marked = true; window.dispatchEvent(new CustomEvent('jaque:session')); }
+}
+function sessFinish() {
+  const S = SESS; if (!S) return;
+  clearInterval(sessTick); SESS = null;
+  if (PZ) { PZ.done = true; try { pzSync(PZ.lastUci); } catch {} }
+  if (S.done >= 5) sessMarkDay(S);
+  const P = curPlan(), n = weekDays(P.wk).filter((d) => P.days[d]).length;
+  const mins = Math.max(1, Math.round((Date.now() - S.start) / 60000));
+  track('session_done', { done: S.done, ok: S.ok, mins });
+  $('#pzInfo').textContent = '';
+  pzMsg(`<b>Sesión terminada:</b> ${S.ok} de ${S.done} correctos en ${mins} min.<br>${S.done >= 5
+    ? `Llevas ${Math.min(n, PLAN_GOAL)} de ${PLAN_GOAL} sesiones esta semana.${n >= PLAN_GOAL ? ' ¡Meta cumplida!' : ''}`
+    : 'Para que cuente en tu plan, resuelve al menos 5 problemas.'}`, S.ok >= S.done * 0.7 && S.done ? 'good' : '');
+  $('#pzBar').innerHTML = '<button class="btn primary" id="sessBack">Volver a Entrenar</button><button class="btn" id="sessAgain">Otra sesión</button>';
+  $('#sessBack').onclick = () => goTab('trainhub');
+  $('#sessAgain').onclick = startSession;
+}
+TAB_HOOKS.session = () => {
+  if (SESS && $('#sessBody #pzBoard')) return;   // volver a una sesión en curso
+  startSession();
+};
+
+// ---------------------------------------------------------------- cálculo: contra el reloj y a ciegas
+state.calc ||= { storm: 0, blind: 0 };
+let CALC = null, calcTick = null;
+function renderCalc() {
+  if (CALC && CALC.running && $('#calcBody #pzBoard')) return;
+  CALC = null; clearInterval(calcTick);
+  $('#calcBody').innerHTML = `<h2>Cálculo</h2>
+    <p class="muted small" style="margin-top:0">Velocidad y visualización. Estos modos no cambian tu rating de problemas.</p>
+    <div class="hub">
+      <button class="hubcard wide" data-calc="storm"><span class="hi">${ico('timer')}</span><b>Contra el reloj</b><small>3 minutos. Cada acierto sube la dificultad y cada error resta 10 segundos. ${state.calc.storm ? `Récord: ${state.calc.storm}` : 'Sin récord'}</small></button>
+      <button class="hubcard wide" data-calc="blind"><span class="hi">${ico('eyeoff')}</span><b>Problemas a ciegas</b><small>Memoriza la posición. Después las piezas desaparecen y resuelves de memoria. ${state.calc.blind ? `Mejor racha: ${state.calc.blind}` : 'Sin récord'}</small></button>
+      <button class="hubcard wide" data-calc="game"><span class="hi">${ico('bot')}</span><b>Partida a ciegas</b><small>Contra el bot, con tu nivel y tu reloj de siempre</small></button>
+    </div>`;
+  $('#calcBody').onclick = (e) => {
+    const b = e.target.closest('[data-calc]'); if (!b) return;
+    const k = b.dataset.calc;
+    if (k === 'game') $('#blindBtn').click(); else if (k === 'storm') startStorm(); else startBlind();
+  };
+}
+TAB_HOOKS.calc = renderCalc;
+function calcLayout(title, extra = '') {
+  pzClaim('#calcBody');
+  $('#calcBody').onclick = null;
+  $('#calcBody').innerHTML = `<div class="row between"><h2 style="margin:0">${title}</h2><span class="bigclock" id="calcClock"></span></div>
+    <div class="muted small" id="pzInfo"></div>
+    <div class="pzmsg" id="pzMsg"></div>
+    <div class="boardbox small"><div id="pzBoard" class="board"></div></div>
+    ${extra}
+    <div class="pzbar" id="pzBar"></div>`;
+}
+function calcMenuBar(again) {
+  $('#pzBar').innerHTML = '<button class="btn primary" id="calcAgain">Otra vez</button><button class="btn" id="calcMenu">Menú</button>';
+  $('#calcAgain').onclick = again;
+  $('#calcMenu').onclick = () => { CALC = null; renderCalc(); };
+}
+function startStorm() {
+  clearInterval(calcTick);
+  calcLayout('Contra el reloj');
+  const C = CALC = { kind: 'storm', score: 0, miss: 0, end: Date.now() + 180000, running: true, seen: new Set(), r: Math.max(500, pzRating().r - 500), queue: [] };
+  $('#pzBar').innerHTML = '<button class="btn" id="calcStop">Terminar</button>';
+  $('#calcStop').onclick = () => stormEnd(C);
+  calcTick = setInterval(() => {
+    if (CALC !== C) return clearInterval(calcTick);
+    const left = Math.max(0, C.end - Date.now());
+    const el = $('#calcClock'); if (el) { el.textContent = fmtClock(left).replace(/\.\d$/, ''); el.classList.toggle('low', left < 30000); }
+    if (!left) stormEnd(C);
+  }, 200);
+  stormNext(C);
+}
+const stormInfo = (C) => { $('#pzInfo').innerHTML = `<b>${C.score}</b> resueltos · ${C.miss} errores · nivel ${C.r}`; };
+async function stormNext(C) {
+  if (CALC !== C || !C.running) return;
+  stormInfo(C);
+  if (!C.queue.length) {
+    pzMsg('<span class="muted">Buscando problema…</span>');
+    C.queue = (await fetchPuzzles({ rating: C.r, count: 5, exclude: [...C.seen] }).catch(() => [])).filter((x) => !C.seen.has(x.id));
+    if (CALC !== C || !C.running) return;
+  }
+  const p = C.queue.shift();
+  if (!p) { pzMsg('No encontramos más problemas.', 'bad'); return stormEnd(C); }
+  C.seen.add(p.id);
+  if (C.queue.length < 2) fetchPuzzles({ rating: C.r + 120, count: 5, exclude: [...C.seen] }).then((xs) => { if (CALC === C) C.queue.push(...xs.filter((x) => !C.seen.has(x.id))); }).catch(() => {});
+  startPuzzle({ ...p, delay: 250 }, (ok) => {
+    if (CALC !== C || !C.running) return;
+    if (ok) { C.score++; C.r += 60; beep(880, 0.05); } else { C.miss++; C.end -= 10000; }
+    stormInfo(C);
+    setTimeout(() => stormNext(C), ok ? 300 : 900);
+  });
+}
+function stormEnd(C) {
+  if (!C.running) return;
+  C.running = false; clearInterval(calcTick);
+  if (PZ) { PZ.done = true; try { pzSync(PZ.lastUci); } catch {} }
+  const prev = state.calc.storm || 0, rec = C.score > prev;
+  if (rec) { state.calc.storm = C.score; save(); }
+  track('calc_storm', { score: C.score, miss: C.miss });
+  $('#calcClock').textContent = '0:00';
+  pzMsg(`${rec ? '¡Nuevo récord! ' : ''}<b>${C.score}</b> resueltos en 3 minutos, con ${C.miss} ${C.miss === 1 ? 'error' : 'errores'}.${rec ? '' : ` Tu récord es ${prev}.`}`, rec ? 'good' : '');
+  calcMenuBar(startStorm);
+}
+function startBlind() {
+  clearInterval(calcTick);
+  calcLayout('Problemas a ciegas', '<div class="blindline" id="blindLine"></div>');
+  CALC = { kind: 'blind', run: 0, running: true, seen: new Set() };
+  blindNext(CALC);
+}
+async function blindNext(C) {
+  if (CALC !== C) return;
+  const el = $('#pzBoard'); el.classList.remove('blind');
+  $('#blindLine').innerHTML = '';
+  pzMsg('<span class="muted">Buscando problema…</span>');
+  const xs = await fetchPuzzles({ rating: Math.max(500, pzRating().r - 350 + C.run * 40), count: 5, exclude: [...C.seen] }).catch(() => []);
+  if (CALC !== C) return;
+  const p0 = xs.filter((x) => !C.seen.has(x.id)).sort((a, b) => a.moves.length - b.moves.length)[0];
+  if (!p0) { pzMsg('No encontramos problemas ahora. Intenta más tarde.', 'bad'); calcMenuBar(startBlind); return; }
+  C.seen.add(p0.id);
+  const mem = Math.max(4, 9 - Math.floor(C.run / 2)) * 1000;
+  const log = [], peeks = { n: 0 };
+  let t0 = Date.now();
+  startPuzzle({ ...p0, delay: mem }, (ok) => {
+    if (CALC !== C) return;
+    el.classList.remove('blind');
+    if (ok && !peeks.n) {
+      C.run++;
+      if (C.run > (state.calc.blind || 0)) { state.calc.blind = C.run; save(); }
+      $('#pzInfo').innerHTML = `Racha: <b>${C.run}</b> · récord ${state.calc.blind}`;
+      setTimeout(() => { if (CALC === C) blindNext(C); }, 1200);
+    } else if (ok) {
+      pzMsg('Resuelto, pero mirando: no suma a la racha.', '');
+      $('#pzBar').innerHTML = '<button class="btn primary" id="blNext">Siguiente</button><button class="btn" id="calcMenu">Menú</button>';
+      $('#blNext').onclick = () => blindNext(C); $('#calcMenu').onclick = () => { CALC = null; renderCalc(); };
+    } else {
+      track('calc_blind', { run: C.run });
+      const run = C.run; C.run = 0;
+      setTimeout(() => { if (CALC === C) { pzShowSolution(); pzMsg(`Se acabó la racha: <b>${run}</b>. Esta es la solución.`, 'bad'); calcMenuBar(startBlind); } }, 700);
+    }
+  });
+  PZ.onMove = (m) => {
+    log.push(m.san);
+    if (log.length === 1) { el.classList.add('blind'); pzCg.set({ movable: { showDests: false } }); }
+    const mine = log.length % 2 === 0;
+    $('#blindLine').innerHTML = `Jugadas: ${log.map((s, i) => `<b class="${i % 2 ? 'me' : ''}">${fig(s)}</b>`).join(' ')}`;
+    if (!mine && log.length > 1) pzMsg(`El rival responde <b>${fig(m.san)}</b>. Sigue de memoria.`);
+    if (log.length === 1) pzMsg(`El rival jugó <b>${fig(m.san)}</b>. Encuentra la mejor respuesta de memoria.`);
+  };
+  pzCg.set({ movable: { showDests: true } });
+  $('#pzInfo').innerHTML = `Racha: <b>${C.run}</b> · juegas con ${PZ.color === 'w' ? 'blancas' : 'negras'}`;
+  const tick = setInterval(() => {
+    if (CALC !== C || log.length) return clearInterval(tick);
+    pzMsg(`Memoriza la posición: <b>${Math.ceil((mem - (Date.now() - t0)) / 1000)}</b> s`);
+  }, 250);
+  pzMsg(`Memoriza la posición: <b>${mem / 1000}</b> s`);
+  $('#pzBar').innerHTML = '<button class="btn" id="blPeek">Mirar 2 s</button><button class="btn" id="calcMenu">Menú</button>';
+  $('#blPeek').onclick = () => {
+    if (!log.length || PZ.done) return;
+    peeks.n++; el.classList.remove('blind');
+    setTimeout(() => { if (CALC === C && PZ && !PZ.done) el.classList.add('blind'); }, 2000);
+  };
+  $('#calcMenu').onclick = () => { CALC = null; renderCalc(); };
+  PZ.renderBar = () => {};
+}
+
+// ---------------------------------------------------------------- lecciones de conceptos
+// Contenido propio en vendor/lessons.json: pasos con diagramas y ejercicios. Las jugadas de los ejercicios
+// están verificadas con Stockfish (una sola buena, o todas las equivalentes en `alt`).
+let LESSONS = null, LES = null, lesCg = null;
+const loadLessons = () => (LESSONS ||= fetch('vendor/lessons.json').then((r) => r.json()));
+state.lessons ||= {};
+async function renderLessons() {
+  LES = null;
+  $('#lessonsBack').classList.remove('hidden');
+  const L = await loadLessons();
+  const done = L.lessons.filter((l) => state.lessons[l.id]?.done).length;
+  $('#lessonsBody').innerHTML = `<h2>Lecciones</h2>
+    <div class="muted small">${done} de ${L.lessons.length} terminadas. Cada lección explica una idea con diagramas y termina con dos ejercicios.</div>
+    ${L.groups.map(([g, label]) => `<div class="list-title">${label}</div>` + L.lessons.filter((l) => l.g === g).map((l) => {
+      const st = state.lessons[l.id];
+      return `<button class="drill ${st?.done ? 'done' : ''}" data-les="${l.id}"><span class="dmark">${st?.done ? '✓' : L.lessons.indexOf(l) + 1}</span>
+        <span class="dmain"><b>${esc(l.t)}</b><small>${esc(l.sub)}${st?.done ? ` · ${st.ok} de ${l.ex.length} ejercicios bien` : ''}</small></span></button>`;
+    }).join('')).join('')}`;
+  $('#lessonsBody').onclick = (e) => { const b = e.target.closest('[data-les]'); if (b) openLesson(L.lessons.find((l) => l.id === b.dataset.les)); };
+}
+TAB_HOOKS.lessons = () => { if (!LES || !$('#lessonsBody').innerHTML.trim()) renderLessons(); };
+function openLesson(l) {
+  $('#lessonsBack').classList.add('hidden');
+  pzClaim('#lessonsBody');
+  $('#lessonsBody').onclick = null;
+  LES = { l, i: 0, ans: {} };
+  track('lesson_open', { id: l.id });
+  drawLesson();
+}
+const lesShapes = (s) => [...(s.ar || []).map((a) => ({ orig: a.slice(0, 2), dest: a.slice(2, 4), brush: 'green' })), ...(s.sq || []).map((q) => ({ orig: q, brush: 'blue' }))];
+function drawLesson() {
+  const { l, i } = LES, nS = l.steps.length, total = nS + l.ex.length;
+  const body = $('#lessonsBody');
+  if (i >= total) return lessonDone();
+  const head = `<div class="row between"><button class="btn ghost small" id="lesList">‹ Lecciones</button><span class="muted small">${i < nS ? `Paso ${i + 1} de ${nS}` : `Ejercicio ${i - nS + 1} de ${l.ex.length}`}</span></div>
+    <h2 style="margin:6px 0 6px">${esc(l.t)}</h2><div class="lesprog"><i style="width:${Math.round(((i + 1) / total) * 100)}%"></i></div>`;
+  const view = (fen, shapes, or = 'white') => {
+    lesCg = Chessground($('#lesBoard'), { fen, orientation: or, viewOnly: true, coordinates: true, animation: { duration: 200 }, drawable: { enabled: false, visible: true, autoShapes: shapes } });
+  };
+  if (i < nS) {
+    const s = l.steps[i];
+    body.innerHTML = head + `<div class="boardbox small"><div id="lesBoard" class="board"></div></div>
+      <div class="lestext">${s.t}</div>
+      <div class="pzbar"><button class="btn" id="lesPrev"${i ? '' : ' disabled'}>Anterior</button><button class="btn primary" id="lesNext">${i === nS - 1 ? 'Ir a los ejercicios' : 'Siguiente'}</button></div>`;
+    view(s.fen, lesShapes(s));
+    $('#lesPrev').onclick = () => { LES.i--; drawLesson(); };
+    $('#lesNext').onclick = () => { LES.i++; drawLesson(); };
+  } else {
+    const k = i - nS, e = l.ex[k];
+    if (e.moves) {
+      body.innerHTML = head + `<div class="pzmsg" id="pzMsg"></div><div class="boardbox small"><div id="pzBoard" class="board"></div></div>
+        <div class="lestext hidden" id="lesWhy"></div><div class="pzbar" id="pzBar"></div>`;
+      pzCg = null;
+      startPuzzle({ id: `les:${l.id}:${k}`, fen: e.fen, moves: e.moves, alt: e.alt, opp: false }, (ok) => { if (!(k in LES.ans)) LES.ans[k] = ok; });
+      pzMsg(esc(e.t));
+      PZ.renderBar = () => {
+        if (!LES || LES.l !== l) return;
+        if (PZ.done) { const w = $('#lesWhy'); w.innerHTML = `<b>${LES.ans[k] ? '¡Bien!' : 'La idea:'}</b> ${esc(e.ok)}`; w.classList.remove('hidden'); }
+        $('#pzBar').innerHTML = PZ.done ? '<button class="btn primary" id="lesNext">Siguiente</button>'
+          : '<button class="btn" id="pzHint">Pista</button><button class="btn" id="pzSol">Ver solución</button>';
+        $('#lesNext') && ($('#lesNext').onclick = () => { PZ = null; LES.i++; drawLesson(); });
+        $('#pzHint') && ($('#pzHint').onclick = pzHint);
+        $('#pzSol') && ($('#pzSol').onclick = pzShowSolution);
+      };
+      PZ.renderBar();
+    } else {
+      // las opciones se muestran en orden aleatorio
+      const order = e.opts.map((_, j) => j).sort(() => Math.random() - 0.5);
+      body.innerHTML = head + (e.fen ? '<div class="boardbox small"><div id="lesBoard" class="board"></div></div>' : '') +
+        `<div class="lesq">${esc(e.q)}</div><div class="lesopts">${order.map((j) => `<button class="btn" data-opt="${j}">${esc(e.opts[j])}</button>`).join('')}</div>
+        <div class="lestext hidden" id="lesWhy"></div><div class="pzbar"><button class="btn primary hidden" id="lesNext">Siguiente</button></div>`;
+      if (e.fen) view(e.fen, []);
+      $('.lesopts').onclick = (ev) => {
+        const b = ev.target.closest('[data-opt]'); if (!b || (k in LES.ans)) return;
+        const ok = +b.dataset.opt === e.a;
+        LES.ans[k] = ok;
+        b.classList.add(ok ? 'ok' : 'bad');
+        if (!ok) $(`.lesopts [data-opt="${e.a}"]`).classList.add('ok');
+        if (ok) { beep(660, 0.1, 'sine', 0.15); } else { beep(180, 0.12, 'square', 0.12); vibrate(40); }
+        const w = $('#lesWhy'); w.innerHTML = `<b>${ok ? '¡Correcto!' : 'No es esa.'}</b> ${esc(e.why)}`; w.classList.remove('hidden');
+        $('#lesNext').classList.remove('hidden');
+      };
+      $('#lesNext').onclick = () => { LES.i++; drawLesson(); };
+    }
+  }
+  $('#lesList').onclick = () => { PZ = null; renderLessons(); };
+}
+async function lessonDone() {
+  const { l } = LES, L = await loadLessons();
+  const ok = Object.values(LES.ans).filter(Boolean).length;
+  const prev = state.lessons[l.id];
+  state.lessons[l.id] = { done: true, ok: Math.max(ok, prev?.ok || 0), at: Date.now() };
+  save();
+  track('lesson_done', { id: l.id, ok });
+  const next = L.lessons[L.lessons.indexOf(l) + 1];
+  $('#lessonsBody').innerHTML = `<div class="row between"><button class="btn ghost small" id="lesList">‹ Lecciones</button><span></span></div>
+    <h2 style="margin:6px 0 6px">${esc(l.t)}</h2><div class="lesprog"><i style="width:100%"></i></div>
+    <div class="card"><b>Lección terminada</b><div class="muted small">${ok} de ${l.ex.length} ejercicios bien al primer intento.</div></div>
+    ${l.th && PZ_THEMES[l.th] ? `<button class="btn primary big" id="lesPractice">Practicar: problemas de ${esc(PZ_THEMES[l.th].toLowerCase())}</button>` : ''}
+    ${next ? `<button class="btn big" id="lesNextL" style="margin-top:10px">Siguiente lección: ${esc(next.t)}</button>` : ''}
+    <button class="btn ghost big" id="lesAgain" style="margin-top:10px">Repetir la lección</button>`;
+  $('#lesList').onclick = renderLessons;
+  $('#lesPractice') && ($('#lesPractice').onclick = () => { LES = null; goTab('puzzles'); pzSession('theme', l.th); });
+  $('#lesNextL') && ($('#lesNextL').onclick = () => openLesson(next));
+  $('#lesAgain').onclick = () => openLesson(l);
+}
+
+// ================================================================ Mis estudios
+// Un estudio tiene capítulos; cada capítulo es un árbol de jugadas con variantes, comentarios y flechas.
+// Nodo: { s: SAN, c?: comentario, sh?: [{o, d?, b}], ch: [hijos] }; ch[0] es la línea principal.
+// Se guarda en el teléfono y, con cuenta, en la nube; un estudio público se puede ver con su link.
+let STUDIES = (() => { const d = getSession('studies'); return Array.isArray(d) ? d : []; })();
+let ST = null, stCg = null, stSaveT = null, STUDY_SYNC = 0;
+const newId = () => (crypto.randomUUID ? crypto.randomUUID() : 'xxxxxxxx-xxxx-4xxx-8xxx-xxxxxxxxxxxx'.replace(/x/g, () => (Math.random() * 16 | 0).toString(16)));
+const saveStudiesLocal = () => setSession('studies', STUDIES);
+const stChap = () => ST.study.chapters[ST.ci];
+function stNode(path = ST.path) { let n = stChap().root; for (const i of path) n = n.ch[i]; return n; }
+function stChess(path = ST.path) {
+  const c = new Chess(stChap().fen || undefined);
+  let n = stChap().root; for (const i of path) { n = n.ch[i]; c.move(n.s); }
+  return c;
+}
+const newChapter = (name, fen = null, root = { s: null, ch: [] }) => ({ name: name || 'Capítulo', fen, root });
+async function syncStudies() {
+  if (!loggedIn() || Date.now() - STUDY_SYNC < 20000) return;
+  STUDY_SYNC = Date.now();
+  let rows; try { rows = await rpc('my_studies'); } catch { return; }
+  const byId = new Map(rows.map((r) => [r.id, r]));
+  const out = [];
+  for (const s of STUDIES) {
+    const r = byId.get(s.id);
+    if (r) { byId.delete(s.id); const upd = Date.parse(r.updated_at); out.push(upd > (s.upd || 0) ? { id: r.id, title: r.title, chapters: r.data.chapters, pub: r.is_public, upd, cl: 1 } : s); }
+    else if (s.cl) continue;   // estaba en la nube y se borró desde otro dispositivo
+    else { out.push(s); stPush(s); }
+  }
+  for (const r of byId.values()) out.push({ id: r.id, title: r.title, chapters: r.data.chapters, pub: r.is_public, upd: Date.parse(r.updated_at), cl: 1 });
+  STUDIES = out.sort((a, b) => (b.upd || 0) - (a.upd || 0));
+  saveStudiesLocal();
+}
+async function stPush(s) {
+  if (!loggedIn()) return;
+  try {
+    const ts = await rpc('save_study', { p_id: s.id, p_title: s.title, p_data: { chapters: s.chapters }, p_public: !!s.pub });
+    s.upd = Date.parse(ts); s.cl = 1; saveStudiesLocal();
+  } catch (err) { if (navigator.onLine) toast(errMsg(err), 3500); }
+}
+function stDirty(now) {
+  const s = ST.study; s.upd = Date.now();
+  saveStudiesLocal();
+  clearTimeout(stSaveT);
+  if (now) stPush(s); else stSaveT = setTimeout(() => stPush(s), 1500);
+}
+async function renderStudies() {
+  if (ST && $('#stBoard')) return;
+  ST = null;
+  $('#studiesBack').classList.remove('hidden');
+  drawStudyList();
+  await syncStudies();
+  if (!ST && $('#tab-studies').classList.contains('active')) drawStudyList();
+}
+TAB_HOOKS.studies = renderStudies;
+function drawStudyList() {
+  $('#studiesBody').innerHTML = `<h2>Mis estudios</h2>
+    <p class="muted small" style="margin-top:0">Arma tus propios análisis: jugadas con variantes, comentarios y flechas, ordenados en capítulos. ${loggedIn() ? 'Se guardan en tu cuenta y puedes compartirlos con un link.' : 'Se guardan en este teléfono; con una cuenta quedan en la nube y los puedes compartir.'}</p>
+    <div class="row gap"><button class="btn primary" id="stNew">${ico('plus')} Nuevo estudio</button><button class="btn" id="stImport">Importar PGN</button></div>
+    <div id="stList" style="margin-top:12px">${STUDIES.length ? STUDIES.map((s) => `<button class="ccard" data-st="${s.id}"><div class="row between"><b>${esc(s.title)}</b>${s.pub ? '<span class="pill">Público</span>' : ''}</div>
+      <div class="muted small">${s.chapters.length} ${s.chapters.length === 1 ? 'capítulo' : 'capítulos'} · ${fmtWhen(s.upd || Date.now())}</div></button>`).join('')
+      : '<div class="empty">Todavía no tienes estudios. Crea uno para guardar una apertura, un final o el análisis de una partida.</div>'}</div>`;
+  $('#stNew').onclick = () => stNewSheet();
+  $('#stImport').onclick = () => stPgnSheet(null);
+  $('#stList').onclick = (e) => { const b = e.target.closest('[data-st]'); if (b) openStudy(STUDIES.find((s) => s.id === b.dataset.st)); };
+}
+function stNewSheet() {
+  openSheet(`<div class="sheethead"><b>Nuevo estudio</b><button class="btn ghost small" data-close aria-label="Cerrar">✕</button></div>
+    <label class="lbl">Nombre</label><input id="stTitle" maxlength="80" placeholder="Por ejemplo: Mi Siciliana" autocomplete="off">
+    <button class="btn primary big" id="stCreate" style="margin-top:12px">Crear</button>`, (box) => {
+    const go = () => {
+      const t = box.querySelector('#stTitle').value.trim() || 'Estudio sin nombre';
+      const s = { id: newId(), title: t.slice(0, 80), chapters: [newChapter('Capítulo 1')], pub: false, upd: Date.now() };
+      STUDIES.unshift(s); saveStudiesLocal(); closeSheet(); track('study_new');
+      openStudy(s); stDirty(true);
+    };
+    box.querySelector('#stCreate').onclick = go;
+    box.querySelector('#stTitle').onkeydown = (e) => { if (e.key === 'Enter') go(); };
+    setTimeout(() => box.querySelector('#stTitle').focus(), 50);
+  });
+}
+// pegar un PGN: crea un estudio nuevo (study = null) o agrega capítulos al abierto
+function stPgnSheet(study) {
+  openSheet(`<div class="sheethead"><b>${study ? 'Agregar capítulos desde PGN' : 'Importar PGN'}</b><button class="btn ghost small" data-close aria-label="Cerrar">✕</button></div>
+    <p class="small muted" style="margin-top:0">Pega una o varias partidas. Se conservan las variantes, los comentarios y las flechas (como los exporta Lichess). Cada partida queda como un capítulo.</p>
+    <textarea id="stPgn" rows="8" placeholder="1. e4 e5 2. Nf3 (2. f4 exf4) Nc6 {Defiende el peón}"></textarea>
+    <div class="small lgerr" id="stPgnErr" role="alert"></div>
+    <button class="btn primary big" id="stPgnGo" style="margin-top:10px">Importar</button>`, (box) => {
+    box.querySelector('#stPgnGo').onclick = () => {
+      const txt = box.querySelector('#stPgn').value;
+      const chs = parsePgnChapters(txt);
+      if (!chs.length) { box.querySelector('#stPgnErr').textContent = 'No encontramos jugadas válidas en ese texto.'; return; }
+      closeSheet();
+      if (study) { study.chapters.push(...chs.slice(0, 64 - study.chapters.length)); ST.ci = study.chapters.length - 1; ST.path = []; stDirty(true); stDraw(); toast(`${chs.length} ${chs.length === 1 ? 'capítulo agregado' : 'capítulos agregados'}`); return; }
+      const s = { id: newId(), title: (chs[0].study || chs[0].name || 'Estudio importado').slice(0, 80), chapters: chs.slice(0, 64), pub: false, upd: Date.now() };
+      STUDIES.unshift(s); saveStudiesLocal(); track('study_import', { n: chs.length });
+      openStudy(s); stDirty(true);
+    };
+  });
+}
+// ---- PGN con variantes y comentarios
+const PGN_COL = { G: 'green', R: 'red', Y: 'yellow', B: 'blue' }, COL_PGN = { green: 'G', red: 'R', yellow: 'Y', blue: 'B' };
+function parsePgnChapters(text) {
+  const games = String(text || '').replace(/\r/g, '').split(/\n\s*\n(?=\s*\[)/);
+  return games.map(parsePgnOne).filter(Boolean);
+}
+function parsePgnOne(txt) {
+  const hdr = {};
+  txt = txt.replace(/^\s*\[(\w+)\s+"((?:[^"\\]|\\.)*)"\]\s*$/gm, (_, k, v) => { hdr[k] = v.replace(/\\(.)/g, '$1'); return ''; });
+  const fen = hdr.FEN || null;
+  let c0; try { c0 = new Chess(fen || undefined); } catch { return null; }
+  const root = { s: null, ch: [] };
+  let cur = { parent: root, chess: c0, prevParent: null, prevChess: null, skip: false };
+  const stack = [];
+  let any = false, m;
+  const addComment = (node, raw) => {
+    let t = raw;
+    const sh = [];
+    t = t.replace(/\[%cal\s+([^\]]*)\]/g, (_, xs) => { for (const a of xs.split(',')) { const q = a.trim(); if (/^[GRYB][a-h][1-8][a-h][1-8]$/.test(q)) sh.push({ o: q.slice(1, 3), d: q.slice(3, 5), b: PGN_COL[q[0]] }); } return ''; });
+    t = t.replace(/\[%csl\s+([^\]]*)\]/g, (_, xs) => { for (const a of xs.split(',')) { const q = a.trim(); if (/^[GRYB][a-h][1-8]$/.test(q)) sh.push({ o: q.slice(1, 3), b: PGN_COL[q[0]] }); } return ''; });
+    t = t.replace(/\[%[^\]]*\]/g, '').replace(/\s+/g, ' ').trim();
+    if (t) node.c = ((node.c ? node.c + ' ' : '') + t).slice(0, 2000);
+    if (sh.length) node.sh = [...(node.sh || []), ...sh].slice(0, 40);
+  };
+  const re = /\{([^}]*)\}|;[^\n]*|(\()|(\))|(\$\d+)|([^\s{}();]+)/g;
+  while ((m = re.exec(txt))) {
+    if (m[1] !== undefined) { if (!cur.skip) addComment(cur.parent, m[1]); continue; }
+    if (m[2]) {
+      stack.push(cur);
+      cur = cur.prevParent && !cur.skip ? { parent: cur.prevParent, chess: new Chess(cur.prevChess.fen()), prevParent: null, prevChess: null, skip: false } : { skip: true };
+      continue;
+    }
+    if (m[3]) { if (stack.length) cur = stack.pop(); continue; }
+    if (m[4] || cur.skip) continue;
+    let tok = m[5].replace(/^\d+\.+/, '');
+    if (!tok || /^(1-0|0-1|1\/2-1\/2|\*)$/.test(tok) || !/^[a-hKQRBNO0]/.test(tok)) continue;
+    tok = tok.replace(/^0-0-0/, 'O-O-O').replace(/^0-0/, 'O-O').replace(/[!?]+$/, '');
+    const before = new Chess(cur.chess.fen());
+    let mv = null; try { mv = cur.chess.move(tok); } catch {}
+    if (!mv) { cur.skip = true; continue; }
+    let node = cur.parent.ch.find((x) => x.s === mv.san);
+    if (!node) { node = { s: mv.san, ch: [] }; cur.parent.ch.push(node); }
+    cur.prevParent = cur.parent; cur.prevChess = before; cur.parent = node; any = true;
+  }
+  if (!any && !fen) return null;
+  const ev = hdr.Event && hdr.Event !== '?' ? hdr.Event : '';
+  const name = hdr.ChapterName || (ev.includes(': ') ? ev.split(': ').slice(1).join(': ') : '') || (hdr.White && hdr.Black && hdr.White !== '?' ? `${hdr.White} – ${hdr.Black}` : '') || ev || 'Capítulo';
+  const ch = newChapter(name.slice(0, 80), fen, root);
+  if (ev.includes(': ')) ch.study = ev.split(': ')[0];
+  return ch;
+}
+function stPgn(st, ci) {
+  const chap = st.chapters[ci], c0 = new Chess(chap.fen || undefined);
+  const ply0 = (c0.moveNumber() - 1) * 2 + (c0.turn() === 'b' ? 1 : 0);
+  const cm = (n) => {
+    const sh = n.sh || [];
+    const cal = sh.filter((s) => s.d).map((s) => (COL_PGN[s.b] || 'G') + s.o + s.d), csl = sh.filter((s) => !s.d).map((s) => (COL_PGN[s.b] || 'G') + s.o);
+    const t = [(n.c || '').replace(/[{}]/g, ''), csl.length ? `[%csl ${csl.join(',')}]` : '', cal.length ? `[%cal ${cal.join(',')}]` : ''].filter(Boolean).join(' ');
+    return t ? ` {${t}}` : '';
+  };
+  const mv = (n, ply, force) => `${ply % 2 === 0 ? `${ply / 2 + 1}. ` : force ? `${Math.floor(ply / 2) + 1}... ` : ''}${n.s}${cm(n)}`;
+  const line = (parent, ply, force) => {
+    const out = [];
+    let node = parent, f = force;
+    while (node.ch.length) {
+      const main = node.ch[0];
+      out.push(mv(main, ply, f)); f = !!main.c;
+      for (let k = 1; k < node.ch.length; k++) { out.push(`(${[mv(node.ch[k], ply, true), line(node.ch[k], ply + 1, !!node.ch[k].c)].filter(Boolean).join(' ')})`); f = true; }
+      node = main; ply++;
+    }
+    return out.join(' ');
+  };
+  const h = [['Event', `${st.title}: ${chap.name}`], ['Site', 'AndesChess'], ['Result', '*'], ['ChapterName', chap.name]];
+  if (chap.fen) h.push(['SetUp', '1'], ['FEN', chap.fen]);
+  return h.map(([k, v]) => `[${k} "${String(v).replace(/["\\]/g, '\\$&')}"]`).join('\n') + '\n\n' + [cm(chap.root).trim(), line(chap.root, ply0, true), '*'].filter(Boolean).join(' ') + '\n';
+}
+// ---- editor / visor
+function openStudy(s, ro = false, author = null) {
+  if (!s) return;
+  $('#studiesBack').classList.add('hidden');
+  ST = { study: s, ci: 0, path: [], ro, author, orient: 'white' };
+  track('study_open', { ro });
+  $('#studiesBody').onclick = null;
+  $('#studiesBody').innerHTML = `<div class="row between"><button class="btn ghost small" id="stBack">‹ ${ro ? 'Estudiar' : 'Mis estudios'}</button><button class="btn small" id="stMore">Opciones</button></div>
+    <h2 id="stTitleH" style="margin:6px 0 2px"></h2>
+    <div class="muted small" id="stAuthor"></div>
+    <select id="stChap" aria-label="Capítulo" style="margin:8px 0"></select>
+    <div class="boardbox small"><div id="stBoard" class="board"></div></div>
+    <div class="row gap stnav"><button class="btn" data-stn="first" aria-label="Inicio">${ico('first')}</button><button class="btn" data-stn="prev" aria-label="Anterior">${ico('prev')}</button><button class="btn" data-stn="next" aria-label="Siguiente">${ico('next')}</button><button class="btn" data-stn="last" aria-label="Final">${ico('last')}</button><button class="btn" data-stn="flip" aria-label="Girar tablero">${ico('flip')}</button></div>
+    <div class="stmoves" id="stMoves"></div>
+    ${ro ? '<div class="stcomment ro" id="stCommentRo"></div>' : `<label class="lbl" for="stComment" id="stCommentL">Comentario</label><textarea id="stComment" rows="3" maxlength="2000" placeholder="Escribe una idea sobre esta jugada"></textarea>
+    <div class="muted small">Mueve las piezas para agregar jugadas; si juegas otra desde una jugada anterior, se crea una variante. Mantén presionado y arrastra en el tablero para dibujar flechas.</div>`}`;
+  stCg = Chessground($('#stBoard'), {
+    animation: { duration: 180 }, highlight: { lastMove: true, check: true },
+    movable: { free: false, showDests: true, events: { after: (o, d) => stUserMove(o, d) } },
+    draggable: { showGhost: true },
+    drawable: { enabled: !ro, visible: true, eraseOnClick: false, onChange: (shapes) => { if (!ST || ST.ro) return; const n = stNode(); n.sh = shapes.slice(0, 40).map((x) => ({ o: x.orig, ...(x.dest ? { d: x.dest } : {}), b: x.brush })); if (!n.sh.length) delete n.sh; stDirty(); } },
+  });
+  $('#stBack').onclick = () => { if (ro) { ST = null; goTab('study'); } else { ST = null; renderStudies(); } };
+  $('#stMore').onclick = stMenu;
+  $('#stChap').onchange = (e) => { ST.ci = +e.target.value; ST.path = []; stDraw(); };
+  $$('[data-stn]').forEach((b) => (b.onclick = () => stNav(b.dataset.stn)));
+  $('#stMoves').onclick = (e) => { const x = e.target.closest('[data-p]'); if (!x) return; ST.path = x.dataset.p === '' ? [] : x.dataset.p.split('.').map(Number); stDraw(); };
+  if (!ro) $('#stComment').oninput = (e) => { const n = stNode(), v = e.target.value.slice(0, 2000); if (v.trim()) n.c = v; else delete n.c; stDirty(); clearTimeout(stDraw._t); stDraw._t = setTimeout(stDrawMoves, 400); };
+  stDraw();
+}
+function stNav(k) {
+  if (k === 'flip') { ST.orient = ST.orient === 'white' ? 'black' : 'white'; return stDraw(); }
+  if (k === 'first') ST.path = [];
+  if (k === 'prev') ST.path = ST.path.slice(0, -1);
+  if (k === 'next') { if (stNode().ch.length) ST.path = [...ST.path, 0]; }
+  if (k === 'last') { let n = stNode(); const p = [...ST.path]; while (n.ch.length) { p.push(0); n = n.ch[0]; } ST.path = p; }
+  stDraw();
+}
+function stUserMove(from, to) {
+  if (!ST || ST.ro) return;
+  const c = stChess(), piece = c.get(from);
+  const play = (promo) => {
+    let m; try { m = c.move({ from, to, promotion: promo }); } catch { stDraw(); return; }
+    moveSound(m, c);
+    const n = stNode();
+    let k = n.ch.findIndex((x) => x.s === m.san);
+    if (k < 0) {
+      if (JSON.stringify(ST.study.chapters).length > 280000) { toast('El estudio llegó a su tamaño máximo: crea otro'); stDraw(); return; }
+      n.ch.push({ s: m.san, ch: [] }); k = n.ch.length - 1; stDirty();
+    }
+    ST.path = [...ST.path, k]; stDraw();
+  };
+  if (piece && piece.type === 'p' && (to[1] === '8' || to[1] === '1')) {
+    openSheet(`<div class="sheethead"><b>Coronar</b><button class="btn ghost small" data-close aria-label="Cerrar">✕</button></div>
+      <div class="row gap">${['q', 'r', 'b', 'n'].map((p) => `<button class="btn big" data-pr="${p}">${GLYPH[p]}</button>`).join('')}</div>`, (box) => {
+      box.onclick = (e) => { const b = e.target.closest('[data-pr]'); if (b) { closeSheet(); play(b.dataset.pr); } if (e.target.closest('[data-close]')) stDraw(); };
+    });
+    return;
+  }
+  play(undefined);
+}
+function stDrawMoves() {
+  const chap = stChap(), c0 = new Chess(chap.fen || undefined);
+  const ply0 = (c0.moveNumber() - 1) * 2 + (c0.turn() === 'b' ? 1 : 0);
+  const cur = ST.path.join('.');
+  const mv = (n, path, ply, force) => {
+    const p = path.join('.');
+    const num = ply % 2 === 0 ? `${ply / 2 + 1}.` : force ? `${Math.floor(ply / 2) + 1}…` : '';
+    return `<span class="stm${p === cur ? ' cur' : ''}" data-p="${p}">${num ? `<i>${num}</i>` : ''}${fig(esc(n.s))}</span>${n.c ? `<span class="stc">${esc(n.c)}</span>` : ''}`;
+  };
+  const line = (parent, path, ply, force) => {
+    let s = '', node = parent, p = path, f = force;
+    while (node.ch.length) {
+      const main = node.ch[0];
+      s += mv(main, [...p, 0], ply, f); f = !!main.c;
+      for (let k = 1; k < node.ch.length; k++) { s += `<span class="stvar">(${mv(node.ch[k], [...p, k], ply, true)}${line(node.ch[k], [...p, k], ply + 1, !!node.ch[k].c)})</span>`; f = true; }
+      node = main; p = [...p, 0]; ply++;
+    }
+    return s;
+  };
+  const html = line(chap.root, [], ply0, true);
+  $('#stMoves').innerHTML = `<span class="stm start${cur === '' ? ' cur' : ''}" data-p="">Inicio</span>${chap.root.c ? `<span class="stc">${esc(chap.root.c)}</span>` : ''}` +
+    (html || `<span class="muted small">${ST.ro ? 'Este capítulo no tiene jugadas.' : ' Mueve las piezas para agregar jugadas.'}</span>`);
+  $('#stMoves .stm.cur')?.scrollIntoView?.({ block: 'nearest' });
+}
+function stDraw() {
+  if (!ST) return;
+  const s = ST.study, chap = stChap();
+  $('#stTitleH').textContent = s.title;
+  $('#stAuthor').textContent = ST.ro ? `Estudio compartido${ST.author ? ` por @${ST.author}` : ''} · solo lectura` : s.pub ? 'Público: cualquiera con el link lo puede ver' : '';
+  $('#stChap').innerHTML = s.chapters.map((x, i) => `<option value="${i}"${i === ST.ci ? ' selected' : ''}>${i + 1}. ${esc(x.name)}</option>`).join('');
+  $('#stChap').classList.toggle('hidden', s.chapters.length < 2 && !!ST.ro);
+  let c; try { c = stChess(); } catch { ST.path = []; c = stChess(); }
+  const n = stNode(), h = c.history({ verbose: true }), last = h.at(-1);
+  stCg.set({
+    fen: c.fen(), orientation: ST.orient, turnColor: colorName(c.turn()),
+    lastMove: last ? [last.from, last.to] : undefined, check: c.isCheck() ? colorName(c.turn()) : false,
+    movable: { color: ST.ro ? undefined : colorName(c.turn()), dests: ST.ro ? new Map() : dests(c) },
+  });
+  stCg.setShapes((n.sh || []).map((x) => ({ orig: x.o, ...(x.d ? { dest: x.d } : {}), brush: x.b || 'green' })));
+  if (ST.ro) { const el = $('#stCommentRo'); el.textContent = n.c || ''; el.classList.toggle('hidden', !n.c); }
+  else {
+    const ta = $('#stComment');
+    if (document.activeElement !== ta) ta.value = n.c || '';
+    $('#stCommentL').textContent = ST.path.length ? `Comentario de ${Math.floor((stPly0() + ST.path.length - 1) / 2) + 1}${(stPly0() + ST.path.length - 1) % 2 ? '…' : '.'} ${n.s}` : 'Introducción del capítulo';
+  }
+  stDrawMoves();
+}
+function stPly0() { const c0 = new Chess(stChap().fen || undefined); return (c0.moveNumber() - 1) * 2 + (c0.turn() === 'b' ? 1 : 0); }
+function stMenu() {
+  const s = ST.study, isVar = ST.path.length && ST.path.at(-1) > 0, ro = ST.ro;
+  const item = (k, t, cls = '') => `<button class="btn ${cls}" data-sm="${k}" style="width:100%;margin-top:8px">${t}</button>`;
+  openSheet(`<div class="sheethead"><b>${esc(s.title)}</b><button class="btn ghost small" data-close aria-label="Cerrar">✕</button></div>
+    ${ro ? item('copy', 'Guardar una copia en mis estudios', 'primary') : ''}
+    ${item('analyze', 'Analizar esta línea con el motor')}
+    ${ro ? '' : `${ST.path.length ? item('del', 'Borrar desde esta jugada') : ''}${isVar ? item('promote', 'Convertir en línea principal') : ''}
+      <div class="list-title">Capítulos</div>${item('newch', 'Nuevo capítulo')}${item('pgnch', 'Agregar capítulos desde PGN')}${item('rench', 'Renombrar este capítulo')}${s.chapters.length > 1 ? item('delch', 'Eliminar este capítulo') : ''}
+      <div class="list-title">Estudio</div>${item('share', s.pub ? 'Compartir link (es público)' : 'Compartir con un link')}${s.pub ? item('private', 'Volver a privado') : ''}${item('rename', 'Renombrar el estudio')}`}
+    ${item('pgn', 'Copiar PGN del capítulo')}${item('pgnall', 'Descargar PGN del estudio')}
+    ${ro ? '' : item('delst', 'Eliminar el estudio', 'danger')}`, (box) => {
+    box.onclick = async (e) => {
+      const b = e.target.closest('[data-sm]'); if (!b) return;
+      const k = b.dataset.sm; closeSheet();
+      if (k === 'analyze') {
+        const c = stChess(), sans = c.history();
+        if (!sans.length) { toast('Avanza a una jugada para analizar la línea'); return; }
+        openAnalysis({ id: 'st-' + Date.now(), sans, startFen: stChap().fen || undefined, myColor: ST.orient === 'white' ? 'w' : 'b', names: { w: 'Blancas', b: 'Negras' }, opp: { name: s.title }, date: Date.now(), pgn: c.pgn() }, 'studies');
+      }
+      if (k === 'del') { const p = ST.path.slice(0, -1); stNode(p).ch.splice(ST.path.at(-1), 1); ST.path = p; stDirty(); stDraw(); }
+      if (k === 'promote') { const p = ST.path.slice(0, -1), par = stNode(p), i = ST.path.at(-1); const [x] = par.ch.splice(i, 1); par.ch.unshift(x); ST.path = [...p, 0]; stDirty(); stDraw(); }
+      if (k === 'newch') stChapterSheet();
+      if (k === 'pgnch') stPgnSheet(s);
+      if (k === 'rench') stRenameSheet('Nombre del capítulo', stChap().name, (v) => { stChap().name = v; });
+      if (k === 'rename') stRenameSheet('Nombre del estudio', s.title, (v) => { s.title = v; });
+      if (k === 'delch' && confirm(`¿Eliminar el capítulo «${stChap().name}»?`)) { s.chapters.splice(ST.ci, 1); ST.ci = Math.max(0, ST.ci - 1); ST.path = []; stDirty(true); stDraw(); }
+      if (k === 'delst' && confirm(`¿Eliminar el estudio «${s.title}»? No se puede deshacer.`)) {
+        STUDIES = STUDIES.filter((x) => x !== s); saveStudiesLocal(); clearTimeout(stSaveT);
+        if (loggedIn() && s.cl) rpc('delete_study', { p_id: s.id }).catch(() => {});
+        ST = null; renderStudies(); toast('Estudio eliminado');
+      }
+      if (k === 'share' || k === 'private') {
+        if (!loggedIn()) { toast('Para compartir un estudio necesitas una cuenta', 3200); return; }
+        s.pub = k === 'share'; clearTimeout(stSaveT); s.upd = Date.now(); saveStudiesLocal();
+        await stPush(s); stDraw();
+        if (k === 'private') { toast('Ahora el estudio es privado'); return; }
+        const url = APP_URL + '?estudio=' + s.id, text = `Mira mi estudio «${s.title}» en AndesChess`;
+        track('study_share');
+        try { if (navigator.share) { await navigator.share({ title: 'AndesChess', text, url }); return; } } catch (err) { if (err && err.name === 'AbortError') return; }
+        await navigator.clipboard.writeText(url).catch(() => {}); toast('Link copiado. Quien lo abra podrá ver el estudio, no editarlo.', 3500);
+      }
+      if (k === 'pgn') { await navigator.clipboard.writeText(stPgn(s, ST.ci)).catch(() => {}); toast('PGN copiado'); }
+      if (k === 'pgnall') downloadText(s.chapters.map((_, i) => stPgn(s, i)).join('\n'), `${s.title.replace(/[^\wáéíóúñÁÉÍÓÚÑ]+/g, '_').slice(0, 40) || 'estudio'}.pgn`);
+      if (k === 'copy') {
+        const cp = { id: newId(), title: s.title.slice(0, 80), chapters: JSON.parse(JSON.stringify(s.chapters)), pub: false, upd: Date.now() };
+        STUDIES.unshift(cp); saveStudiesLocal(); if (loggedIn()) stPush(cp);
+        toast('Copia guardada en Mis estudios'); openStudy(cp);
+      }
+    };
+  });
+}
+function stRenameSheet(label, cur, set) {
+  openSheet(`<div class="sheethead"><b>${label}</b><button class="btn ghost small" data-close aria-label="Cerrar">✕</button></div>
+    <input id="stRen" maxlength="80" autocomplete="off"><button class="btn primary big" id="stRenGo" style="margin-top:12px">Guardar</button>`, (box) => {
+    const inp = box.querySelector('#stRen'); inp.value = cur;
+    const go = () => { const v = inp.value.trim(); if (!v) return; set(v.slice(0, 80)); closeSheet(); stDirty(true); stDraw(); };
+    box.querySelector('#stRenGo').onclick = go; inp.onkeydown = (e) => { if (e.key === 'Enter') go(); };
+    setTimeout(() => inp.select(), 50);
+  });
+}
+function stChapterSheet() {
+  const s = ST.study;
+  if (s.chapters.length >= 64) { toast('Un estudio puede tener hasta 64 capítulos'); return; }
+  openSheet(`<div class="sheethead"><b>Nuevo capítulo</b><button class="btn ghost small" data-close aria-label="Cerrar">✕</button></div>
+    <label class="lbl">Nombre</label><input id="chName" maxlength="80" value="Capítulo ${s.chapters.length + 1}" autocomplete="off">
+    <label class="lbl">Posición inicial</label>
+    <div class="seg" id="chFrom"><button data-v="start">Inicial</button><button data-v="here">La actual</button><button data-v="fen">FEN</button></div>
+    <textarea id="chFen" rows="2" class="hidden" placeholder="Pega un FEN"></textarea>
+    <div class="small lgerr" id="chErr" role="alert"></div>
+    <button class="btn primary big" id="chGo" style="margin-top:12px">Crear capítulo</button>`, (box) => {
+    let from = 'start';
+    bindSeg(box.querySelector('#chFrom'), from, (v) => { from = v; box.querySelector('#chFen').classList.toggle('hidden', v !== 'fen'); });
+    box.querySelector('#chGo').onclick = () => {
+      let fen = null;
+      if (from === 'here') { fen = stChess().fen(); if (fen.startsWith('rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w')) fen = null; }
+      if (from === 'fen') { fen = box.querySelector('#chFen').value.trim(); try { new Chess(fen); } catch { box.querySelector('#chErr').textContent = 'Ese FEN no es válido.'; return; } }
+      s.chapters.push(newChapter(box.querySelector('#chName').value.trim().slice(0, 80) || `Capítulo ${s.chapters.length + 1}`, fen));
+      ST.ci = s.chapters.length - 1; ST.path = []; closeSheet(); stDirty(true); stDraw();
+    };
+  });
+}
+// abrir un estudio compartido (?estudio=<id>)
+async function openSharedStudy(id) {
+  if (!/^[0-9a-f-]{36}$/i.test(id)) return;
+  const mine = STUDIES.find((s) => s.id === id);
+  goTab('studies');
+  if (mine) { openStudy(mine); return; }
+  $('#studiesBody').innerHTML = '<h2>Estudio</h2><div class="muted">Cargando…</div>';
+  let r = null; try { r = await rpc('get_study', { p_id: id }); } catch {}
+  if (!r) { $('#studiesBody').innerHTML = '<h2>Estudio</h2><div class="empty">Este estudio no existe o su autor lo dejó privado.</div>'; return; }
+  const s = { id: r.id, title: r.title, chapters: r.data.chapters, pub: r.is_public, upd: Date.parse(r.updated_at), cl: 1 };
+  if (r.mine) { STUDIES.unshift(s); saveStudiesLocal(); openStudy(s); return; }
+  openStudy(s, true, r.author);
+}
+
 // ================================================================ arranque
 async function boot() {
   renderHome();
@@ -4759,6 +5577,12 @@ async function boot() {
     const keep = new URLSearchParams(location.search); keep.delete('dm');
     history.replaceState(null, '', location.pathname + (keep.toString() ? '?' + keep : ''));
     if (loggedIn()) setTimeout(async () => { try { const u = await rpc('user_profile', { p_username: dq }); if (u) openDM(u.id, u.username); } catch {} }, 300);
+  }
+  const eq = qs.get('estudio');
+  if (eq) {
+    const keep = new URLSearchParams(location.search); keep.delete('estudio');
+    history.replaceState(null, '', location.pathname + (keep.toString() ? '?' + keep : ''));
+    setTimeout(() => openSharedStudy(eq), 200);
   }
   const gq = qs.get('game'), tq = qs.get('tab');
   if (gq || tq || tourq) {

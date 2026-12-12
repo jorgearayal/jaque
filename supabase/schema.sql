@@ -4019,3 +4019,68 @@ do $$ begin
   perform cron.unschedule(jobid) from cron.job where jobname = 'jaque-visitas-limpieza';
   perform cron.schedule('jaque-visitas-limpieza', '41 7 * * 1', 'select public._visits_cleanup()');
 end $$;
+
+-- ================================================================ estudios propios (dic-2026)
+-- Un estudio son capítulos con árbol de jugadas, comentarios y flechas (jsonb). Privado salvo que el dueño
+-- lo marque público: entonces cualquiera con el link lo puede ver (sin poder editarlo).
+create table if not exists public.studies (
+  id uuid primary key,
+  owner uuid not null references public.profiles(id) on delete cascade,
+  title text not null,
+  data jsonb not null,
+  is_public boolean not null default false,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now()
+);
+create index if not exists studies_owner on public.studies (owner, updated_at desc);
+alter table public.studies enable row level security;
+grant select, insert, update, delete on public.studies to service_role;
+
+create or replace function public.my_studies() returns jsonb
+language sql stable security definer set search_path = public as $$
+  select coalesce(jsonb_agg(jsonb_build_object('id', id, 'title', title, 'data', data, 'is_public', is_public, 'updated_at', updated_at) order by updated_at desc), '[]'::jsonb)
+    from studies where owner = auth.uid()
+$$;
+
+create or replace function public.save_study(p_id uuid, p_title text, p_data jsonb, p_public boolean) returns timestamptz
+language plpgsql security definer set search_path = public as $$
+declare me uuid := _require_me(); t text := left(btrim(coalesce(p_title, '')), 80); own uuid; ts timestamptz := now();
+begin
+  if p_id is null or t = '' then raise exception 'Datos inválidos' using errcode = 'P0001'; end if;
+  if jsonb_typeof(p_data -> 'chapters') <> 'array' or jsonb_array_length(p_data -> 'chapters') not between 1 and 64 then
+    raise exception 'Un estudio debe tener entre 1 y 64 capítulos' using errcode = 'P0001';
+  end if;
+  if octet_length(p_data::text) > 300000 then raise exception 'El estudio es demasiado grande' using errcode = 'P0001'; end if;
+  select owner into own from studies where id = p_id;
+  if found and own <> me then raise exception 'Estudio no encontrado' using errcode = 'P0001'; end if;
+  if not found and (select count(*) from studies where owner = me) >= 100 then
+    raise exception 'Llegaste al máximo de 100 estudios' using errcode = 'P0001';
+  end if;
+  insert into studies (id, owner, title, data, is_public, updated_at) values (p_id, me, t, p_data, coalesce(p_public, false), ts)
+  on conflict (id) do update set title = excluded.title, data = excluded.data, is_public = excluded.is_public, updated_at = ts
+   where studies.owner = me;
+  return ts;
+end $$;
+
+create or replace function public.delete_study(p_id uuid) returns void
+language sql security definer set search_path = public as $$
+  delete from studies where id = p_id and owner = auth.uid()
+$$;
+
+-- ver un estudio: el dueño siempre; los demás (con o sin cuenta) solo si es público
+create or replace function public.get_study(p_id uuid) returns jsonb
+language sql stable security definer set search_path = public as $$
+  select jsonb_build_object('id', s.id, 'title', s.title, 'data', s.data, 'is_public', s.is_public, 'updated_at', s.updated_at,
+                            'author', p.username, 'mine', s.owner = auth.uid())
+    from studies s join profiles p on p.id = s.owner
+   where s.id = p_id and (s.is_public or s.owner = auth.uid())
+$$;
+
+do $$ declare f text; begin
+  foreach f in array array['public.my_studies()', 'public.save_study(uuid, text, jsonb, boolean)', 'public.delete_study(uuid)'] loop
+    execute format('revoke all on function %s from public, anon', f);
+    execute format('grant execute on function %s to authenticated', f);
+  end loop;
+end $$;
+revoke all on function public.get_study(uuid) from public;
+grant execute on function public.get_study(uuid) to anon, authenticated;
