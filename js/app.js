@@ -3893,6 +3893,12 @@ function saveExtLS() {
 }
 // Con cuenta, las importadas también se guardan en la nube: así aparecen en cualquier dispositivo
 // (en iPhone, Safari y la app instalada no comparten lo guardado en el teléfono).
+// agrega el reloj a partidas importadas antes de que se guardara; devuelve las que cambiaron
+function extPatchClocks(found, have) {
+  const out = [];
+  for (const g of found) { const old = have.get(g.id); if (old && !old.clk && g.clk && g.clk.length === old.sans.length) { old.clk = g.clk; out.push(old); } }
+  return out;
+}
 const extForCloud = (g) => { const { pgn, ...rest } = g; return rest; };
 async function extUpload(games, log) {
   if (!loggedIn() || !games.length) return true;
@@ -3958,6 +3964,8 @@ function openImport() {
       if (li) try { found.push(...await importLichess(li, mo, log)); } catch (e) { errs.push(e.message || 'No pude conectar con Lichess.'); }
       const have = new Map(EXT.games.map((g) => [g.id, g]));
       let nuevas = 0;
+      const patched = extPatchClocks(found, have);
+      if (patched.length) extUpload(patched);
       for (const g of found) {
         if (have.has(g.id)) continue;
         const c = new Chess(); g.sans.forEach((x) => c.move(x));
@@ -4868,6 +4876,8 @@ async function startQuickDiag(site, user, months = state.lastSetup.qdMonths, n =
   }
   // guardar como importadas (sin duplicar) y usar las guardadas si ya estaban analizadas
   const have = new Map(EXT.games.map((g) => [g.id, g]));
+  const patched = extPatchClocks(found, have);
+  if (patched.length) { saveExt(); extUpload(patched); }
   const games = [];
   for (const g of pick) {
     if (have.has(g.id)) { games.push(have.get(g.id)); continue; }
@@ -4981,6 +4991,7 @@ async function drawDiagResults() {
         <div class="small">${P.d}</div><div class="muted small" style="margin-top:2px">${P.tip}</div>
         ${e ? `<button class="btn small" data-qdex="${b.kind}">Ver un ejemplo de tus partidas</button>` : ''}</div>`;
     }).join('')}
+    <button class="trow insteaser" id="qdIns"><span class="tbody"><span class="tt">Tu juego en detalle</span><span class="tsub">Cuándo te equivocas por el reloj y cómo te afectan las rachas y la hora</span></span><span class="ts">Nuevo</span></button>
     <button class="btn primary big" id="qdTrain">${clean ? 'Entrenar problemas' : `Entrenar ${top[0] ? MIST_PATTERNS[top[0].kind].t.toLowerCase() : 'mis errores'}`}</button>
     <div class="row gap" style="margin-top:10px"><button class="btn big grow" id="qdShare">${ico('share')} Compartir</button><button class="btn big grow" id="qdPlan">Mi plan semanal</button></div>
     ${loggedIn() ? '' : '<div class="card qdsave"><b>Guárdalo en tu cuenta</b><div class="muted small">Tus partidas, errores y plan quedan en cualquier dispositivo, y puedes jugar online. Gratis.</div><button class="btn small primary loginBtn" style="margin-top:8px">Crear cuenta o entrar</button></div>'}
@@ -4995,6 +5006,7 @@ async function drawDiagResults() {
   $$('#diagBody [data-qdex]').forEach((b) => (b.onclick = () => qdExample(ex[b.dataset.qdex], b.dataset.qdex)));
   $('#qdTrain').onclick = () => { track('diag_train', { kind: top[0]?.kind || 'none' }); if (top[0]) diagTrain(top[0].kind); else { goTab('puzzles'); pzSession('rated'); } };
   $('#qdPlan').onclick = () => goTab('trainhub');
+  $('#qdIns').onclick = () => goTab('insights');
   $('#qdShare').onclick = () => qdShare(q, D, games.length);
   $('#qdAgain').onclick = () => { state.qdiag = null; save(); drawDiagHero(); goTab('play'); setTimeout(() => $('#dhUser')?.focus(), 100); };
 }
@@ -5068,6 +5080,177 @@ async function qdShare(q, D, n) {
   toast('Imagen descargada: compártela donde quieras');
 }
 drawDiagHero();
+
+// ================================================================ tu juego en detalle: reloj y hábitos
+// Lo que las plataformas grandes no cruzan: el tiempo que usas en cada jugada con la calidad de esa jugada (Reloj),
+// y tus resultados según cuántas partidas seguidas llevas, si vienes de perder y a qué hora juegas (Hábitos).
+// Usa las partidas importadas de chess.com y Lichess. Todo se calcula en el teléfono.
+const TC_BASE = (tc) => { if (!tc || tc === 'none' || String(tc).startsWith('corr')) return null; const [m, i] = String(tc).split('+').map(Number); return m > 0 ? { base: m * 60, inc: i || 0 } : null; };
+const isErr = (m) => m && (m.cls === 'blunder' || m.cls === 'mistake');
+const pct = (a, b) => (b ? Math.round((a / b) * 100) : 0);
+const expScore = (me, op) => (me && op ? 1 / (1 + 10 ** ((op - me) / 400)) : 0.5);
+const tcFam = (tc) => { const t = TC_BASE(tc); if (!t) return null; const est = t.base + 40 * t.inc; return est < 180 ? 'Bala' : est < 600 ? 'Blitz' : 'Rápidas'; };
+let INS_SEG = 'clock';
+
+function clockStats(games, fam) {
+  const G = games.filter((g) => g.clk && g.analysis && !g.startFen && TC_BASE(g.tc) && (!fam || tcFam(g.tc) === fam));
+  const B = [[0.5, 'Más de la mitad del reloj'], [0.2, 'Entre 20% y 50%'], [0.1, 'Entre 10% y 20%'], [0, 'Menos del 10%']].map(([lo, t]) => ({ lo, t, moves: 0, err: 0 }));
+  let fast = { moves: 0, err: 0 }, slow = { moves: 0, err: 0 }, errTotal = 0, errLow = 0;
+  let trouble = 0, troubleScore = 0, timeLoss = 0, losses = 0;
+  let at20 = { me: 0, op: 0, n: 0 };
+  const phase = [0, 0, 0];
+  for (const g of G) {
+    const { base, inc } = TC_BASE(g.tc), mv = g.analysis.moves || [], myW = g.myColor === 'w';
+    const clk = g.clk.map((x) => x / 10);
+    let minMe = base;
+    for (let i = 0; i < g.sans.length; i++) {
+      const mine = (i % 2 === 0) === myW;
+      if (!mine) continue;
+      const before = i >= 2 ? clk[i - 2] : base;
+      const think = Math.max(0, before - clk[i] + (i >= 2 ? inc : 0));
+      minMe = Math.min(minMe, clk[i]);
+      phase[i < 20 ? 0 : i < 60 ? 1 : 2] += think;
+      const f = before / base, e = isErr(mv[i]);
+      const b = B.find((x) => f >= x.lo) || B[3];
+      b.moves++; if (e) { b.err++; errTotal++; if (f < 0.1) errLow++; }
+      // rápidas vs pensadas: solo desde la jugada 8 y con reloj de sobra (sin apuro)
+      if (i >= 16 && f >= 0.2) { const o = think < Math.max(2, base * 0.01) ? fast : slow; o.moves++; if (e) o.err++; }
+    }
+    if (minMe < base * 0.1) { trouble++; troubleScore += g.myScore; }
+    if (g.myScore === 0) { losses++; if (/tiempo/i.test(g.reason || '')) timeLoss++; }
+    if (g.sans.length > 41) { const me = clk[myW ? 40 : 41], op = clk[myW ? 41 : 40]; if (me != null && op != null) { at20.me += me / base; at20.op += op / base; at20.n++; } }
+  }
+  const rate = (o) => (o.moves ? (o.err / o.moves) * 100 : 0);
+  const totalT = phase.reduce((a, b) => a + b, 0) || 1;
+  return { n: G.length, buckets: B.map((b) => ({ ...b, rate: rate(b) })), fast: { ...fast, rate: rate(fast) }, slow: { ...slow, rate: rate(slow) },
+    errTotal, errLow, trouble, troubleScore, timeLoss, losses, at20: at20.n >= 5 ? { me: at20.me / at20.n, op: at20.op / at20.n, n: at20.n } : null,
+    phase: phase.map((x) => x / totalT) };
+}
+function clockFindings(S) {
+  const out = [];
+  const low = S.buckets[3], hi = S.buckets[0];
+  if (low.moves >= 30 && hi.moves >= 30 && low.rate > hi.rate * 1.6) out.push(`Con menos del 10% del reloj cometes <b>${(low.rate / Math.max(0.1, hi.rate)).toFixed(1)} veces más errores</b> por jugada que con el reloj holgado.`);
+  if (S.errTotal >= 10 && S.errLow / S.errTotal >= 0.25) out.push(`El <b>${pct(S.errLow, S.errTotal)}%</b> de tus errores graves los cometes con menos del 10% del reloj.`);
+  if (S.fast.moves >= 40 && S.slow.moves >= 40 && S.fast.rate > S.slow.rate * 1.4) out.push(`Cuando juegas al instante sin estar apurado, te equivocas <b>${(S.fast.rate / Math.max(0.1, S.slow.rate)).toFixed(1)} veces más</b> que cuando te tomas unos segundos.`);
+  if (S.at20 && S.at20.me < S.at20.op - 0.08) out.push(`En la jugada 20 te queda en promedio el <b>${Math.round(S.at20.me * 100)}%</b> del reloj; a tus rivales, el ${Math.round(S.at20.op * 100)}%. Gastas tiempo de más al principio.`);
+  if (S.losses >= 8 && S.timeLoss / S.losses >= 0.2) out.push(`El <b>${pct(S.timeLoss, S.losses)}%</b> de tus derrotas son por tiempo.`);
+  if (S.n >= 10 && S.trouble / S.n >= 0.3) out.push(`Llegas a apuro de tiempo (menos del 10%) en el <b>${pct(S.trouble, S.n)}%</b> de tus partidas, y en ellas sacas ${pct(S.troubleScore, S.trouble)}% de los puntos.`);
+  return out;
+}
+// ---- hábitos
+function habitStats(games, fam) {
+  const G = games.filter((g) => g.date && typeof g.myScore === 'number' && (!fam || tcFam(g.tc) === fam)).sort((a, b) => a.date - b.date);
+  const mk = (t) => ({ t, n: 0, s: 0, e: 0, acc: 0, na: 0 });
+  const add = (o, g) => { o.n++; o.s += g.myScore; o.e += expScore(g.myRating, g.opp?.rating); if (typeof g.acc === 'number') { o.acc += g.acc; o.na++; } };
+  const all = mk('Todas'), seq = [mk('1.ª partida de la sesión'), mk('2.ª'), mk('3.ª'), mk('4.ª o más')];
+  const after = { win: mk('Después de ganar'), draw: mk('Después de tablas'), loss: mk('Después de perder'), loss2: mk('Después de 2 derrotas seguidas') };
+  const hours = [mk('Madrugada (0–6 h)'), mk('Mañana (6–12 h)'), mk('Tarde (12–19 h)'), mk('Noche (19–24 h)')];
+  const days = ['Domingo', 'Lunes', 'Martes', 'Miércoles', 'Jueves', 'Viernes', 'Sábado'].map(mk);
+  let sess = [], sessions = 0, longest = 0, last = null;
+  for (const g of G) {
+    add(all, g);
+    if (!last || g.date - last.date > 45 * 60000) { sess = []; sessions++; }
+    const p1 = sess.at(-1), p2 = sess.at(-2);
+    add(seq[Math.min(sess.length, 3)], g);
+    if (p1) {
+      add(after[p1.myScore === 1 ? 'win' : p1.myScore === 0 ? 'loss' : 'draw'], g);
+      if (p1.myScore === 0 && p2 && p2.myScore === 0) add(after.loss2, g);
+    }
+    const d = new Date(g.date), h = d.getHours();
+    add(hours[h < 6 ? 0 : h < 12 ? 1 : h < 19 ? 2 : 3], g);
+    add(days[d.getDay()], g);
+    sess.push(g); longest = Math.max(longest, sess.length); last = g;
+  }
+  const fin = (o) => ({ ...o, pct: o.n ? (o.s / o.n) * 100 : 0, vs: o.n ? ((o.s - o.e) / o.n) * 100 : 0, accAvg: o.na >= 5 ? o.acc / o.na : null });
+  return { n: G.length, sessions, longest, all: fin(all), seq: seq.map(fin), after: Object.values(after).map(fin), hours: hours.map(fin), days: [...days.slice(1), days[0]].map(fin) };
+}
+function habitFindings(H) {
+  const out = [], base = H.all;
+  const cand = [...H.seq.slice(1), ...H.after, ...H.hours, ...H.days].filter((o) => o.n >= 12);
+  // lo que más te baja y lo que más te sube respecto a tu promedio (ajustado por el rating del rival)
+  const worst = [...cand].sort((a, b) => a.vs - b.vs)[0], best = [...cand].sort((a, b) => b.vs - a.vs)[0];
+  const l2 = H.after[3];
+  if (l2.n >= 10 && l2.vs < base.vs - 6) out.push(`Después de <b>2 derrotas seguidas</b> sacas el ${Math.round(l2.pct)}% de los puntos, contra ${Math.round(base.pct)}% en general. Ese es el momento de parar o cambiar a problemas.`);
+  if (worst && worst !== l2 && worst.vs < base.vs - 7) out.push(`Tu peor momento: <b>${worst.t.toLowerCase()}</b>, con ${Math.round(worst.pct)}% de los puntos (${worst.n} partidas).`);
+  const s4 = H.seq[3];
+  if (s4.n >= 12 && s4.vs < H.seq[0].vs - 6) out.push(`A partir de la <b>4.ª partida seguida</b> tu rendimiento cae: ${Math.round(s4.pct)}% de los puntos, contra ${Math.round(H.seq[0].pct)}% en la primera.`);
+  if (best && best.vs > base.vs + 7) out.push(`Tu mejor momento: <b>${best.t.toLowerCase()}</b>, con ${Math.round(best.pct)}% de los puntos (${best.n} partidas).`);
+  return out;
+}
+// ---- pantalla
+function insBars(rows, val, fmt, note) {
+  const max = Math.max(1, ...rows.map(val));
+  return rows.map((r) => `<div class="insrow"><div class="row between small"><span>${r.t}</span><span><b>${fmt(r)}</b>${note ? ` <span class="muted">${note(r)}</span>` : ''}</span></div><div class="diagbar"><i style="width:${Math.round((val(r) / max) * 100)}%"></i></div></div>`).join('');
+}
+async function renderInsights() {
+  await EXT_READY;
+  const body = $('#insightsBody');
+  const games = EXT.games.filter((g) => g.sans?.length >= 10);
+  const withClk = games.filter((g) => g.clk).length, analyzed = games.filter((g) => g.analysis).length;
+  const fams = ['Bala', 'Blitz', 'Rápidas'].filter((f) => games.filter((g) => tcFam(g.tc) === f).length >= 15);
+  let fam = state.lastSetup.insFam || '';
+  if (fam && !fams.includes(fam)) fam = '';
+  if (!games.length) {
+    body.innerHTML = `<h2>Tu juego en detalle</h2><div class="empty">Necesitas partidas importadas de Chess.com o Lichess. Haz tu diagnóstico desde Jugar y vuelve aquí.</div><button class="btn primary big" id="insGo">Ir al diagnóstico</button>`;
+    $('#insGo').onclick = () => goTab('play');
+    return;
+  }
+  const S = clockStats(games, fam), H = habitStats(games, fam);
+  const cf = clockFindings(S), hf = habitFindings(H);
+  const needClk = withClk < Math.min(games.length, 30) && (EXT.cc || EXT.li || state.qdiag?.user);
+  body.innerHTML = `<h2 style="margin-bottom:4px">Tu juego en detalle</h2>
+    <div class="muted small">${games.length} partidas importadas · ${analyzed} analizadas · ${withClk} con tiempos</div>
+    ${fams.length > 1 ? `<div class="seg insfam" id="insFam"><button data-v="">Todas</button>${fams.map((f) => `<button data-v="${f}">${f}</button>`).join('')}</div>` : ''}
+    <div class="seg" id="insSeg" style="margin-top:10px"><button data-v="clock">Reloj</button><button data-v="habits">Hábitos</button></div>
+    <div id="insPane"></div>`;
+  const pane = () => {
+    if (INS_SEG === 'clock') {
+      if (!S.n) {
+        $('#insPane').innerHTML = `<div class="empty">${withClk ? 'Todavía no hay partidas con tiempos que estén analizadas. Analízalas desde tu diagnóstico (Analizar más).' : 'Tus partidas importadas no tienen los tiempos de cada jugada.'}</div>${needClk ? '<button class="btn primary big" id="insClk">Traer los tiempos de tus partidas</button>' : ''}`;
+      } else {
+        $('#insPane').innerHTML = `<p class="muted small">Cruza el tiempo que te quedaba en cada jugada con la calidad de esa jugada, en ${S.n} partidas con tiempos y análisis.</p>
+          ${cf.length ? `<div class="insfind">${cf.map((t) => `<p>${t}</p>`).join('')}</div>` : '<div class="insfind"><p>Tu manejo del reloj no muestra un problema claro: tus errores no se concentran en el apuro de tiempo.</p></div>'}
+          <div class="list-title">Errores graves cada 100 jugadas, según el reloj que te quedaba</div>
+          ${insBars(S.buckets.filter((b) => b.moves >= 10), (b) => b.rate, (b) => b.rate.toFixed(1), (b) => `${b.moves} jugadas`)}
+          ${S.fast.moves >= 20 && S.slow.moves >= 20 ? `<div class="list-title">Sin apuro: jugadas al instante vs. pensadas</div>${insBars([{ ...S.fast, t: 'Al instante' }, { ...S.slow, t: 'Pensadas' }], (b) => b.rate, (b) => b.rate.toFixed(1), (b) => `errores c/100 · ${b.moves} jugadas`)}` : ''}
+          <div class="list-title">Dónde gastas tu tiempo</div>
+          ${insBars([{ t: 'Apertura (jugadas 1–10)', v: S.phase[0] }, { t: 'Medio juego (11–30)', v: S.phase[1] }, { t: 'Final (31 en adelante)', v: S.phase[2] }], (r) => r.v, (r) => Math.round(r.v * 100) + '%')}
+          <div class="insnums"><div><b>${pct(S.trouble, S.n)}%</b><span>partidas con apuro de tiempo</span></div><div><b>${pct(S.timeLoss, S.losses)}%</b><span>de tus derrotas son por tiempo</span></div>${S.at20 ? `<div><b>${Math.round(S.at20.me * 100)}% / ${Math.round(S.at20.op * 100)}%</b><span>reloj en la jugada 20: tú / rival</span></div>` : ''}</div>
+          ${needClk ? '<button class="btn small" id="insClk" style="margin-top:12px">Traer los tiempos de más partidas</button>' : ''}`;
+      }
+    } else {
+      $('#insPane').innerHTML = `<p class="muted small">Tus resultados según cuándo y cómo juegas, en ${H.n} partidas (${H.sessions} sesiones; una sesión son partidas con menos de 45 minutos entre ellas). Los porcentajes son puntos obtenidos.</p>
+        ${hf.length ? `<div class="insfind">${hf.map((t) => `<p>${t}</p>`).join('')}</div>` : '<div class="insfind"><p>Tus resultados son parejos: no encontramos un momento o un hábito que te baje claramente.</p></div>'}
+        <div class="list-title">Según la partida anterior</div>${insBars(H.after.filter((o) => o.n >= 5), (o) => o.pct, (o) => Math.round(o.pct) + '%', (o) => `${o.n} partidas`)}
+        <div class="list-title">Partidas seguidas en una sesión</div>${insBars(H.seq.filter((o) => o.n >= 5), (o) => o.pct, (o) => Math.round(o.pct) + '%', (o) => `${o.n} partidas${o.accAvg ? ` · ${Math.round(o.accAvg)}% precisión` : ''}`)}
+        <div class="list-title">Hora del día</div>${insBars(H.hours.filter((o) => o.n >= 5), (o) => o.pct, (o) => Math.round(o.pct) + '%', (o) => `${o.n} partidas`)}
+        <div class="list-title">Día de la semana</div>${insBars(H.days.filter((o) => o.n >= 5), (o) => o.pct, (o) => Math.round(o.pct) + '%', (o) => `${o.n} partidas`)}
+        <p class="muted small" style="margin-top:10px">Los hallazgos comparan tus puntos con lo esperable según el rating de cada rival, y solo aparecen con al menos 10–12 partidas en cada grupo.</p>`;
+    }
+    $('#insClk') && ($('#insClk').onclick = refreshClocks);
+  };
+  bindSeg($('#insSeg'), INS_SEG, (v) => { INS_SEG = v; pane(); track('insights_tab', { tab: v }); });
+  if ($('#insFam')) bindSeg($('#insFam'), fam, (v) => { state.lastSetup.insFam = v; save(); renderInsights(); });
+  pane();
+}
+TAB_HOOKS.insights = () => { renderInsights(); track('insights_open'); };
+// trae de nuevo las partidas del último año solo para completar los tiempos (sin analizar nada)
+async function refreshClocks() {
+  const btn = $('#insClk'); if (btn) { btn.disabled = true; btn.textContent = 'Buscando tus partidas…'; }
+  const cc = EXT.cc || (state.qdiag?.site === 'cc' ? state.qdiag.user : ''), li = EXT.li || (state.qdiag?.site === 'li' ? state.qdiag.user : '');
+  const have = new Map(EXT.games.map((g) => [g.id, g]));
+  const log = (t) => { if (btn) btn.textContent = t; };
+  let found = [];
+  try {
+    if (cc) found.push(...await importChesscom(cc, 12, log));
+    if (li) found.push(...await importLichess(li, 12, log, 3000));
+  } catch (e) { toast(e.message || 'No pude conectar', 3500); }
+  const patched = extPatchClocks(found, have);
+  if (patched.length) { saveExt(); log('Guardando en tu cuenta…'); await extUpload(patched); }
+  toast(patched.length ? `Tiempos agregados a ${patched.length} partidas` : 'No había tiempos nuevos que agregar');
+  track('insights_clocks', { n: patched.length });
+  renderInsights();
+}
 
 // ================================================================ Entrenar | Estudiar
 // Entrenar = práctica corta con resultado (problemas, errores, cálculo, finales, visión).

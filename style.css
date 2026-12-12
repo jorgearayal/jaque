@@ -1032,3 +1032,13 @@ table.rank tr[data-user], [data-user].grow { cursor: pointer; }
 .diaghero .qdopts .seg { margin-bottom: 4px; }
 .qdscope { font-size: 14px; margin: 2px 0 8px; line-height: 1.4; }
 .qdwarn { font-size: 14px; padding: 10px 12px; border-radius: 10px; background: var(--surface); border-left: 3px solid var(--accent); margin-bottom: 10px; display: flex; flex-direction: column; gap: 8px; align-items: flex-start; }
+
+/* ---- tu juego en detalle */
+.insfind { margin: 8px 0 4px; padding: 4px 14px; border-left: 3px solid var(--accent); background: var(--surface); border-radius: 0 10px 10px 0; }
+.insfind p { margin: 8px 0; font-size: 15px; line-height: 1.4; }
+.insrow { padding: 6px 0; }
+.insrow .diagbar { margin-top: 4px; }
+.insnums { display: grid; grid-template-columns: repeat(auto-fit, minmax(100px, 1fr)); gap: 10px; margin-top: 14px; }
+.insnums div { display: flex; flex-direction: column; } .insnums b { font-size: 20px; font-weight: 800; } .insnums span { color: var(--muted); font-size: 12px; }
+.seg.insfam { margin-top: 10px; }
+.trow.insteaser { margin-top: 12px; border-top: 1px solid var(--line); }

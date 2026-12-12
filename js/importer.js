@@ -26,6 +26,12 @@ function sansFromPgn(pgn) {
   const c = new Chess();
   try { c.loadPgn(pgn); return c.history(); } catch { return null; }
 }
+// reloj restante después de cada jugada, en décimas de segundo (null si no está completo)
+function clkFromPgn(pgn, n) {
+  const out = [];
+  for (const m of pgn.matchAll(/\[%clk (\d+):(\d+):(\d+(?:\.\d+)?)\]/g)) out.push(Math.round((+m[1] * 3600 + +m[2] * 60 + +m[3]) * 10));
+  return out.length === n ? out : null;
+}
 function sansValid(list) {
   const c = new Chess();
   try { for (const s of list) c.move(s); return c.history(); } catch { return null; }
@@ -51,6 +57,7 @@ export async function importChesscom(user, months, log) {
       if (!sans || sans.length < 2) continue;
       const myScore = me.result === 'win' ? 1 : DRAWS.has(me.result) ? 0.5 : 0;
       const loser = myScore === 1 ? op.result : me.result;
+      const clk = g.time_control && !g.time_control.includes('/') ? clkFromPgn(g.pgn, sans.length) : null;
       const eco = (g.pgn.match(/\[ECOUrl "[^"]*\/openings\/([^"]+)"\]/) || [])[1];
       out.push({
         id: 'cc:' + (g.uuid || g.url), date: (g.end_time || 0) * 1000, mode: 'ext', src: 'chess.com', url: g.url,
@@ -58,6 +65,7 @@ export async function importChesscom(user, months, log) {
         tc: tcChesscom(g.time_control), result: myScore === 0.5 ? '1/2-1/2' : (myScore === 1) === (myColor === 'w') ? '1-0' : '0-1',
         reason: REASON_CC[myScore === 0.5 ? me.result : loser] || 'Terminada', myScore, sans, rated: false, extRated: !!g.rated,
         opening: eco ? decodeURIComponent(eco).replace(/-/g, ' ').replace(/\.{3}.*$/, '').slice(0, 80) : undefined,
+        ...(clk ? { clk } : {}),
       });
     }
   }
@@ -67,7 +75,7 @@ export async function importChesscom(user, months, log) {
 export async function importLichess(user, months, log, max = 1000) {
   const u = user.trim().toLowerCase();
   const since = Math.floor(Date.now() - months * 30.44 * DAY);
-  const r = await fetch(`https://lichess.org/api/games/user/${encodeURIComponent(u)}?since=${since}&max=${max}&opening=true&moves=true&clocks=false&evals=false`,
+  const r = await fetch(`https://lichess.org/api/games/user/${encodeURIComponent(u)}?since=${since}&max=${max}&opening=true&moves=true&clocks=true&evals=false`,
     { headers: { Accept: 'application/x-ndjson' } });
   if (r.status === 404) throw new Error(`No encontré al usuario «${user}» en Lichess.`);
   if (r.status === 429) throw new Error('Lichess pidió esperar un minuto antes de volver a descargar.');
@@ -95,6 +103,7 @@ export async function importLichess(user, months, log, max = 1000) {
       tc, result: myScore === 0.5 ? '1/2-1/2' : g.winner === 'white' ? '1-0' : '0-1',
       reason: REASON_LI[g.status] || (myScore === 0.5 ? 'Tablas' : 'Terminada'), myScore, sans, rated: false, extRated: !!g.rated,
       opening: g.opening?.name?.slice(0, 80),
+      ...(Array.isArray(g.clocks) && g.clock && g.clocks.length >= sans.length ? { clk: g.clocks.slice(0, sans.length).map((c) => Math.round(c / 10)) } : {}),
     });
   };
   for (;;) {
