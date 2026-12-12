@@ -4118,3 +4118,38 @@ language sql stable security definer set search_path = public as $$
 $$;
 revoke all on function public.ext_sync(timestamptz) from public, anon;
 grant execute on function public.ext_sync(timestamptz) to authenticated;
+
+-- ================================================================ alerta de espacio de la base (dic-2026)
+-- Cada día revisa el tamaño de la base y, al cruzar 300, 400 o 450 MB (plan Free = 500 MB), crea un aviso en
+-- Sentry (proyecto jaque); la regla «error nuevo o que vuelve» lo manda por correo. Prueba: select _db_size_alert(true).
+insert into public.app_secrets (k, v) values ('sentry_key', '1a509ee514f066479957f6ab3ba6b4fb') on conflict (k) do update set v = excluded.v;
+insert into public.app_secrets (k, v) values ('db_alert_level', '0') on conflict (k) do nothing;
+create or replace function public._db_size_alert(p_test boolean default false) returns text
+language plpgsql security definer set search_path = public as $$
+declare
+  mb numeric := round(pg_database_size(current_database()) / 1048576.0, 1);
+  done int := coalesce((select v::int from app_secrets where k = 'db_alert_level'), 0);
+  lvl int := case when p_test then -1 when mb >= 450 then 450 when mb >= 400 then 400 when mb >= 300 then 300 else 0 end;
+  ext numeric := round(pg_total_relation_size('public.ext_games') / 1048576.0, 1);
+  msg text;
+begin
+  if lvl = 0 or (lvl > 0 and lvl <= done) then return 'ok ' || mb || ' MB'; end if;
+  msg := case when p_test then 'Prueba de alerta: la base de AndesChess usa ' || mb || ' MB de 500 MB'
+              else 'La base de AndesChess pasó los ' || lvl || ' MB: usa ' || mb || ' MB de 500 MB (plan Free)' end;
+  perform net.http_post(
+    url := 'https://o4512573164814336.ingest.us.sentry.io/api/4512573171433473/store/',
+    body := jsonb_build_object(
+      'message', msg, 'level', 'warning', 'platform', 'other', 'logger', 'db-size',
+      'fingerprint', jsonb_build_array('db-size', case when p_test then 'prueba' else lvl::text end),
+      'tags', jsonb_build_object('alerta', 'espacio-base', 'umbral_mb', lvl),
+      'extra', jsonb_build_object('base_mb', mb, 'partidas_importadas_mb', ext, 'limite_free_mb', 500,
+        'que_hacer', 'Pasar a Supabase Pro (8 GB) o compactar el análisis de las partidas importadas')),
+    headers := jsonb_build_object('Content-Type', 'application/json',
+      'X-Sentry-Auth', 'Sentry sentry_version=7, sentry_client=andeschess-db/1.0, sentry_key=' || (select v from app_secrets where k = 'sentry_key')),
+    timeout_milliseconds := 15000);
+  if not p_test then update app_secrets set v = lvl::text where k = 'db_alert_level'; end if;
+  return 'aviso ' || msg;
+end $$;
+revoke all on function public._db_size_alert(boolean) from public, anon, authenticated;
+select cron.unschedule(jobid) from cron.job where jobname = 'andeschess-espacio-base';
+select cron.schedule('andeschess-espacio-base', '17 12 * * *', 'select public._db_size_alert()');
