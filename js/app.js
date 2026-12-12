@@ -11,9 +11,41 @@ import { importChesscom, importLichess } from './importer.js';
 import { VChess, VARIANTS, fen960 } from './vchess.js';
 import { ico } from './icons.js';
 
-// partidas importadas (chess.com / Lichess), en su propia clave de localStorage
+// partidas importadas (chess.com / Lichess). Van en IndexedDB: con su análisis pesan varios MB y no caben
+// en localStorage (~5 MB). Las versiones anteriores usaban localStorage: se migran al cargar.
 const EXT = (() => { const d = getSession('ext'); return d && Array.isArray(d.games) ? d : { games: [], cc: '', li: '', at: 0 }; })();
-const EXT_MAX = 600;
+const EXT_MAX = 2000;
+const IDB = (() => {
+  let p = null;
+  const db = () => (p ||= new Promise((res, rej) => {
+    const r = indexedDB.open('andeschess', 1);
+    r.onupgradeneeded = () => r.result.createObjectStore('kv');
+    r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error);
+  }));
+  const tx = async (mode, fn) => {
+    const d = await db();
+    return new Promise((res, rej) => { const t = d.transaction('kv', mode); const q = fn(t.objectStore('kv')); t.oncomplete = () => res(q && q.result); t.onerror = () => rej(t.error); t.onabort = () => rej(t.error); });
+  };
+  return { get: (k) => tx('readonly', (st) => st.get(k)), set: (k, v) => tx('readwrite', (st) => st.put(v, k)) };
+})();
+let EXT_IDB = typeof indexedDB !== 'undefined';
+const EXT_LS_N = EXT.games.length;
+const EXT_READY = (async () => {
+  if (!EXT_IDB) return;
+  try {
+    const d = await IDB.get('ext');
+    if (d && Array.isArray(d.games)) {
+      // unir con lo que hubiera quedado en localStorage, conservando el análisis
+      const byId = new Map(d.games.map((g) => [g.id, g]));
+      let changed = false;
+      for (const g of EXT.games) { const x = byId.get(g.id); if (!x) { byId.set(g.id, g); changed = true; } else if (!x.analysis && g.analysis) { x.analysis = g.analysis; x.acc = g.acc; changed = true; } }
+      EXT.games = [...byId.values()].sort((a, b) => b.date - a.date);
+      EXT.cc = d.cc || EXT.cc; EXT.li = d.li || EXT.li; EXT.at = d.at || EXT.at;
+      if (changed) await IDB.set('ext', EXT);   // guardar la unión antes de borrar la copia vieja
+    } else if (EXT.games.length) await IDB.set('ext', EXT);
+    if (EXT_LS_N) try { localStorage.removeItem('jaque.ext'); } catch {}   // solo si había algo que migrar
+  } catch (e) { console.warn('IndexedDB no disponible', e); EXT_IDB = false; }
+})();
 import { state, save, applyElo, botCat, addGame, setSession, getSession } from './store.js';
 
 const $ = (s) => document.querySelector(s);
@@ -2187,6 +2219,7 @@ function pzSession(kind, theme = null, plan = null) {
 state.mist ||= {};   // key -> { ok, tries, due }
 let MIST_GAMES = null;
 async function myGamesForMistakes() {
+  await EXT_READY;
   let games = state.games.filter((g) => !g.practice && !g.variant && g.mode !== 'local' && g.sans?.length >= 10);
   if (loggedIn()) {
     try {
@@ -3839,9 +3872,19 @@ function resultCode(g) { return g.myScore === 1 ? 'W' : g.myScore === 0 ? 'L' : 
 
 // ---------- Importar partidas de chess.com / Lichess ----------
 // Guarda las importadas en este navegador. Devuelve false si el navegador no dejó guardar (sin espacio).
+let extSaveT = null;
 function saveExt() {
   EXT.games.sort((a, b) => b.date - a.date);
   if (EXT.games.length > EXT_MAX) EXT.games.length = EXT_MAX;
+  if (EXT_IDB) {
+    // se agrupan los guardados seguidos (el análisis guarda después de cada partida)
+    clearTimeout(extSaveT);
+    extSaveT = setTimeout(() => { IDB.set('ext', EXT).catch(() => { EXT_IDB = false; saveExtLS(); }); }, 400);
+    return true;
+  }
+  return saveExtLS();
+}
+function saveExtLS() {
   try { localStorage.setItem('jaque.ext', JSON.stringify(EXT)); return true; }
   catch { // sin espacio: soltar los análisis más antiguos y reintentar
     EXT.games.slice(EXT.games.length >> 1).forEach((g) => { delete g.analysis; });
@@ -3863,11 +3906,18 @@ async function extUpload(games, log) {
 }
 let EXT_SYNCED = 0;
 async function syncExt(force = false) {
+  await EXT_READY;
   if (!loggedIn() || (!force && Date.now() - EXT_SYNCED < 60000)) return false;
   EXT_SYNCED = Date.now();
-  let rows;
-  try { rows = (await rpc('ext_list')) || []; } catch { return false; }
-  const cloudIds = new Set(rows.map((g) => g.id));
+  let rows, ids;
+  try {
+    // incremental: solo lo que cambió desde la última vez, más la lista de ids de la nube
+    const r = await rpc('ext_sync', { p_since: EXT.syncAt || null });
+    rows = r.rows || []; ids = r.ids || []; EXT.syncAt = r.now;
+  } catch {
+    try { rows = (await rpc('ext_list')) || []; ids = rows.map((g) => g.id); } catch { return false; }
+  }
+  const cloudIds = new Set(ids);
   const have = new Map(EXT.games.map((g) => [g.id, g]));
   let added = 0;
   for (const g of rows) {
@@ -3876,9 +3926,10 @@ async function syncExt(force = false) {
     g.pgn = buildPgn(g); EXT.games.push(g); added++;
   }
   // las que estaban solo en este teléfono (importadas antes de existir la copia en la cuenta) se suben
+  // (una vez por sesión, para no reintentar en bucle si la nube tiene un límite menor)
   const onlyHere = EXT.games.filter((g) => !cloudIds.has(g.id));
-  if (onlyHere.length) extUpload(onlyHere);
-  if (added) { if (!EXT.at) EXT.at = Date.now(); saveExt(); }
+  if (onlyHere.length && !syncExt.up) { syncExt.up = 1; extUpload(onlyHere); }
+  if (added || rows.length) { if (!EXT.at) EXT.at = Date.now(); saveExt(); }
   return added > 0;
 }
 function openImport() {
@@ -3937,6 +3988,7 @@ function openImport() {
 }
 
 async function renderHistory() {
+  await EXT_READY;
   const el = $('#historyList');
   let games;
   const pendingUpload = state.games.filter((g) => g.mode === 'bot' && !g.uploaded && !g.practice);
@@ -4780,6 +4832,8 @@ function pickDiagGames(games, n) {
 }
 async function startQuickDiag(site, user, months = state.lastSetup.qdMonths, n = state.lastSetup.qdN) {
   if (QD) return;
+  await EXT_READY;
+  if (loggedIn()) await syncExt(true).catch(() => {});   // trae de la nube el análisis ya hecho en otro dispositivo
   track('diag_start', { site });
   const R = QD = { site, user, cancel: false, found: 0, done: 0, errors: 0 };
   goTab('diag');
@@ -4900,6 +4954,7 @@ function qdExamples(games) {
   return byKind;
 }
 async function drawDiagResults() {
+  await EXT_READY;
   const q = state.qdiag, body = $('#diagBody');
   const book = await loadBook().catch(() => null);
   if (!q) { goTab('play'); return; }

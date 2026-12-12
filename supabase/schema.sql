@@ -4084,3 +4084,37 @@ do $$ declare f text; begin
 end $$;
 revoke all on function public.get_study(uuid) from public;
 grant execute on function public.get_study(uuid) to anon, authenticated;
+-- ================================================================ importadas: hasta 2000 por usuario y sincronización incremental (dic-2026)
+create or replace function public.ext_save(p_games jsonb) returns int
+language plpgsql security definer set search_path = public as $$
+declare me uuid := _require_me(); n int;
+begin
+  if jsonb_typeof(p_games) <> 'array' or jsonb_array_length(p_games) > 200 then raise exception 'Datos inválidos' using errcode = 'P0001'; end if;
+  insert into ext_games (user_id, id, src, played_at, data)
+  select me, left(e->>'id', 80), left(coalesce(e->>'src', '?'), 20), to_timestamp(coalesce((e->>'date')::bigint, 0) / 1000.0), e
+    from jsonb_array_elements(p_games) e
+   where e->>'id' ~ '^(cc|li):' and length(e::text) <= 30000 and jsonb_typeof(e->'sans') = 'array'
+  on conflict (user_id, id) do update set data = excluded.data, updated_at = now();
+  get diagnostics n = row_count;
+  delete from ext_games where user_id = me and id in (
+    select id from ext_games where user_id = me order by played_at desc offset 2000);
+  return n;
+end $$;
+
+create or replace function public.ext_list() returns jsonb
+language sql stable security definer set search_path = public as $$
+  select coalesce(jsonb_agg(data order by played_at desc), '[]'::jsonb)
+    from (select data, played_at from ext_games where user_id = auth.uid() order by played_at desc limit 2000) x
+$$;
+
+-- solo lo que cambió desde la última vez (más la lista de ids, para subir lo que falte en la nube)
+create or replace function public.ext_sync(p_since timestamptz) returns jsonb
+language sql stable security definer set search_path = public as $$
+  select jsonb_build_object(
+    'now', now(),
+    'ids', (select coalesce(jsonb_agg(id), '[]'::jsonb) from ext_games where user_id = auth.uid()),
+    'rows', (select coalesce(jsonb_agg(data order by played_at desc), '[]'::jsonb) from ext_games
+              where user_id = auth.uid() and (p_since is null or updated_at > p_since - interval '1 minute')))
+$$;
+revoke all on function public.ext_sync(timestamptz) from public, anon;
+grant execute on function public.ext_sync(timestamptz) to authenticated;
