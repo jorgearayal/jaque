@@ -14,7 +14,7 @@ import { ico } from './icons.js';
 // partidas importadas (chess.com / Lichess). Van en IndexedDB: con su análisis pesan varios MB y no caben
 // en localStorage (~5 MB). Las versiones anteriores usaban localStorage: se migran al cargar.
 const EXT = (() => { const d = getSession('ext'); return d && Array.isArray(d.games) ? d : { games: [], cc: '', li: '', at: 0 }; })();
-const EXT_MAX = 2000;
+const EXT_MAX = 5000;
 const IDB = (() => {
   let p = null;
   const db = () => (p ||= new Promise((res, rej) => {
@@ -3920,15 +3920,16 @@ async function syncExt(force = false) {
   const cloudIds = new Set(ids);
   const have = new Map(EXT.games.map((g) => [g.id, g]));
   let added = 0;
+  const better = [];   // analizadas en este dispositivo cuya copia en la nube no tiene análisis
   for (const g of rows) {
     const mine = have.get(g.id);
-    if (mine) { if (!mine.analysis && g.analysis) { mine.analysis = g.analysis; mine.acc = g.acc; } continue; }
+    if (mine) { if (!mine.analysis && g.analysis) { mine.analysis = g.analysis; mine.acc = g.acc; } else if (mine.analysis && !g.analysis) better.push(mine); continue; }
     g.pgn = buildPgn(g); EXT.games.push(g); added++;
   }
   // las que estaban solo en este teléfono (importadas antes de existir la copia en la cuenta) se suben
   // (una vez por sesión, para no reintentar en bucle si la nube tiene un límite menor)
   const onlyHere = EXT.games.filter((g) => !cloudIds.has(g.id));
-  if (onlyHere.length && !syncExt.up) { syncExt.up = 1; extUpload(onlyHere); }
+  if ((onlyHere.length || better.length) && !syncExt.up) { syncExt.up = 1; extUpload([...onlyHere, ...better]); }
   if (added || rows.length) { if (!EXT.at) EXT.at = Date.now(); saveExt(); }
   return added > 0;
 }
