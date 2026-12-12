@@ -49,6 +49,7 @@
     <div class="tab active" id="tab-play" data-parent="play">
       <div class="play-board" id="playBoard" aria-hidden="true"></div>
       <div class="play-main">
+      <div class="diaghero" id="diagHero"></div>
       <div class="resume card hidden" id="resumeCard">
         <div><b>Partida en curso</b><div class="muted" id="resumeInfo"></div></div>
         <button class="btn primary" id="resumeBtn">Continuar</button>
@@ -190,6 +191,7 @@
         <button class="trow" data-open="analyze"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="m21 21-4.34-4.34" /> <circle cx="11" cy="11" r="8" /></svg><span class="tbody"><span class="tt">Analizar una partida</span><span class="tsub">Desde un tablero o un PGN</span></span></button>
       </div>
     </div>
+    <div class="tab" id="tab-diag" data-parent="play"><button class="btn ghost small back" data-open="play">‹ Inicio</button><div id="diagBody"></div></div>
     <div class="tab" id="tab-session" data-parent="train"><button class="btn ghost small back" data-open="trainhub">‹ Entrenar</button><div id="sessBody"></div></div>
     <div class="tab" id="tab-calc" data-parent="train"><button class="btn ghost small back" data-open="trainhub">‹ Entrenar</button><div id="calcBody"></div></div>
     <div class="tab" id="tab-lessons" data-parent="train"><button class="btn ghost small back" data-open="study" id="lessonsBack">‹ Estudiar</button><div id="lessonsBody"></div></div>

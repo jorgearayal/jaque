@@ -294,6 +294,7 @@ function renderHome() {
   renderHistory();
   renderPlayExtras();
   renderBell();
+  if (!QD) drawDiagHero();
 }
 
 // ---------------------------------------------------------------- estadísticas por ritmo
@@ -4033,15 +4034,16 @@ function openAnalysis(rec, from) {
   $('#anaReview').innerHTML = ''; $('#anaReview').classList.add('hidden');
   $('#evalGraph').innerHTML = '';
   if (rec.famous && !rec.analysis && state.famAna && state.famAna[rec.id]) rec.analysis = state.famAna[rec.id];
-  if (rec.analysis) { A.data = rec.analysis; afterAnalysis(); return; }
+  if (rec.analysis && !rec.analysis.quick) { A.data = rec.analysis; afterAnalysis(); return; }
   $('#fromHere').classList.toggle('hidden', !!rec.startFen);
   if (!rec.sans.length && !rec.startFen) { $('#anaInfo').textContent = 'Partida sin jugadas.'; return; }
   runAnalysis();
 }
 // analiza una partida y guarda el resultado (teléfono y nube); lo usan el análisis y "Mis errores"
-async function analyzeRec(rec, onProgress, engine = getAnaEngine()) {
-  const res = await analyzeGame(engine, rec.sans, onProgress, rec.startFen || undefined);
+async function analyzeRec(rec, onProgress, engine = getAnaEngine(), quick = false) {
+  const res = await analyzeGame(engine, rec.sans, onProgress, rec.startFen || undefined, quick ? QUICK_GO : undefined);
   const compact = {
+    ...(quick ? { quick: 1 } : {}),
     evals: res.evals.map((e) => ({ cpW: e.cpW, mate: e.mate, best: e.best })),
     moves: res.moves.map((m) => ({ cls: m.cls ? m.cls.key : null, isBest: m.isBest, best: m.bestUci })),
     summary: res.summary,
@@ -4494,11 +4496,13 @@ function maybeOnboard() {
   if (state.onboarded || hasPlayed() || localStorage.getItem('jaque.pendingInv')) { if (!state.onboarded && hasPlayed()) { state.onboarded = 1; save(); } return; }
   openSheet(`<div class="onb"><div class="onbhi">♟️</div><h2>¡Bienvenido a AndesChess!</h2>
     <p>Juega, aprende de tus propios errores y desafía a tus amigos. Gratis y sin anuncios.</p>
-    <p class="muted">Para empezar a tu medida: ¿cómo juegas?</p>
+    <button class="onbopt hot" data-qd="1"><b>Ya juego en Chess.com o Lichess</b><span>Descubre qué errores repites en tus partidas</span></button>
+    <p class="muted">O, para empezar a tu medida: ¿cómo juegas?</p>
     ${Object.entries(START_LEVELS).map(([k, L]) => `<button class="onbopt" data-lv="${k}"><b>${L.t}</b><span>${L.s}</span></button>`).join('')}
     <button class="linkbtn" data-close>Saltar</button></div>`, (box) => {
     box.querySelector('[data-close]').addEventListener('click', () => { state.onboarded = 1; save(); });
     box.onclick = async (e) => {
+      if (e.target.closest('[data-qd]')) { state.onboarded = 1; save(); closeSheet(); track('onboarding_start', { what: 'diag' }); goTab('play'); setTimeout(() => { $('#diagHero')?.scrollIntoView({ block: 'start' }); $('#dhUser')?.focus(); }, 150); return; }
       const b = e.target.closest('[data-lv]'); if (!b) return;
       const key = b.dataset.lv, L = START_LEVELS[key], lv = LEVELS.find((x) => x.id === L.bot);
       await applyStartLevel(key);
@@ -4705,6 +4709,266 @@ async function openFunnel() {
     ${vis}
     <p class="small muted">"Volvieron" cuenta a quienes abrieron la app con su cuenta. Los días activos se registran desde el 11 de diciembre de 2026; las visitas, desde el 11 de diciembre de 2026 (no se cuentan navegadores con «No rastrear»).</p>`);
 }
+
+// ================================================================ diagnóstico rápido (portada)
+// Sin cuenta: el visitante escribe su usuario de Chess.com o Lichess, importamos sus últimas partidas,
+// las analizamos con Stockfish (rápido, dos motores en paralelo) y le mostramos qué errores repite.
+// Las partidas y el análisis quedan como importadas: alimentan Mis errores y el plan semanal.
+const QUICK_GO = 'go depth 10 movetime 350';
+const QD_GAMES = 8;
+let QD = null;   // corrida en curso
+state.lastSetup.qdSite ||= 'cc';
+function drawDiagHero() {
+  const el = $('#diagHero'); if (!el) return;
+  const q = state.qdiag;
+  if (q && q.top && q.top.length) {
+    const P = MIST_PATTERNS[q.top[0]];
+    el.className = 'diaghero mini';
+    el.innerHTML = `<button class="trow" id="dhOpen"><span class="tbody"><span class="tt">Tu diagnóstico</span><span class="tsub">Tu error más repetido: ${esc(P ? P.t.toLowerCase() : '')}</span></span><span class="ts">${esc(q.user)}</span></button>`;
+    $('#dhOpen').insertAdjacentHTML('afterbegin', ico('target'));
+    $('#dhOpen').onclick = () => { goTab('diag'); drawDiagResults(); };
+    return;
+  }
+  el.className = 'diaghero';
+  el.innerHTML = `<div class="dh-k">Gratis · sin crear cuenta</div>
+    <h2 class="dh-t">¿Qué errores repites en tus partidas?</h2>
+    <p class="dh-s">Escribe tu usuario de Chess.com o Lichess. Analizamos tus últimas partidas con Stockfish y te decimos qué entrenar.</p>
+    <div class="seg" id="dhSite"><button data-v="cc">Chess.com</button><button data-v="li">Lichess</button></div>
+    <form class="dh-row" id="dhForm"><input id="dhUser" maxlength="30" placeholder="Tu usuario" autocomplete="off" autocapitalize="off" spellcheck="false" aria-label="Tu usuario"><button class="btn primary" id="dhGo">Analizar</button></form>
+    <div class="small lgerr" id="dhErr" role="alert"></div>`;
+  let site = state.lastSetup.qdSite;
+  const u = site === 'li' ? EXT.li : EXT.cc;
+  if (u) $('#dhUser').value = u;
+  bindSeg($('#dhSite'), site, (v) => { site = v; state.lastSetup.qdSite = v; save(); });
+  $('#dhForm').onsubmit = (e) => {
+    e.preventDefault();
+    const user = $('#dhUser').value.trim();
+    if (!/^[A-Za-z0-9_-]{2,30}$/.test(user)) { $('#dhErr').textContent = user ? 'El usuario solo puede tener letras, números, guion y guion bajo.' : 'Escribe tu usuario.'; return; }
+    $('#dhUser').blur();
+    startQuickDiag(site, user);
+  };
+}
+TAB_HOOKS.diag = () => { if (!QD && !$('#diagBody').innerHTML.trim()) drawDiagResults(); };
+// elige las partidas a analizar: recientes, de al menos 16 jugadas, y si alcanza, sin bala
+function pickDiagGames(games) {
+  const ok = games.filter((g) => g.sans.length >= 16 && !g.variant).sort((a, b) => b.date - a.date);
+  const bullet = (g) => { const b = parseFloat(String(g.tc).split('+')[0]); return !String(g.tc).startsWith('corr') && b > 0 && b < 3; };
+  const slow = ok.filter((g) => !bullet(g));
+  return (slow.length >= QD_GAMES ? slow : ok).slice(0, QD_GAMES);
+}
+async function startQuickDiag(site, user) {
+  if (QD) return;
+  track('diag_start', { site });
+  const R = QD = { site, user, cancel: false, found: 0, done: 0, errors: 0 };
+  goTab('diag');
+  const siteName = site === 'li' ? 'Lichess' : 'Chess.com';
+  $('#diagBody').innerHTML = `<h2 style="margin:0 0 2px">Analizando a ${esc(user)}</h2>
+    <div class="muted small">${siteName} · toma alrededor de un minuto</div>
+    <div class="boardbox small qdboard"><div id="qdBoard" class="board"></div></div>
+    <div class="qdbar"><i id="qdFill"></i></div>
+    <ul class="qdsteps" id="qdSteps"><li class="on" id="qdS1">Buscando tus partidas…</li><li id="qdS2">Analizando con Stockfish</li><li id="qdS3">Buscando tus errores repetidos</li></ul>
+    <button class="btn ghost small" id="qdCancel">Cancelar</button>`;
+  const qcg = Chessground($('#qdBoard'), { viewOnly: true, coordinates: false, animation: { duration: 120 } });
+  $('#qdCancel').onclick = () => { R.cancel = true; QD = null; goTab('play'); };
+  const fail = (msg) => {
+    QD = null;
+    $('#diagBody').innerHTML = `<h2>No pudimos analizar</h2><div class="empty">${esc(msg)}</div><button class="btn primary big" id="qdBack">Volver</button>`;
+    $('#qdBack').onclick = () => goTab('play');
+    track('diag_fail', { site });
+  };
+  // 1) descargar
+  let found = [];
+  try {
+    const log = (t) => { if (!R.cancel) $('#qdS1').textContent = t; };
+    found = site === 'li' ? await importLichess(user, 3, log, 60) : await importChesscom(user, 2, log);
+    if (found.length < QD_GAMES && site === 'cc') found = await importChesscom(user, 6, log);
+  } catch (e) { if (!R.cancel) fail(e.message || `No pude conectar con ${siteName}.`); return; }
+  if (R.cancel) return;
+  const pick = pickDiagGames(found);
+  if (pick.length < 3) { fail(`Encontramos ${found.length ? 'muy pocas partidas recientes' : 'ninguna partida reciente'} de ${user} en ${siteName}. Necesitamos al menos 3 de 16 jugadas o más.`); return; }
+  // guardar como importadas (sin duplicar) y usar las guardadas si ya estaban analizadas
+  const have = new Map(EXT.games.map((g) => [g.id, g]));
+  const games = [];
+  for (const g of pick) {
+    if (have.has(g.id)) { games.push(have.get(g.id)); continue; }
+    const c = new Chess(); g.sans.forEach((x) => c.move(x));
+    c.header('Event', g.src, 'Site', g.url, 'Date', new Date(g.date).toISOString().slice(0, 10).replace(/-/g, '.'),
+      'White', g.myColor === 'w' ? user : g.opp.name, 'Black', g.myColor === 'b' ? user : g.opp.name, 'Result', g.result);
+    g.pgn = c.pgn();
+    const op = await classify(g.sans).catch(() => null);
+    if (op) { g.opening = op.name; g.eco = op.eco; }
+    EXT.games.push(g); games.push(g);
+  }
+  if (site === 'li') EXT.li = user; else EXT.cc = user;
+  EXT.at ||= Date.now();
+  saveExt();
+  $('#qdS1').textContent = `${found.length} partidas encontradas`; $('#qdS1').className = 'ok';
+  $('#qdS2').className = 'on';
+  // 2) analizar en paralelo
+  const todo = games.filter((g) => !g.analysis);
+  const total = games.length, prog = new Map();
+  const paint = () => {
+    const p = [...prog.values()].reduce((a, b) => a + b, 0) + (total - todo.length);
+    $('#qdFill').style.width = Math.round((p / total) * 100) + '%';
+    $('#qdS2').textContent = `Analizando con Stockfish: partida ${Math.min(total, R.done + (total - todo.length) + 1)} de ${total}${R.errors ? ` · ${R.errors} errores hasta ahora` : ''}`;
+  };
+  paint();
+  const engines = [getAnaEngine(), ...(navigator.hardwareConcurrency > 2 ? [new Engine()] : [])];
+  let next = 0;
+  const worker = async (eng, show) => {
+    while (!R.cancel && next < todo.length) {
+      const g = todo[next++];
+      const c = new Chess(), fens = [c.fen()]; g.sans.forEach((s) => { c.move(s); fens.push(c.fen()); });
+      if (show) qcg.set({ fen: fens[0], orientation: g.myColor === 'b' ? 'black' : 'white' });
+      try {
+        await analyzeRec(g, (p) => {
+          if (R.cancel) return;
+          prog.set(g.id, p); paint();
+          if (show) { const k = Math.min(fens.length - 1, Math.floor(p * fens.length)); qcg.set({ fen: fens[k] }); }
+        }, eng, true);
+      } catch (e) { console.warn(e); }
+      prog.delete(g.id); R.done++;
+      R.errors += (g.analysis?.moves || []).filter((m, i) => (i % 2 === 0 ? 'w' : 'b') === g.myColor && (m.cls === 'blunder' || m.cls === 'mistake')).length;
+      if (!R.cancel) paint();
+    }
+  };
+  await Promise.all(engines.map((e, i) => worker(e, i === 0)));
+  engines.slice(1).forEach((e) => e.worker.terminate());
+  if (R.cancel) return;
+  saveExt();
+  extUpload(games.filter((g) => !have.has(g.id)));
+  $('#qdS2').className = 'ok'; $('#qdS2').textContent = `${total} partidas analizadas`;
+  $('#qdS3').className = 'on';
+  // 3) resultado
+  const D = diagnose(games);
+  const accs = games.map((g) => g.acc).filter((x) => typeof x === 'number');
+  state.qdiag = { site, user, at: Date.now(), ids: games.map((g) => g.id), top: D.list.slice(0, 3).map((b) => b.kind), acc: accs.length ? Math.round(accs.reduce((a, b) => a + b, 0) / accs.length) : null };
+  if (state.plan) { state.plan.focus = null; state.plan.checked = 0; }
+  MIST_GAMES = null;
+  save();
+  track('diag_done', { site, games: total, errors: D.errors });
+  QD = null;
+  drawDiagHero();
+  setTimeout(drawDiagResults, 400);
+}
+function qdGames() {
+  const q = state.qdiag; if (!q) return [];
+  const ids = new Set(q.ids);
+  return EXT.games.filter((g) => ids.has(g.id) && g.analysis);
+}
+// un ejemplo real de cada tipo de error, para mostrarlo como problema
+function qdExamples(games) {
+  const items = mistakesFrom(games), byKind = {};
+  for (const g of games) {
+    const r = reviewOf(g); if (!r) continue;
+    for (const [i, e] of Object.entries(r.kinds)) {
+      if (e.side !== g.myColor || byKind[e.kind]) continue;
+      const it = items.find((x) => x.game === g && x.ply === +i);
+      if (it) byKind[e.kind] = { it, txt: r.byPly[+i + 1] || '' };
+    }
+  }
+  return byKind;
+}
+async function drawDiagResults() {
+  const q = state.qdiag, body = $('#diagBody');
+  const book = await loadBook().catch(() => null);
+  if (!q) { goTab('play'); return; }
+  const games = qdGames();
+  if (!games.length) { state.qdiag = null; save(); drawDiagHero(); goTab('play'); return; }
+  const D = diagnose(games), ex = qdExamples(games);
+  const top = D.list.slice(0, 3), max = top[0]?.n || 1;
+  const site = q.site === 'li' ? 'Lichess' : 'Chess.com';
+  const clean = D.errors < 3;
+  body.innerHTML = `<div class="qdhead"><div class="muted small">${esc(site)} · ${esc(q.user)} · ${games.length} partidas</div>
+    <h2 style="margin:2px 0 6px">${clean ? 'Juegas bastante limpio' : 'Tus errores más repetidos'}</h2>
+    <div class="qdnums"><div><b>${D.errors}</b><span>errores en ${games.length} partidas</span></div>${q.acc != null ? `<div><b>${q.acc}%</b><span>precisión promedio</span></div>` : ''}</div>${D.op ? `<div class="small">La apertura donde más fallas: <b>${esc(book ? bookEs(book, D.op.name) : D.op.name)}</b> (${D.op.n} errores)</div>` : ''}</div>
+    ${clean ? '<p class="muted">Encontramos muy pocos errores graves. Para afinar, entrena problemas sobre tu nivel o analiza más partidas desde Mis errores.</p>' : top.map((b, i) => {
+      const P = MIST_PATTERNS[b.kind], e = ex[b.kind];
+      return `<div class="qdrow"><div class="row between"><b>${i + 1}. ${P.t}</b><span class="small">${b.n} ${b.n === 1 ? 'vez' : 'veces'}</span></div>
+        <div class="diagbar"><i style="width:${Math.round((b.n / max) * 100)}%"></i></div>
+        <div class="small">${P.d}</div><div class="muted small" style="margin-top:2px">${P.tip}</div>
+        ${e ? `<button class="btn small" data-qdex="${b.kind}">Ver un ejemplo de tus partidas</button>` : ''}</div>`;
+    }).join('')}
+    <button class="btn primary big" id="qdTrain">${clean ? 'Entrenar problemas' : `Entrenar ${top[0] ? MIST_PATTERNS[top[0].kind].t.toLowerCase() : 'mis errores'}`}</button>
+    <div class="row gap" style="margin-top:10px"><button class="btn big grow" id="qdShare">${ico('share')} Compartir</button><button class="btn big grow" id="qdPlan">Mi plan semanal</button></div>
+    ${loggedIn() ? '' : '<div class="card qdsave"><b>Guárdalo en tu cuenta</b><div class="muted small">Tus partidas, errores y plan quedan en cualquier dispositivo, y puedes jugar online. Gratis.</div><button class="btn small primary loginBtn" style="margin-top:8px">Crear cuenta o entrar</button></div>'}
+    <button class="btn ghost small" id="qdAgain" style="margin-top:12px">Analizar otro usuario</button>`;
+  $$('#diagBody [data-qdex]').forEach((b) => (b.onclick = () => qdExample(ex[b.dataset.qdex], b.dataset.qdex)));
+  $('#qdTrain').onclick = () => { track('diag_train', { kind: top[0]?.kind || 'none' }); if (top[0]) diagTrain(top[0].kind); else { goTab('puzzles'); pzSession('rated'); } };
+  $('#qdPlan').onclick = () => goTab('trainhub');
+  $('#qdShare').onclick = () => qdShare(q, D, games.length);
+  $('#qdAgain').onclick = () => { state.qdiag = null; save(); drawDiagHero(); goTab('play'); setTimeout(() => $('#dhUser')?.focus(), 100); };
+}
+// un error real como problema, en la misma pantalla
+function qdExample(e, kind) {
+  if (!e) return;
+  const x = e.it, g = x.game;
+  track('diag_example', { kind });
+  pzClaim('#diagBody');
+  $('#diagBody').innerHTML = `<button class="btn ghost small" id="qdBackR">‹ Tu diagnóstico</button>
+    <h2 style="margin:6px 0 2px">${esc(MIST_PATTERNS[kind].t)}</h2>
+    <div class="muted small">${new Date(g.date).toLocaleDateString('es-CL', { day: '2-digit', month: 'short' })} vs ${esc(g.opp?.name || '')} · jugaste <b>${fig(x.played)}</b></div>
+    <div class="pzmsg" id="pzMsg"></div>
+    <div class="boardbox small"><div id="pzBoard" class="board"></div></div>
+    <div class="lestext small hidden" id="qdWhy"></div>
+    <div class="pzbar" id="pzBar"></div>`;
+  $('#qdBackR').onclick = () => { PZ = null; drawDiagResults(); };
+  startPuzzle(x, (ok) => mistRecord(x, ok));
+  pzMsg(`${PZ.color === 'w' ? 'Juegas con blancas' : 'Juegas con negras'}: ¿cuál era la buena?`);
+  PZ.renderBar = () => {
+    if (PZ.done && e.txt) { const w = $('#qdWhy'); w.innerHTML = `En la partida: ${e.txt}`; w.classList.remove('hidden'); }
+    $('#pzBar').innerHTML = PZ.done ? '<button class="btn primary" id="qdBackR2">Volver al diagnóstico</button><button class="btn" id="qdAna">Ver partida</button>'
+      : '<button class="btn" id="pzHint">Pista</button><button class="btn" id="pzSol">Ver solución</button>';
+    $('#qdBackR2') && ($('#qdBackR2').onclick = () => { PZ = null; drawDiagResults(); });
+    $('#qdAna') && ($('#qdAna').onclick = () => { openAnalysis(g, 'mistakes'); A.ply = x.ply; gotoPly(x.ply); });
+    $('#pzHint') && ($('#pzHint').onclick = pzHint);
+    $('#pzSol') && ($('#pzSol').onclick = pzShowSolution);
+  };
+  PZ.renderBar();
+}
+// imagen para compartir (1080×1350): los 3 errores, sin datos de la cuenta
+async function qdShare(q, D, n) {
+  track('diag_share');
+  const W = 1080, H = 1350, cv = document.createElement('canvas'); cv.width = W; cv.height = H;
+  const x = cv.getContext('2d');
+  const css = getComputedStyle(document.documentElement);
+  const col = (v, d) => (css.getPropertyValue(v).trim() || d);
+  const bg = col('--bg', '#17141f'), text = col('--text', '#f4efe8'), muted = col('--muted', '#a8a0b5'), acc = col('--accent', '#f3955f');
+  try { await document.fonts.load('800 60px Archivo'); } catch {}
+  x.fillStyle = bg; x.fillRect(0, 0, W, H);
+  x.fillStyle = acc; x.fillRect(0, 0, W, 14);
+  const F = (w, s) => `${w} ${s}px Archivo, system-ui, sans-serif`;
+  x.fillStyle = acc; x.font = F(800, 44); x.fillText('AndesChess', 80, 130);
+  x.fillStyle = text; x.font = F(800, 76);
+  const top = D.list.slice(0, 3);
+  x.fillText(top.length ? 'Mis errores más' : 'Mi diagnóstico', 80, 270);
+  if (top.length) x.fillText('repetidos', 80, 355);
+  x.fillStyle = muted; x.font = F(500, 34);
+  x.fillText(`${n} partidas analizadas · ${D.errors} errores${q.acc != null ? ` · ${q.acc}% de precisión` : ''}`, 80, 425);
+  let y = 540;
+  const max = top[0]?.n || 1;
+  top.forEach((b, i) => {
+    const P = MIST_PATTERNS[b.kind];
+    x.fillStyle = text; x.font = F(800, 54); x.fillText(`${i + 1}. ${P.t}`, 80, y);
+    x.fillStyle = 'rgba(255,255,255,.12)'; x.fillRect(80, y + 30, W - 160, 22);
+    x.fillStyle = acc; x.fillRect(80, y + 30, Math.max(40, (W - 160) * (b.n / max)), 22);
+    x.fillStyle = muted; x.font = F(500, 32); x.fillText(`${b.n} ${b.n === 1 ? 'vez' : 'veces'}`, 80, y + 100);
+    y += 220;
+  });
+  if (!top.length) { x.fillStyle = text; x.font = F(500, 40); x.fillText('Casi sin errores graves. ¿Y tú?', 80, y); }
+  x.fillStyle = text; x.font = F(700, 40); x.fillText('¿Qué errores repites tú?', 80, H - 150);
+  x.fillStyle = acc; x.font = F(800, 46); x.fillText('andeschess.cl', 80, H - 90);
+  const blob = await new Promise((r) => cv.toBlob(r, 'image/png'));
+  const file = new File([blob], 'mis-errores-andeschess.png', { type: 'image/png' });
+  const text2 = 'Mis errores más repetidos en ajedrez, según AndesChess. ¿Y los tuyos?';
+  try {
+    if (navigator.canShare && navigator.canShare({ files: [file] })) { await navigator.share({ files: [file], text: `${text2} ${APP_URL}` }); return; }
+  } catch (err) { if (err && err.name === 'AbortError') return; }
+  const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = file.name; a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+  toast('Imagen descargada: compártela donde quieras');
+}
+drawDiagHero();
 
 // ================================================================ Entrenar | Estudiar
 // Entrenar = práctica corta con resultado (problemas, errores, cálculo, finales, visión).

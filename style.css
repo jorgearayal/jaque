@@ -1001,3 +1001,29 @@ table.rank tr[data-user], [data-user].grow { cursor: pointer; }
 #stComment { width: 100%; }
 #stComment, #stPgn, #chFen { width: 100%; resize: vertical; background: var(--surface2); border: 1px solid var(--field-line); color: var(--text); border-radius: 10px; padding: 10px 12px; font: inherit; font-size: 16px; }
 #stComment:focus, #stPgn:focus, #chFen:focus { outline: 2px solid var(--accent); outline-offset: -1px; }
+
+/* ---- diagnóstico rápido (portada) */
+.diaghero { padding: 16px 0 18px; border-bottom: 1px solid var(--line); margin-bottom: 8px; display: flex; flex-direction: column; gap: 10px; }
+.diaghero.mini { padding: 0; gap: 0; }
+.diaghero .dh-k { color: var(--accent); font-size: 13px; font-weight: 700; }
+.diaghero .dh-t { margin: 0; font-stretch: 78%; font-weight: 800; font-size: 30px; line-height: 1.05; }
+.diaghero .dh-s { margin: 0; color: var(--muted); font-size: 15px; line-height: 1.4; }
+.dh-row { display: flex; gap: 8px; }
+.dh-row input { flex: 1; min-width: 0; font-size: 16px; }
+.dh-row .btn { flex: none; }
+.qdboard { max-width: 300px; margin: 14px auto 10px; }
+.qdbar { height: 6px; border-radius: 6px; background: var(--line); overflow: hidden; }
+.qdbar i { display: block; height: 100%; width: 0; background: var(--accent); transition: width .3s ease; }
+.qdsteps { list-style: none; padding: 0; margin: 12px 0; display: flex; flex-direction: column; gap: 6px; font-size: 15px; }
+.qdsteps li { color: var(--muted); padding-left: 24px; position: relative; }
+.qdsteps li::before { content: '○'; position: absolute; left: 0; }
+.qdsteps li.on { color: var(--text); font-weight: 600; } .qdsteps li.on::before { content: '◐'; color: var(--accent); animation: qdspin 1s linear infinite; display: inline-block; }
+.qdsteps li.ok { color: var(--text); } .qdsteps li.ok::before { content: '✓'; color: var(--good); }
+@keyframes qdspin { to { transform: rotate(360deg); } }
+.qdnums { display: grid; grid-template-columns: repeat(auto-fit, minmax(96px, 1fr)); gap: 10px; margin: 6px 0 12px; }
+.qdnums div { display: flex; flex-direction: column; } .qdnums b { font-size: 22px; font-weight: 800; line-height: 1.1; } .qdnums span { color: var(--muted); font-size: 12px; }
+.qdrow { padding: 12px 0; border-top: 1px solid var(--line); display: flex; flex-direction: column; gap: 4px; }
+.qdrow .btn { align-self: flex-start; margin-top: 6px; }
+.qdsave { margin-top: 14px; }
+.btn.grow { flex: 1; } .btn .ic { width: 18px; height: 18px; vertical-align: -3px; }
+.onbopt.hot { border-color: var(--accent); }

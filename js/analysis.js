@@ -24,7 +24,7 @@ const CLS = [
   { min: 10, key: 'inaccuracy', label: 'Imprecisión', sym: '?!' },
 ];
 
-export async function analyzeGame(engine, sanMoves, onProgress, startFen) {
+export async function analyzeGame(engine, sanMoves, onProgress, startFen, goCmd = 'go depth 13 movetime 1500') {
   const chess = new Chess(startFen);
   const fens = [chess.fen()];
   const uci = [];
@@ -43,7 +43,7 @@ export async function analyzeGame(engine, sanMoves, onProgress, startFen) {
       if (c.isCheckmate()) { cpW = c.turn() === 'w' ? -10000 : 10000; mate = 0; }
       evals.push({ cpW, mate, best: null, pv: [] });
     } else {
-      const r = await engine.search(fens[i], 'go depth 13 movetime 1500');
+      const r = await engine.search(fens[i], goCmd);
       const cpW = toWhiteCp(r.score, c.turn());
       const mate = r.score.mate != null ? (c.turn() === 'w' ? r.score.mate : -r.score.mate) : null;
       evals.push({ cpW, mate, best: r.best, pv: r.pv });

@@ -64,10 +64,10 @@ export async function importChesscom(user, months, log) {
   return out;
 }
 
-export async function importLichess(user, months, log) {
+export async function importLichess(user, months, log, max = 1000) {
   const u = user.trim().toLowerCase();
   const since = Math.floor(Date.now() - months * 30.44 * DAY);
-  const r = await fetch(`https://lichess.org/api/games/user/${encodeURIComponent(u)}?since=${since}&max=1000&opening=true&moves=true&clocks=false&evals=false`,
+  const r = await fetch(`https://lichess.org/api/games/user/${encodeURIComponent(u)}?since=${since}&max=${max}&opening=true&moves=true&clocks=false&evals=false`,
     { headers: { Accept: 'application/x-ndjson' } });
   if (r.status === 404) throw new Error(`No encontré al usuario «${user}» en Lichess.`);
   if (r.status === 429) throw new Error('Lichess pidió esperar un minuto antes de volver a descargar.');
