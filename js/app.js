@@ -4716,9 +4716,9 @@ async function openFunnel() {
 // Las partidas y el análisis quedan como importadas: alimentan Mis errores y el plan semanal.
 const QUICK_GO = 'go depth 10 movetime 350';
 const QD_PERIODS = [[1, 'Último mes'], [3, '3 meses'], [6, '6 meses'], [12, '1 año']];
-const QD_SIZES = [[8, '8', '≈1 min'], [15, '15', '≈2 min'], [30, '30', '≈4 min']];
+const QD_SIZES = [[8, '8', '≈1 min'], [15, '15', '≈2 min'], [30, '30', '≈4 min'], [0, 'Todas', 'según cuántas tengas']];   // 0 = todas las del período
 const qdPeriodTxt = (m) => (m === 1 ? 'el último mes' : m === 12 ? 'el último año' : `los últimos ${m} meses`);
-state.lastSetup.qdMonths ||= 3; state.lastSetup.qdN ||= 8;
+state.lastSetup.qdMonths ||= 3; state.lastSetup.qdN ??= 8;
 // selectores de período y cantidad (portada y «Analizar más»)
 function qdPickers(root) {
   root.querySelector('.qdopts').innerHTML = `<label class="lbl">Período a revisar</label><div class="seg" data-qd="m">${QD_PERIODS.map(([v, t]) => `<button data-v="${v}">${t}</button>`).join('')}</div>
@@ -4727,7 +4727,9 @@ function qdPickers(root) {
   const hint = () => {
     const S = QD_SIZES.find((x) => x[0] === state.lastSetup.qdN);
     root.querySelector('[data-qd="t"]').textContent = S ? `(${S[2]})` : '';
-    root.querySelector('[data-qd="hint"]').textContent = `Analizaremos tus ${state.lastSetup.qdN} partidas más recientes de ${qdPeriodTxt(state.lastSetup.qdMonths)} (de 16 jugadas o más; las de bala, solo si no alcanzan las demás).`;
+    root.querySelector('[data-qd="hint"]').textContent = state.lastSetup.qdN
+      ? `Analizaremos tus ${state.lastSetup.qdN} partidas más recientes de ${qdPeriodTxt(state.lastSetup.qdMonths)} (de 16 jugadas o más; las de bala, solo si no alcanzan las demás).`
+      : `Analizaremos todas tus partidas de ${qdPeriodTxt(state.lastSetup.qdMonths)} con 16 jugadas o más, incluidas las de bala. Cada una toma unos segundos: puedes ver el resultado con lo analizado en cualquier momento.`;
   };
   bindSeg(root.querySelector('[data-qd="m"]'), String(state.lastSetup.qdMonths), (v) => { state.lastSetup.qdMonths = +v; save(); hint(); });
   bindSeg(root.querySelector('[data-qd="n"]'), String(state.lastSetup.qdN), (v) => { state.lastSetup.qdN = +v; save(); hint(); });
@@ -4773,6 +4775,7 @@ function pickDiagGames(games, n) {
   const ok = games.filter((g) => g.sans.length >= 16 && !g.variant).sort((a, b) => b.date - a.date);
   const bullet = (g) => { const b = parseFloat(String(g.tc).split('+')[0]); return !String(g.tc).startsWith('corr') && b > 0 && b < 3; };
   const slow = ok.filter((g) => !bullet(g));
+  if (!n) return ok;
   return (slow.length >= n ? slow : ok).slice(0, n);
 }
 async function startQuickDiag(site, user, months = state.lastSetup.qdMonths, n = state.lastSetup.qdN) {
@@ -4782,11 +4785,11 @@ async function startQuickDiag(site, user, months = state.lastSetup.qdMonths, n =
   goTab('diag');
   const siteName = site === 'li' ? 'Lichess' : 'Chess.com';
   $('#diagBody').innerHTML = `<h2 style="margin:0 0 2px">Analizando a ${esc(user)}</h2>
-    <div class="muted small">${siteName} · hasta ${n} partidas de ${qdPeriodTxt(months)} · ${(QD_SIZES.find((x) => x[0] === n) || [0, 0, '≈1 min'])[2]}</div>
+    <div class="muted small" id="qdSub">${siteName} · ${n ? `hasta ${n} partidas` : 'todas las partidas'} de ${qdPeriodTxt(months)}${n ? ` · ${(QD_SIZES.find((x) => x[0] === n) || [0, 0, '≈1 min'])[2]}` : ''}</div>
     <div class="boardbox small qdboard"><div id="qdBoard" class="board"></div></div>
     <div class="qdbar"><i id="qdFill"></i></div>
     <ul class="qdsteps" id="qdSteps"><li class="on" id="qdS1">Buscando tus partidas…</li><li id="qdS2">Analizando con Stockfish</li><li id="qdS3">Buscando tus errores repetidos</li></ul>
-    <button class="btn ghost small" id="qdCancel">Cancelar</button>`;
+    <div class="row gap"><button class="btn small hidden" id="qdStop">Ver resultado con lo analizado</button><button class="btn ghost small" id="qdCancel">Cancelar</button></div>`;
   const qcg = Chessground($('#qdBoard'), { viewOnly: true, coordinates: false, animation: { duration: 120 } });
   $('#qdCancel').onclick = () => { R.cancel = true; QD = null; goTab('play'); };
   const fail = (msg) => {
@@ -4799,7 +4802,7 @@ async function startQuickDiag(site, user, months = state.lastSetup.qdMonths, n =
   let found = [];
   try {
     const log = (t) => { if (!R.cancel) $('#qdS1').textContent = t; };
-    found = site === 'li' ? await importLichess(user, months, log, Math.max(60, n * 6)) : await importChesscom(user, months, log);
+    found = site === 'li' ? await importLichess(user, months, log, n ? Math.max(60, n * 6) : 1000) : await importChesscom(user, months, log);
   } catch (e) { if (!R.cancel) fail(e.message || `No pude conectar con ${siteName}.`); return; }
   if (R.cancel) return;
   const pick = pickDiagGames(found, n);
@@ -4829,16 +4832,19 @@ async function startQuickDiag(site, user, months = state.lastSetup.qdMonths, n =
   // 2) analizar en paralelo
   const todo = games.filter((g) => !g.analysis);
   const total = games.length, prog = new Map();
+  const engN = navigator.hardwareConcurrency > 2 ? 2 : 1;
+  if (todo.length > 8) $('#qdSub').textContent = `${siteName} · ${total} partidas de ${qdPeriodTxt(months)} · ≈${Math.max(1, Math.round((todo.length * 9) / engN / 60))} min`;
+  if (todo.length > 3) { $('#qdStop').classList.remove('hidden'); $('#qdStop').onclick = () => { R.stop = true; $('#qdStop').disabled = true; $('#qdStop').textContent = 'Terminando la partida en curso…'; }; }
   const paint = () => {
     const p = [...prog.values()].reduce((a, b) => a + b, 0) + (total - todo.length);
     $('#qdFill').style.width = Math.round((p / total) * 100) + '%';
     $('#qdS2').textContent = `Analizando con Stockfish: partida ${Math.min(total, R.done + (total - todo.length) + 1)} de ${total}${R.errors ? ` · ${R.errors} errores hasta ahora` : ''}`;
   };
   paint();
-  const engines = [getAnaEngine(), ...(navigator.hardwareConcurrency > 2 ? [new Engine()] : [])];
+  const engines = [getAnaEngine(), ...(engN > 1 ? [new Engine()] : [])];
   let next = 0;
   const worker = async (eng, show) => {
-    while (!R.cancel && next < todo.length) {
+    while (!R.cancel && !R.stop && next < todo.length) {
       const g = todo[next++];
       const c = new Chess(), fens = [c.fen()]; g.sans.forEach((s) => { c.move(s); fens.push(c.fen()); });
       if (show) qcg.set({ fen: fens[0], orientation: g.myColor === 'b' ? 'black' : 'white' });
@@ -4859,17 +4865,18 @@ async function startQuickDiag(site, user, months = state.lastSetup.qdMonths, n =
   if (R.cancel) return;
   saveExt();
   extUpload(games.filter((g) => !have.has(g.id)));
-  $('#qdS2').className = 'ok'; $('#qdS2').textContent = `${total} partidas analizadas`;
+  const analyzed = games.filter((g) => g.analysis);
+  $('#qdS2').className = 'ok'; $('#qdS2').textContent = `${analyzed.length} partidas analizadas`;
   $('#qdS3').className = 'on';
   // 3) resultado
-  const D = diagnose(games);
+  const D = diagnose(analyzed);
   const accs = games.map((g) => g.acc).filter((x) => typeof x === 'number');
   const usable = found.filter((g) => g.sans.length >= 16 && !g.variant).length;
   state.qdiag = { site, user, at: Date.now(), months, n, found: found.length, usable, ids: games.map((g) => g.id), top: D.list.slice(0, 3).map((b) => b.kind), acc: accs.length ? Math.round(accs.reduce((a, b) => a + b, 0) / accs.length) : null };
   if (state.plan) { state.plan.focus = null; state.plan.checked = 0; }
   MIST_GAMES = null;
   save();
-  track('diag_done', { site, games: total, errors: D.errors });
+  track('diag_done', { site, games: analyzed.length, stopped: !!R.stop, errors: D.errors });
   QD = null;
   drawDiagHero();
   setTimeout(drawDiagResults, 400);
