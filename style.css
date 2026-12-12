@@ -1027,3 +1027,8 @@ table.rank tr[data-user], [data-user].grow { cursor: pointer; }
 .qdsave { margin-top: 14px; }
 .btn.grow { flex: 1; } .btn .ic { width: 18px; height: 18px; vertical-align: -3px; }
 .onbopt.hot { border-color: var(--accent); }
+
+.diaghero .qdopts .lbl { margin-top: 2px; }
+.diaghero .qdopts .seg { margin-bottom: 4px; }
+.qdscope { font-size: 14px; margin: 2px 0 8px; line-height: 1.4; }
+.qdwarn { font-size: 14px; padding: 10px 12px; border-radius: 10px; background: var(--surface); border-left: 3px solid var(--accent); margin-bottom: 10px; display: flex; flex-direction: column; gap: 8px; align-items: flex-start; }
