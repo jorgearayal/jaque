@@ -79,6 +79,7 @@
           </div>
           <label class="lbl">Reloj</label>
           <div id="tcSeg"></div>
+          <label class="toggle coachtgl"><input type="checkbox" id="coachChk"><span><b>Con entrenador</b><span class="muted small">Te detiene cuando te equivocas, explica sus jugadas y te da pistas. Sin reloj ni rating.</span></span></label>
           <div class="playbar" id="playBar"><button class="btn primary big" id="startBot">Jugar</button></div>
         </div>
         <button class="trow morerow" id="morePlayBtn" data-ic="plus" aria-expanded="false" aria-controls="morePlay"><span class="tbody"><span class="tt">Más formas de jugar</span><span class="tsub">Dos jugadores, variantes y a ciegas</span></span><span class="ts chev">›</span></button>
@@ -188,6 +189,7 @@
         <p class="muted small" style="margin:2px 0 4px">Aprende a tu ritmo, sin rating ni reloj.</p>
         <div class="list-title">Aprender</div>
         <button class="trow" data-open="lessons" data-ic="library"><span class="tbody"><span class="tt">Lecciones</span><span class="tsub">Estructuras, planes y finales teóricos</span></span><span class="ts" id="hubLessons"></span></button>
+        <button class="trow" data-open="story" data-ic="book"><span class="tbody"><span class="tt">Partidas como historia</span><span class="tsub">Capítulos, planes y adivina la jugada, en partidas de maestros o tuyas</span></span><span class="ts" id="hubStory"></span></button>
         <button class="trow" data-open="courses"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M12 5v16" /> <path d="M20.001 19A2 2 0 0 0 22 17V5a2 2 0 0 0-1.999-2L16 3.002A5 5 0 0 0 12 5a5 5 0 0 0-4-2H4a2 2 0 0 0-2 2v12a2 2 0 0 0 1.999 2H8a5 5 0 0 1 4 2 5 5 0 0 1 4-2z" /></svg><span class="tbody"><span class="tt">Cursos de aperturas</span><span class="tsub">Aprende líneas paso a paso</span></span><span class="ts" id="hubCourses"></span></button>
         <button class="trow" data-open="masters"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M11.562 3.266a.5.5 0 0 1 .876 0L15.39 8.87a1 1 0 0 0 1.516.294L21.183 5.5a.5.5 0 0 1 .798.519l-2.834 10.246a1 1 0 0 1-.956.734H5.81a1 1 0 0 1-.957-.734L2.02 6.02a.5.5 0 0 1 .798-.519l4.276 3.664a1 1 0 0 0 1.516-.294z" /> <path d="M5 21h14" /></svg><span class="tbody"><span class="tt">Partidas de maestros</span><span class="tsub">Clásicos para estudiar</span></span><span class="ts" id="hubMasters"></span></button>
         <div class="list-title">Tu material</div>
@@ -202,6 +204,7 @@
     <div class="tab" id="tab-session" data-parent="train"><button class="btn ghost small back" data-open="trainhub">‹ Entrenar</button><div id="sessBody"></div></div>
     <div class="tab" id="tab-calc" data-parent="train"><button class="btn ghost small back" data-open="trainhub">‹ Entrenar</button><div id="calcBody"></div></div>
     <div class="tab" id="tab-lessons" data-parent="train"><button class="btn ghost small back" data-open="study" id="lessonsBack">‹ Estudiar</button><div id="lessonsBody"></div></div>
+    <div class="tab" id="tab-story" data-parent="train"><button class="btn ghost small back" data-open="study" id="storyBack">‹ Estudiar</button><div id="storyBody"></div></div>
     <div class="tab" id="tab-studies" data-parent="train"><button class="btn ghost small back" data-open="study" id="studiesBack">‹ Estudiar</button><div id="studiesBody"></div></div>
     <div class="tab" id="tab-puzzles" data-parent="train"><button class="btn ghost small back" data-open="trainhub">‹ Entrenar</button><div id="puzzlesBody"></div></div>
     <div class="tab" id="tab-mistakes" data-parent="train"><button class="btn ghost small back" data-open="trainhub">‹ Entrenar</button><div id="mistakesBody"></div></div>
@@ -297,6 +300,16 @@
     <div class="clock"></div>
   </div>
   <div class="movestrip" id="moveStrip"></div>
+  <div class="coachbox hidden" id="coachBox" aria-live="polite">
+    <div class="coachmsg" id="coachMsg"></div>
+    <div class="coachact" id="coachAct"></div>
+    <div class="coachbtns">
+      <button class="btn small" data-coach="hint">Pista</button>
+      <button class="btn small" data-coach="danger">¿Qué está en peligro?</button>
+      <button class="btn small" data-coach="plans">Planes</button>
+      <button class="btn small" data-coach="eval">¿Quién va mejor?</button>
+    </div>
+  </div>
   <div class="drawoffer hidden" id="drawOffer">
     <span>Tu rival ofrece tablas</span>
     <button class="btn small primary" id="drawAccept">Aceptar</button>
@@ -343,6 +356,7 @@
     <div class="ana-summary" id="anaSummary"></div>
     <div class="ana-review hidden" id="anaReview"></div>
     <div class="ana-moves" id="anaMoves"></div>
+    <button class="btn primary hidden" id="storyBtn" style="width:100%;margin-top:8px">Estudiar como historia</button>
     <div class="row hidden" id="famActions">
       <button class="btn primary" id="guessBtn">Adivina la jugada</button>
       <button class="btn" id="famPractice">Practicar apertura vs bot</button>

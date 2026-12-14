@@ -1074,3 +1074,68 @@ b.neg { color: var(--bad-text); } b.pos { color: var(--good); }
 }
 /* que el último elemento del Inicio no quede tapado por el peón al llegar al final */
 #tab-play { padding-bottom: 72px; }
+/* ---------------------------------------------------------------- entrenador (vs bot) */
+.coachtgl { align-items: flex-start; padding: 12px; margin: 14px 0 4px; border: 1px solid var(--line); border-radius: 12px; cursor: pointer; }
+.coachtgl input { margin-top: 3px; accent-color: var(--accent); width: 18px; height: 18px; flex: none; }
+.coachtgl > span { display: flex; flex-direction: column; gap: 2px; }
+.coachbox { margin: 6px 12px; padding: 10px 12px; background: var(--surface2); border: 1px solid var(--line); border-left: 3px solid var(--accent); border-radius: 10px; font-size: 14px; line-height: 1.4; }
+.coachmsg { min-height: 40px; max-height: 30vh; overflow-y: auto; }
+.coachmsg p { margin: 4px 0 0; }
+.coachmsg .coach-said { font-weight: 700; }
+.coachmsg .coachnote { color: var(--muted); margin-bottom: 4px; }
+.coachmsg .coachnote .ic { width: 14px; height: 14px; color: var(--good); vertical-align: -2px; }
+.coachmsg .coach-stop { display: flex; align-items: center; gap: 6px; font-family: var(--font-display, inherit); font-size: 18px; font-weight: 800; color: var(--bad-text); }
+.coachmsg .coach-stop .ic { width: 20px; height: 20px; flex: none; }
+.coachact { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.coachact:not(:empty) { margin-top: 8px; }
+.coachbtns { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; }
+.coachbtns .btn { flex: 1 1 auto; }
+.coachlegend { flex-basis: 100%; }
+.goals { margin: 6px 0 0; padding-left: 20px; display: grid; gap: 6px; }
+.goals li.done > b { color: var(--good); }
+#game.coach .movestrip { flex: 0 0 auto; max-height: 72px; }
+.coachbox.stop .coachbtns { display: none; }
+@media (max-width: 999px) {
+  .coachbox { margin: 4px 8px; padding: 8px 10px; font-size: 13.5px; }
+  .coachmsg { min-height: 0; max-height: 22vh; }
+  .coachmsg .coach-stop { font-size: 16px; }
+  .coachbtns { display: grid; grid-template-columns: 1fr 1fr; gap: 4px; margin-top: 8px; }
+  .coachbtns .btn, .coachact .btn { min-height: 36px; padding: 6px 8px; font-size: 13px; }
+}
+@media (min-width: 1000px) and (min-height: 560px) {
+  #game .coachbox { order: 3; margin: 10px 0; }
+  #game.coach .movestrip { height: auto; min-height: 60px; max-height: 140px; }
+}
+/* ---------------------------------------------------------------- partidas como historia */
+.hs-title { margin: 6px 0 10px; }
+.hs-title .muted { font-weight: 400; }
+#hsSide { margin-bottom: 10px; }
+.hs-grid .boardbox { width: min(100%, calc(100dvh - 200px), 560px); min-width: 260px; margin: 0 auto; }
+.hs-panel { margin-top: 10px; }
+.hs-chap { display: flex; flex-direction: column; gap: 2px; margin-bottom: 8px; }
+.hs-chap b { font-size: 20px; line-height: 1.2; }
+.hs-turn { color: var(--accent); font-weight: 700; margin-top: 4px; }
+.hs-feed { display: grid; gap: 6px; max-height: 260px; overflow-y: auto; font-size: 14px; line-height: 1.45; }
+.hs-line { padding: 8px 10px; background: var(--surface2); border-radius: 8px; border-left: 3px solid var(--line); }
+.hs-line p { margin: 0 0 6px; } .hs-line p:last-child { margin-bottom: 0; }
+.hs-line.chap { border-left-color: var(--accent); }
+.hs-line.ok { border-left-color: var(--good); }
+.hs-line.bad { border-left-color: #f0a24c; }
+.hs-line.hint { border-left-color: #e5d36b; }
+.hs-story { margin: 6px 0; padding-left: 18px; display: grid; gap: 4px; }
+.hs-goals:not(:empty) { margin-top: 10px; padding: 8px 10px; border: 1px solid var(--line); border-radius: 8px; font-size: 14px; }
+.hs-chapters { list-style: none; margin: 0; padding: 0; counter-reset: ch; }
+.hs-chapters li { counter-increment: ch; display: flex; align-items: baseline; gap: 8px; padding: 9px 2px; border-bottom: 1px solid var(--line); cursor: pointer; }
+.hs-chapters li::before { content: counter(ch); min-width: 1.4em; color: var(--muted); font-weight: 700; }
+.hs-chapters li b { flex: 1; font-weight: 600; }
+.hs-chapters li.on b, .hs-chapters li.on::before { color: var(--accent); }
+.hs-chapters li.past b { color: var(--muted); }
+#hsBarBtns { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; }
+#hsBarBtns .btn { flex: 1 1 auto; }
+#storyBody .drill .res { color: var(--muted); }
+@media (min-width: 900px) {
+  .hs-grid { display: grid; grid-template-columns: minmax(320px, 520px) minmax(280px, 1fr); gap: 24px; align-items: start; }
+  .hs-grid .boardbox { position: sticky; top: 16px; width: 100%; }
+  .hs-panel { margin-top: 0; }
+  .hs-feed { max-height: 340px; }
+}

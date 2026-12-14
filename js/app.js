@@ -1,8 +1,9 @@
 import { Chess } from '../vendor/chess.js';
 import { Chessground } from '../vendor/chessground.min.js';
 import { Engine, LEVELS, configureLevel, botMove } from './engine.js';
-import { analyzeGame, uciToSan, fmtEval, winPct } from './analysis.js';
+import { analyzeGame, uciToSan, fmtEval, winPct, toWhiteCp } from './analysis.js';
 import { buildReview } from './review.js';
+import { describeMove, dangerText, passFen, openingGoals, evalWords, moveLoss, explainOne, buildChapters } from './teach.js';
 import { classify } from './openings.js';
 import { loadBook, esName as bookEs, linesFor, bookMove, mainLine } from './book.js';
 import { cloud, initCloud, loggedIn, signInGoogle, sendEmailCode, verifyEmailCode, signOut, rpc, callFn, deleteAccount, pushSupported, pushState, enablePush, disablePush, notify, refreshProfile, syncTime, serverToLocal, watchGame, watchChat, watchInbox, watchDMs, onAuthChange, fetchNews, notifyComm } from './cloud.js';
@@ -105,7 +106,7 @@ function toast(msg, ms = 2400) {
 function show(id) { $$('.screen').forEach((s) => s.classList.toggle('active', s.id === id)); resizeBoards(); try { window.Sentry?.setTag('pantalla', id); } catch {} }
 // chessground guarda la posición del tablero; si algo lo desplaza sin cambiar su tamaño hay que recalcularla
 function resizeBoards() {
-  requestAnimationFrame(() => { for (const b of [cg, anaCg, guessCg]) if (b && b.state.dom.elements.wrap.offsetParent) { try { b.state.dom.bounds.clear(); } catch {} b.redrawAll(); } });
+  requestAnimationFrame(() => { for (const b of [cg, anaCg, guessCg, typeof hsCg !== 'undefined' && hsCg]) if (b && b.state.dom.elements.wrap.offsetParent) { try { b.state.dom.bounds.clear(); } catch {} b.redrawAll(); } });
 }
 window.addEventListener('resize', resizeBoards);
 function parseTc(id) {
@@ -652,7 +653,7 @@ function syncBoard() {
     lastMove: last,
     check: c.isCheck() ? colorName(c.turn()) : false,
     movable: { color: G.over ? undefined : colorName(mover), dests: myTurn ? dests(c) : new Map() },
-    premovable: { enabled: P.premove && !G.over && G.mode !== 'local' && !G.spectator },
+    premovable: { enabled: P.premove && !G.over && G.mode !== 'local' && !G.spectator && !G.coach },
     highlight: { lastMove: true, check: true, custom: G.variant === 'koth' ? KOTH_HL : undefined },
   });
   if (myTurn) cg.playPremove();
@@ -778,6 +779,7 @@ function setupGame(o) {
     opp: o.opp, myRating: o.myRating, levelId: o.levelId, gameId: o.gameId || uid(), startedAt: o.startedAt || Date.now(),
     over: false, flipped: false, practice: !!o.practice, startSans: o.startSans || [],
     opening: o.opening || null, bookLines: o.bookLines || null, inBook: !!(o.bookLines && o.bookLines.length), bookPlayed: 0,
+    coach: !!o.coach && o.mode === 'bot' && !o.variant && !o.blind && !o.drill,
   };
   for (const s of o.sans || []) G.chess.move(s);
   const tc = parseTc(G.tcId);
@@ -790,6 +792,7 @@ function setupGame(o) {
   $('#peekBtn').classList.toggle('hidden', !G.blind);
   $('#peekBtn').innerHTML = ico('eye') + ' Mirar';
   $('#drillBar').classList.add('hidden');
+  coachReset();
   $('#drawBtn').classList.toggle('hidden', G.mode === 'bot');
   $('#drawBtn').textContent = G.mode === 'local' ? '½ Tablas' : '½ Tablas';
   $('#drawOffer').classList.add('hidden');
@@ -834,6 +837,7 @@ function gameOverReason(c) {
 // ================================================================ vs bot
 async function startBotGame(color, levelId, tcId, extra = {}) {
   if (color === 'r') color = Math.random() < 0.5 ? 'w' : 'b';
+  if (extra.coach) tcId = 'none';
   const lv = LEVELS.find((l) => l.id === levelId);
   if (extra.opening && !extra.bookLines) {
     const d = await loadBook().catch(() => null);
@@ -883,7 +887,7 @@ function persist() {
   setSession('current', {
     mode: 'bot', myColor: G.myColor, tc: G.tcId, opp: G.opp, levelId: G.levelId, gameId: G.gameId, startedAt: G.startedAt,
     sans: G.chess.history(), clock: G.clock ? { w: liveClock('w'), b: liveClock('b') } : null, practice: G.practice, startSans: G.startSans, over: false,
-    opening: G.opening, inBook: G.inBook, bookPlayed: G.bookPlayed, fen: G.startFen, drill: G.drill, blind: G.blind, variant: G.variant,
+    opening: G.opening, inBook: G.inBook, bookPlayed: G.bookPlayed, fen: G.startFen, drill: G.drill, blind: G.blind, variant: G.variant, coach: G.coach,
   });
 }
 window.addEventListener('pagehide', persist);
@@ -891,7 +895,7 @@ document.addEventListener('visibilitychange', () => { if (document.hidden) persi
 
 function botGameMove(uci, byMe) {
   if (!G || G.over) return;
-  const c = G.chess, mover = c.turn();
+  const c = G.chess, mover = c.turn(), fenBefore = c.fen();
   let m;
   try { m = c.move({ from: uci.slice(0, 2), to: uci.slice(2, 4), promotion: uci[4] || 'q' }); } catch { syncBoard(); return; }
   if (G.clock && G.running) G.clock[mover] += G.tc.inc - (Date.now() - G.turnStart);
@@ -907,6 +911,10 @@ function botGameMove(uci, byMe) {
     renderDrillBar();
   }
   persist();
+  if (G.coach) {
+    if (byMe) { coachAfterMine(m, fenBefore); return; }
+    coachAfterBot(m, fenBefore);
+  }
   beginBotTurn();
 }
 
@@ -941,6 +949,177 @@ async function runBot() {
   finally { botBusy = false; }
 }
 
+// ================================================================ entrenador (vs bot)
+// Con el entrenador, el bot explica cada jugada que hace, te detiene cuando te equivocas (con la razón y la
+// mejor jugada) y responde: pista, qué está en peligro, planes y quién va mejor. Todo sale de Stockfish y de las
+// reglas: no hay texto generado por IA. Usa un motor aparte, a toda fuerza, para no mezclarse con el nivel del bot.
+let teachEngine = null;
+const getTeachEngine = () => (teachEngine ||= new Engine());
+const TEACH_GO = 'go depth 12 movetime 600';
+const TEACH_EV = new Map();
+function teachEval(fen, go = TEACH_GO) {
+  const key = fen + '|' + go;
+  if (TEACH_EV.has(key)) return TEACH_EV.get(key);
+  const p = (async () => {
+    const c = new Chess(fen);
+    if (c.isGameOver()) return { cpW: c.isCheckmate() ? (c.turn() === 'w' ? -10000 : 10000) : 0, mate: c.isCheckmate() ? 0 : null, best: null, pv: [] };
+    const eng = getTeachEngine();
+    if (!eng._full) { await eng.configure({ UCI_LimitStrength: false, 'Skill Level': 20 }); eng._full = true; }
+    const r = await eng.search(fen, go);
+    return { cpW: toWhiteCp(r.score, c.turn()), mate: r.score.mate != null ? (c.turn() === 'w' ? r.score.mate : -r.score.mate) : null, best: r.best, pv: r.pv || [] };
+  })();
+  TEACH_EV.set(key, p);
+  p.catch(() => TEACH_EV.delete(key));
+  if (TEACH_EV.size > 500) TEACH_EV.delete(TEACH_EV.keys().next().value);
+  return p;
+}
+const sanOfUci = (fen, u) => { try { return new Chess(fen).move({ from: u.slice(0, 2), to: u.slice(2, 4), promotion: u[4] }); } catch { return null; } };
+const plyNum = (fen) => { const f = fen.split(' '); return `${f[5]}${f[1] === 'w' ? '.' : '...'}`; };
+const NAME_ES = { p: 'peón', n: 'caballo', b: 'alfil', r: 'torre', q: 'dama', k: 'rey' };
+const ART_ES = { p: 'el', n: 'el', b: 'el', r: 'la', q: 'la', k: 'el' };
+
+function coachReset() {
+  const on = !!(G && G.coach);
+  $('#coachBox').classList.toggle('hidden', !on);
+  $('#game').classList.toggle('coach', on);
+  $('#coachAct').innerHTML = '';
+  if (!on) return;
+  G.coachHint = 0; G.coachNote = '';
+  const mine = G.chess.turn() === G.myColor;
+  coachSay(mine ? 'Soy tu entrenador. Juega tranquilo: si te equivocas te aviso antes de que el bot responda. Pídeme ayuda con los botones.' : 'Soy tu entrenador. Te explico cada jugada mía y te aviso si te equivocas.');
+}
+function coachSay(html, act = '') {
+  $('#coachMsg').innerHTML = html;
+  $('#coachAct').innerHTML = act;
+  $('#coachBox').classList.toggle('stop', !!(G && G.coachHold));
+}
+function coachShapes(shapes) { try { cg.setAutoShapes(shapes || []); } catch {} }
+
+async function coachAfterMine(m, fenB) {
+  const gid = G.gameId, fenA = G.chess.fen();
+  G.coachWait = true; G.coachHint = 0;
+  coachShapes([]);
+  coachSay('<span class="muted">Mirando tu jugada…</span>');
+  let evB, evA;
+  try { [evB, evA] = await Promise.all([teachEval(fenB), teachEval(fenA)]); } catch (e) { console.error(e); }
+  if (!G || G.gameId !== gid || G.over) return;
+  if (!evB || !evA) { G.coachWait = false; G.coachNote = ''; beginBotTurn(); return; }
+  const uci = m.from + m.to + (m.promotion || '');
+  const loss = moveLoss(evB, evA, m.color);
+  const best = evB.best ? sanOfUci(fenB, evB.best) : null;
+  if (loss >= 15 && evB.best !== uci) {
+    G.coachHold = { fenB, m, evB, evA };
+    const why = explainOne(fenB, m.san, evB, evA, G.myColor, fig) || (best ? `Mejor era <b>${fig(best.san)}</b>.` : '');
+    coachSay(`<div class="coach-stop">${ico('help')} Espera. Mira otra vez <b>${plyNum(fenB)} ${fig(m.san)}</b></div><p>${why}</p>`,
+      `<button class="btn small primary" id="coachUndo">Retroceder</button><button class="btn small" id="coachGo">Seguir igual</button><button class="btn small" id="coachShow">Mostrar en el tablero</button>`);
+    $('#coachUndo').onclick = coachUndo;
+    $('#coachGo').onclick = () => { if (!G || !G.coachHold) return; G.coachHold = null; G.coachWait = false; coachShapes([]); G.coachNote = `Seguiste con ${fig(m.san)}.`; coachSay('<span class="muted">Sigue la partida…</span>'); beginBotTurn(); };
+    $('#coachShow').onclick = () => {
+      const sh = [];
+      if (evA.best) sh.push({ orig: evA.best.slice(0, 2), dest: evA.best.slice(2, 4), brush: 'red' });
+      if (evB.best) sh.push({ orig: evB.best.slice(0, 2), dest: evB.best.slice(2, 4), brush: 'green' });
+      coachShapes(sh);
+      $('#coachShow').insertAdjacentHTML('afterend', '<span class="small muted coachlegend">Rojo: la respuesta del rival. Verde: lo mejor.</span>');
+      $('#coachShow').remove();
+    };
+    vibrate(40);
+    return;
+  }
+  G.coachNote = evB.best === uci || loss < 2 ? `${ico('trophy')} <b>${fig(m.san)}</b>: buena jugada.`
+    : loss >= 8 && best ? `<b>${fig(m.san)}</b> sirve, pero <b>${fig(best.san)}</b> era más precisa.` : '';
+  G.coachWait = false;
+  beginBotTurn();
+}
+function coachUndo() {
+  if (!G || !G.coachHold || G.over) return;
+  G.chess.undo();
+  G.coachHold = null; G.coachWait = false; G.coachHint = 0;
+  coachShapes([]);
+  syncBoard(); renderPlayers(); renderMoves(); persist();
+  coachSay('Busca otra jugada. Si quieres, pídeme una pista.');
+}
+function coachAfterBot(m, fenB) {
+  coachShapes([]);
+  G.coachHint = 0;
+  const desc = describeMove(fenB, m.san, G.chess.history().length - 1);
+  coachSay(`${G.coachNote ? `<div class="small coachnote">${G.coachNote}</div>` : ''}<div class="coach-said">Jugué <b>${fig(m.san)}</b>.</div><p>${desc}</p>`);
+  G.coachNote = '';
+  if (!G.chess.isGameOver()) teachEval(G.chess.fen()).catch(() => {}); // deja lista la ayuda
+}
+
+async function coachHelp(kind) {
+  if (!G || !G.coach || G.over) return;
+  const gid = G.gameId, fen = G.chess.fen(), myTurn = G.chess.turn() === G.myColor && !G.coachHold;
+  if (kind === 'hint') {
+    if (!myTurn) { toast('Espera tu turno para pedir una pista'); return; }
+    coachSay('<span class="muted">Pensando…</span>');
+    const ev = await teachEval(fen).catch(() => null);
+    if (!G || G.gameId !== gid || G.chess.fen() !== fen || !ev || !ev.best) return;
+    const mv = sanOfUci(fen, ev.best);
+    G.coachHint = (G.coachHint || 0) + 1;
+    if (G.coachHint === 1) {
+      coachShapes([{ orig: mv.from, brush: 'green' }]);
+      coachSay(`Mira ${ART_ES[mv.piece]} ${NAME_ES[mv.piece]} de ${mv.from}. ¿Adónde lo llevarías?`, '<button class="btn small" id="coachMore">Otra pista</button>');
+      $('#coachMore').onclick = () => coachHelp('hint');
+    } else {
+      coachShapes([{ orig: mv.from, dest: mv.to, brush: 'green' }]);
+      coachSay(`La mejor es <b>${fig(mv.san)}</b>. ${describeMove(fen, mv.san, G.chess.history().length)}`);
+    }
+    return;
+  }
+  if (kind === 'danger') {
+    const d = dangerText(fen, G.myColor);
+    const sh = [...d.squares.mine.map((q) => ({ orig: q, brush: 'red' })), ...d.squares.theirs.map((q) => ({ orig: q, brush: 'green' }))];
+    let threat = '';
+    if (myTurn) {
+      const pf = passFen(fen);
+      const ev = pf ? await teachEval(pf, 'go depth 10 movetime 300').catch(() => null) : null;
+      if (!G || G.gameId !== gid || G.chess.fen() !== fen) return;
+      const now = await teachEval(fen).catch(() => null);
+      if (ev && ev.best && now) {
+        const t = sanOfUci(pf, ev.best);
+        // amenaza real: si pudiera jugar dos veces seguidas, el rival mejora al menos 1,5 peones (o da mate)
+        const gainOpp = G.myColor === 'w' ? now.cpW - ev.cpW : ev.cpW - now.cpW;
+        if (t && (gainOpp >= 150 || (ev.mate != null && ev.mate !== 0 && (ev.mate > 0) !== (G.myColor === 'w')))) {
+          threat = `Tu rival amenaza <b>${fig(t.san)}</b>: ${describeMove(pf, t.san).replace(/^./, (x) => x.toLowerCase())}`;
+          sh.push({ orig: t.from, dest: t.to, brush: 'red' });
+        }
+      }
+    }
+    coachShapes(sh);
+    coachSay([threat, d.text].filter(Boolean).join(' ') || 'Ahora no hay nada colgando ni amenazas directas. Antes de mover, revisa los jaques y capturas del rival.');
+    return;
+  }
+  if (kind === 'plans') {
+    const goals = openingGoals(fen, G.myColor);
+    const ply = G.chess.history().length;
+    if (ply < 24 && goals.some((g) => !g.done)) {
+      coachShapes([]);
+      coachSay(`<b>Tus objetivos en la apertura</b><ol class="goals">${goals.map((g) => `<li class="${g.done ? 'done' : ''}"><b>${g.t}</b>${g.done ? ' ✓' : g.left > 1 ? ` · faltan ${g.left}` : ''}<div class="small muted">${g.why}</div></li>`).join('')}</ol>`);
+      return;
+    }
+    coachSay('<span class="muted">Pensando en un plan…</span>');
+    const ev = await teachEval(fen, 'go depth 14 movetime 900').catch(() => null);
+    if (!G || G.gameId !== gid || G.chess.fen() !== fen || !ev || !ev.pv.length) return;
+    const c = new Chess(fen), steps = [], arrows = [];
+    for (let i = 0; i < ev.pv.length && steps.length < 3; i++) {
+      const u = ev.pv[i];
+      let mv; try { mv = c.move({ from: u.slice(0, 2), to: u.slice(2, 4), promotion: u[4] }); } catch { break; }
+      if (mv.color === G.myColor) { steps.push(mv.san); arrows.push({ orig: mv.from, dest: mv.to, brush: steps.length === 1 ? 'green' : 'paleGreen' }); }
+    }
+    const who = G.chess.turn() === G.myColor ? '' : 'Después de la respuesta del bot, ';
+    coachShapes(arrows);
+    coachSay(`${who}${who ? 'u' : 'U'}n plan posible: <b>${steps.map(fig).join(', ')}</b>. ${steps[0] ? describeMove(fen, steps[0]) : ''}`);
+    return;
+  }
+  if (kind === 'eval') {
+    const ev = await teachEval(fen).catch(() => null);
+    if (!G || G.gameId !== gid || !ev) return;
+    coachSay(evalWords(ev.cpW, ev.mate, G.myColor));
+  }
+}
+$('#coachBox').addEventListener('click', (e) => { const b = e.target.closest('[data-coach]'); if (b) coachHelp(b.dataset.coach); });
+
 async function endLocal(result, reason) {
   if (G.over) return;
   if (G.clock && G.running) { const col = G.chess.turn(); G.clock[col] = Math.max(0, G.clock[col] - (Date.now() - G.turnStart)); }
@@ -962,7 +1141,7 @@ async function endLocal(result, reason) {
     G.record = rec;
     return;
   }
-  const rated = !G.practice && (sans.length >= 4 || reason === REASONS.mate);
+  const rated = !G.practice && !G.coach && (sans.length >= 4 || reason === REASONS.mate);
   const opening = await classify(sans).catch(() => null);
   const rec = {
     id: G.gameId, date: G.startedAt, mode: 'bot', myColor: G.myColor, opp: G.opp, levelId: G.levelId, tc: G.tcId,
@@ -972,8 +1151,9 @@ async function endLocal(result, reason) {
   rec.pgn = buildPgn(rec);
   let deltaTxt;
   if (G.practice) deltaTxt = '<span class="muted">Práctica: no afecta tu rating</span>';
+  else if (G.coach) deltaTxt = '<span class="muted">Con entrenador: no afecta tu rating</span>';
   else if (!rated) deltaTxt = '<span class="muted">Partida sin rating (muy corta)</span>';
-  if (loggedIn() && !G.practice) {
+  if (loggedIn() && !G.practice && !G.coach) {
     showEnd(myScore, reason, deltaTxt || '<span class="muted">Guardando en tu cuenta…</span>', rec);
     try {
       const row = await rpc('record_bot_game', {
@@ -1296,7 +1476,7 @@ $('#endRematch').onclick = async () => {
   if (G.mode === 'bot') {
     if (G.variant) startBotGame(G.myColor === 'w' ? 'b' : 'w', G.levelId, G.tcId, { variant: G.variant, fen: G.startFen });
     else if (G.practice) startBotGame(G.myColor, G.levelId, 'none', { practice: true, sans: G.startSans, startSans: G.startSans });
-    else startBotGame(G.myColor === 'w' ? 'b' : 'w', G.levelId, G.tcId, G.opening ? { opening: G.opening, bookLines: G.bookLines, openingLabel: G.openingLabel } : {});
+    else startBotGame(G.myColor === 'w' ? 'b' : 'w', G.levelId, G.tcId, { ...(G.opening ? { opening: G.opening, bookLines: G.bookLines, openingLabel: G.openingLabel } : {}), coach: G.coach });
     return;
   }
   try {
@@ -1305,7 +1485,16 @@ $('#endRematch').onclick = async () => {
     if (gid) openOnlineGame(gid); else toast('Revancha propuesta. Esperando a tu rival…');
   } catch (e) { toast(errMsg(e)); }
 };
-$('#startBot').onclick = () => { const s = state.lastSetup; startBotGame(s.color, s.level, s.tc, s.opening ? { opening: s.opening } : {}); };
+$('#startBot').onclick = () => { const s = state.lastSetup; startBotGame(s.color, s.level, s.tc, { ...(s.opening ? { opening: s.opening } : {}), coach: !!s.coach }); };
+function coachSetupUi() {
+  const on = !!state.lastSetup.coach;
+  $('#coachChk').checked = on;
+  const tc = $('#tcSeg'), lbl = tc.previousElementSibling;
+  tc.classList.toggle('hidden', on);
+  if (lbl && lbl.classList.contains('lbl')) lbl.classList.toggle('hidden', on);
+}
+$('#coachChk').onchange = () => { state.lastSetup.coach = $('#coachChk').checked; save(); coachSetupUi(); };
+coachSetupUi();
 $('#resumeBtn').onclick = async () => {
   const cur = getSession('current');
   if (!cur) return;
@@ -4092,6 +4281,7 @@ function openAnalysis(rec, from) {
   anaCg.set({ orientation: rec.myColor === 'w' ? 'white' : 'black' });
   $('#anaOpening').textContent = [rec.famous ? rec.reason : '', rec.opening ? `${rec.eco ? rec.eco + ' · ' : ''}${rec.opening}` : ''].filter(Boolean).join(' · ');
   $('#famActions').classList.toggle('hidden', !rec.famous);
+  $('#storyBtn').classList.add('hidden');
   renderAnaMoves();
   gotoPly(A.ply);
   $('#anaSummary').innerHTML = '';
@@ -4146,7 +4336,8 @@ async function runAnalysis() {
   } catch (e) { console.error(e); toast('No se pudo analizar: ' + errMsg(e)); }
   finally { $('#anaProgress').classList.add('hidden'); }
 }
-function afterAnalysis() { renderAnaMoves(); renderGraph(); renderSummary(); renderReview(); gotoPly(A.ply); }
+function afterAnalysis() { renderAnaMoves(); renderGraph(); renderSummary(); renderReview(); gotoPly(A.ply); storyBtnToggle(); }
+function storyBtnToggle() { const r = A && A.rec; $('#storyBtn').classList.toggle('hidden', !(r && A.data && !r.variant && !r.startFen && r.sans.length >= 16)); }
 // revisión en palabras: resumen y momentos clave (se pueden tocar para ir a la jugada)
 function renderReview() {
   const el = $('#anaReview');
@@ -4292,6 +4483,7 @@ $('#anaBack').onclick = () => {
   else if (A && A.from === 'mistakes') { show('home'); goTab('mistakes'); }
   else if (A && A.from === 'analyze') { show('home'); goTab('analyze'); }
   else if (A && A.from === 'studies') { show('home'); goTab('studies'); }
+  else if (A && A.from === 'story') { show('home'); goTab('story'); }
   else if (A && A.from === 'insights') { show('home'); goTab('insights'); }
   else if (A && A.from === 'home') { renderHome(); goTab('play'); show('home'); }
   else if (A && A.from === 'tournament') { show('home'); if (LAST_TOUR) openTournament(LAST_TOUR); else goTab('online'); }
@@ -4444,6 +4636,267 @@ $('#famPractice').onclick = () => {
   startBotGame(rec.myColor, state.lastSetup.level, 'none', { practice: true, sans: rec.sans.slice(0, n), startSans: rec.sans.slice(0, n) });
   toast(`Práctica: ${rec.opening ? rec.opening.split(':')[0] : 'apertura'} tras ${Math.ceil(n / 2)} jugadas · nivel ${state.lastSetup.level}`, 3200);
 };
+
+// ================================================================ partidas como historia
+// Una partida analizada se divide en capítulos con nombre (buildChapters). Eliges a quién sigues, adivinas sus
+// jugadas y en cada una te explicamos qué hace; si te equivocas, te decimos por qué. Sirve para partidas de
+// maestros y para las tuyas (importadas o jugadas aquí).
+let HS = null, hsCg = null;
+const HS_CLASSICS = [['clasicos', 4], ['capablanca', 4], ['lb-n3yHJI5Y', 3]];
+function hsNames(rec) {
+  if (rec.names) return rec.names;
+  const me = myName(), op = (rec.opp && rec.opp.name) || 'Rival';
+  return rec.myColor === 'b' ? { w: op, b: me } : { w: me, b: op };
+}
+const hsIsMe = (rec, side) => !rec.famous && !rec.spectator && rec.myColor === side;
+const hsWho = (rec, side) => (hsIsMe(rec, side) ? 'tú' : shortName(hsNames(rec)[side]));
+const hsYear = (rec) => { const d = rec.g && rec.g.d ? rec.g.d.slice(0, 4) : rec.date ? new Date(rec.date).getFullYear() : ''; return d ? `, ${d}` : ''; };
+
+async function renderStoryList() {
+  HS = null; hsCg = null;
+  $('#storyBack').classList.remove('hidden');
+  const body = $('#storyBody');
+  body.innerHTML = `<h2>Partidas como historia</h2>
+    <div class="muted small">Cada partida, dividida en capítulos: sacrificios, ataques, piezas que se instalan, errores. Eliges a quién sigues, adivinas sus jugadas y te explicamos el plan detrás de cada una.</div>
+    <div class="list-title">Tus partidas</div><div id="hsMine"><div class="muted small">Buscando tus partidas analizadas…</div></div>
+    <div class="list-title">Clásicos para empezar</div><div id="hsClassics"></div>
+    <p class="muted small" style="margin-top:14px">Cualquier partida que abras en el análisis (de maestros o tuya) tiene el botón «Estudiar como historia».</p>
+    <button class="btn" id="hsMasters" style="width:100%">Ver todas las partidas de maestros</button>`;
+  $('#hsMasters').onclick = () => goTab('masters');
+  const item = (key, title, sub, res) => `<button class="drill" data-hs="${key}"><span class="dmark">${ico('book')}</span><span class="dmain"><b>${esc(title)}</b><small>${esc(sub)}</small></span>${res ? `<span class="res small">${res}</span>` : ''}</button>`;
+  const book = await loadBook().catch(() => null);
+  const hsOp = (op) => (book ? bookEs(book, op) : op).split(':')[0];
+  loadFamous().then((d) => {
+    if (!HS_LIST_OK()) return;
+    const out = [];
+    for (const [id, k] of HS_CLASSICS) {
+      const col = d.cols.find((c) => c.id === id); if (!col) continue;
+      col.games.filter((g) => g.r !== '1/2-1/2' && g.s.split(' ').length >= 30).slice(0, k)
+        .forEach((g) => out.push(item(`fam:${id}:${g.i}`, `${shortName(g.w)} – ${shortName(g.b)}`, [col.name, g.op ? hsOp(g.op) : ''].filter(Boolean).join(' · '), famRes(g))));
+    }
+    $('#hsClassics').innerHTML = out.join('');
+  }).catch(() => { $('#hsClassics').innerHTML = '<div class="muted small">No se pudieron cargar las partidas.</div>'; });
+  myGamesForMistakes().then((games) => {
+    if (!HS_LIST_OK()) return;
+    const ok = games.filter((g) => g.analysis && g.analysis.evals && g.sans && g.sans.length >= 16).slice(0, 8);
+    HS_MINE = ok;
+    $('#hsMine').innerHTML = ok.length ? ok.map((g, i) => {
+      const n = hsNames(g), sc = g.result === '1/2-1/2' ? '½' : g.result ? ((g.result === '1-0') === (g.myColor === 'w') ? 'Ganaste' : 'Perdiste') : '';
+      return item(`mine:${i}`, `${shortName(n.w)} – ${shortName(n.b)}`, [g.opening ? hsOp(g.opening) : '', `${Math.ceil(g.sans.length / 2)} jugadas`, new Date(g.date).toLocaleDateString('es-CL')].filter(Boolean).join(' · '), sc);
+    }).join('') : '<div class="muted small">Aquí aparecerán tus partidas analizadas. Juega una o impórtala desde Chess.com o Lichess y analízala.</div>';
+  }).catch(() => { $('#hsMine').innerHTML = '<div class="muted small">No se pudieron cargar tus partidas.</div>'; });
+  body.onclick = async (e) => {
+    const b = e.target.closest('[data-hs]'); if (!b) return;
+    const [kind, a, c] = b.dataset.hs.split(':');
+    if (kind === 'mine') { const g = HS_MINE[+a]; if (g) openStory(g, 'list'); return; }
+    const d = await loadFamous();
+    const g = d.cols.find((x) => x.id === a).games[+c];
+    openStory(famousRec(g), 'list');
+  };
+}
+let HS_MINE = [];
+const HS_LIST_OK = () => !HS && document.getElementById('hsMine');
+TAB_HOOKS.story = () => { if (!HS || !$('#storyBody').innerHTML.trim()) renderStoryList(); };
+
+async function openStory(rec, from) {
+  const S = (HS = { rec, from, data: null, chapters: [], side: null, ply: 0, ok: 0, total: 0, started: false, busy: false, hint: 0, tried: false, feed: [] });
+  show('home'); goTab('story');
+  $('#storyBack').classList.add('hidden');
+  const body = $('#storyBody');
+  body.onclick = null;
+  const names = hsNames(rec);
+  body.innerHTML = `<div class="row between"><button class="btn ghost small" id="hsList">‹ Partidas como historia</button><span class="chip hidden" id="hsScore"></span></div>
+    <h2 class="hs-title">${esc(shortName(names.w))} – ${esc(shortName(names.b))}<span class="muted">${esc(hsYear(rec))}</span></h2>
+    <div id="hsWork"><div class="ana-progress"><div class="bar"><div id="hsBar0"></div></div><span id="hsPct">Preparando la partida…</span></div></div>`;
+  $('#hsList').onclick = () => { HS = null; renderStoryList(); };
+  if (rec.famous && !rec.analysis && state.famAna && state.famAna[rec.id]) rec.analysis = state.famAna[rec.id];
+  let data = rec.analysis && rec.analysis.evals ? rec.analysis : null;
+  if (!data) {
+    try {
+      data = await analyzeRec(rec, (p) => {
+        if (HS !== S) return;
+        $('#hsBar0').style.width = Math.round(p * 100) + '%';
+        $('#hsPct').textContent = `Stockfish está leyendo la partida… ${Math.round(p * 100)}%`;
+      }, getTeachEngine(), true);
+    } catch (e) { console.error(e); if (HS === S) $('#hsWork').innerHTML = `<div class="muted">No se pudo analizar la partida: ${esc(errMsg(e))}</div>`; return; }
+  }
+  if (HS !== S) return;
+  S.data = data;
+  const book = await loadBook().catch(() => null);
+  if (HS !== S) return;
+  S.chapters = buildChapters({ ...rec, opening: rec.opening && book ? bookEs(book, rec.opening) : rec.opening }, data);
+  S.side = rec.famous ? (rec.result === '0-1' ? 'b' : 'w') : rec.myColor || 'w';
+  track('story_open', { famous: !!rec.famous, n: S.chapters.length });
+  $('#hsWork').innerHTML = `<div class="seg" id="hsSide"><button data-v="w">Sigues a ${esc(shortName(names.w))}</button><button data-v="b">Sigues a ${esc(shortName(names.b))}</button></div>
+    <div class="hs-grid">
+      <div class="boardbox"><div id="hsBoard" class="board"></div></div>
+      <div class="hs-panel">
+        <div class="hs-chap" id="hsChap"></div>
+        <div class="hs-feed" id="hsFeed"></div>
+        <div class="hs-goals" id="hsGoals"></div>
+        <div class="pzbar" id="hsBarBtns"></div>
+        <div class="list-title">Capítulos</div>
+        <ol class="hs-chapters" id="hsChapters"></ol>
+      </div>
+    </div>`;
+  bindSeg($('#hsSide'), S.side, (v) => { S.side = v; hsIntro(); });
+  hsCg = Chessground($('#hsBoard'), { animation: { duration: P.anim }, movable: { free: false, showDests: true, events: { after: onHsMove } }, drawable: { enabled: false, visible: true } });
+  $('#hsChapters').onclick = (e) => { const li = e.target.closest('[data-ch]'); if (li) hsJump(+li.dataset.ch); };
+  hsIntro();
+}
+function hsChess(n) { const S = HS, c = new Chess(S.rec.startFen || undefined); for (let i = 0; i < n; i++) c.move(S.rec.sans[i]); return c; }
+const hsChapIdx = (ply) => { let k = 0; HS.chapters.forEach((c, i) => { if (c.ply <= ply) k = i; }); return k; };
+const hsNum = (ply) => `${Math.floor(ply / 2) + 1}${ply % 2 ? '...' : '.'}`;
+function hsSync(shapes = []) {
+  const S = HS, c = hsChess(S.ply);
+  const last = S.ply ? (() => { const p = hsChess(S.ply - 1); const m = p.move(S.rec.sans[S.ply - 1]); return [m.from, m.to]; })() : undefined;
+  const mine = S.started && !S.busy && S.ply < S.rec.sans.length && c.turn() === S.side;
+  hsCg.set({ fen: c.fen(), orientation: colorName(S.side), turnColor: colorName(c.turn()), lastMove: last, check: c.isCheck() ? colorName(c.turn()) : false,
+    movable: { color: mine ? colorName(S.side) : undefined, dests: mine ? dests(c) : new Map() } });
+  hsCg.setAutoShapes(shapes);
+  const sc = $('#hsScore');
+  sc.classList.toggle('hidden', !S.total); sc.textContent = `${S.ok}/${S.total}`;
+  // capítulos y capítulo actual
+  const k = hsChapIdx(S.ply), ch = S.chapters[k];
+  $('#hsChap').innerHTML = S.started ? `<span class="small muted">Capítulo ${k + 1} de ${S.chapters.length}</span><b>${esc(ch.title)}</b>` : '';
+  $('#hsChapters').innerHTML = S.chapters.map((x, i) => `<li data-ch="${i}" class="${S.started && i === k ? 'on' : ''}${S.started && i < k ? ' past' : ''}"><b>${esc(x.title)}</b><span class="small muted">${x.ply ? `jugada ${Math.floor(x.ply / 2) + 1}` : 'jugada 1'}</span></li>`).join('');
+  // objetivos de la apertura mientras dura el primer capítulo
+  const goalsOn = S.started && k === 0 && S.chapters.length > 1 ? S.ply < S.chapters[1].ply : S.started && k === 0 && S.ply < 24;
+  if (goalsOn) {
+    const goals = openingGoals(c.fen(), S.side);
+    $('#hsGoals').innerHTML = `<div class="small muted">${hsWho(S.rec, S.side) === 'tú' ? 'Tus objetivos' : `Objetivos de ${esc(hsWho(S.rec, S.side))}`} en la apertura</div><ol class="goals">${goals.map((g) => `<li class="${g.done ? 'done' : ''}"><b>${g.t}</b>${g.done ? ' ✓' : g.left > 1 ? ` · faltan ${g.left}` : ''}<div class="small muted">${g.why}</div></li>`).join('')}</ol>`;
+  } else $('#hsGoals').innerHTML = '';
+}
+function hsSay(html, cls = '') {
+  const S = HS;
+  S.feed.push(`<div class="hs-line ${cls}">${html}</div>`);
+  if (S.feed.length > 4) S.feed.shift();
+  const el = $('#hsFeed'); el.innerHTML = S.feed.join(''); el.scrollTop = el.scrollHeight;
+}
+function hsButtons(html) { $('#hsBarBtns').innerHTML = html; }
+function hsIntro() {
+  const S = HS;
+  S.started = false; S.ply = 0; S.ok = 0; S.total = 0; S.feed = []; S.busy = false;
+  const who = hsWho(S.rec, S.side), me = who === 'tú';
+  const story = S.chapters.slice(1);
+  $('#hsFeed').innerHTML = `<div class="hs-line"><p>${me ? 'Juegas tu propia partida' : `Eres <b>${esc(who)}</b>`}. ${story.length ? 'Así se decidió:' : 'Una partida sin grandes giros: sirve para practicar los planes de la apertura.'}</p>
+    ${story.length ? `<ul class="hs-story">${story.map((c) => `<li><b>${esc(c.title)}</b> <span class="muted small">jugada ${Math.floor(c.ply / 2) + 1}</span></li>`).join('')}</ul>` : ''}
+    <p class="small muted">No te damos las jugadas: las buscas tú. Si te equivocas, te explicamos por qué.</p></div>`;
+  hsButtons('<button class="btn primary big" id="hsStart">Empezar</button>');
+  $('#hsStart').onclick = () => { S.started = true; S.announced = 0; $('#hsFeed').innerHTML = ''; S.feed = []; hsStep(); };
+  hsSync();
+}
+function hsStep() {
+  const S = HS; if (!S || !S.started) return;
+  const n = S.rec.sans.length;
+  S.hint = 0; S.tried = false;
+  if (S.ply >= n) return hsFinish();
+  const c = hsChess(S.ply);
+  if (c.turn() !== S.side) {
+    S.busy = true; hsSync(); hsButtons(hsNavBtns(false));
+    const ply = S.ply;
+    setTimeout(() => {
+      if (HS !== S || S.ply !== ply) return;
+      const fen = c.fen(), san = S.rec.sans[ply];
+      S.ply++; S.busy = false;
+      hsAnnounce(ply);
+      hsSay(`${hsNum(ply)} ${esc(hsWho(S.rec, c.turn()) === 'tú' ? 'Jugaste' : shortName(hsNames(S.rec)[c.turn()]) + ' juega')} <b>${fig(san)}</b>. ${describeMove(fen, san, ply)}`, 'opp');
+      hsStep();
+    }, ply === 0 ? 300 : 900);
+    return;
+  }
+  hsAnnounce(S.ply);
+  const who = hsWho(S.rec, S.side);
+  hsButtons(hsNavBtns(true));
+  hsSync();
+  $('#hsChap').insertAdjacentHTML('beforeend', `<div class="small hs-turn">Tu turno: ¿qué ${who === 'tú' ? 'jugaste' : `jugó ${esc(who)}`}?</div>`);
+}
+function hsAnnounce(ply) {
+  const S = HS, i = S.chapters.findIndex((c) => c.ply === ply);
+  if (i > 0 && S.announced !== i) { S.announced = i; hsSay(`Capítulo ${i + 1}: <b>${esc(S.chapters[i].title)}</b>`, 'chap'); }
+}
+function hsNavBtns(mine) {
+  return `${mine ? '<button class="btn" id="hsHint">Pista</button><button class="btn" id="hsReveal">Mostrar jugada</button>' : ''}<button class="btn" id="hsNext">Siguiente capítulo</button>`;
+}
+document.addEventListener('click', (e) => {
+  if (!HS || !e.target.closest('#hsBarBtns')) return;
+  const id = e.target.closest('button')?.id;
+  if (id === 'hsHint') hsHint();
+  else if (id === 'hsReveal') hsReveal();
+  else if (id === 'hsNext') { const k = hsChapIdx(HS.ply); if (k + 1 < HS.chapters.length) hsJump(k + 1); else { HS.ply = HS.rec.sans.length; hsFinish(); } }
+  else if (id === 'hsAgain') { hsSync(); }
+});
+function hsActual() { const S = HS, c = hsChess(S.ply); return c.move(S.rec.sans[S.ply]); }
+function hsHint() {
+  const S = HS; if (!S || S.busy) return;
+  const m = hsActual();
+  S.hint++;
+  if (S.hint === 1) { hsSync([{ orig: m.from, brush: 'green' }]); hsSay(`Pista: mueve ${{ p: 'el peón', n: 'el caballo', b: 'el alfil', r: 'la torre', q: 'la dama', k: 'el rey' }[m.piece]} de ${m.from}.`, 'hint'); }
+  else { hsSync([{ orig: m.from, dest: m.to, brush: 'green' }]); hsSay(`Es <b>${fig(m.san)}</b>.`, 'hint'); }
+}
+function hsReveal() {
+  const S = HS; if (!S || S.busy || S.ply >= S.rec.sans.length) return;
+  const fen = hsChess(S.ply).fen(), san = S.rec.sans[S.ply];
+  if (!S.tried) S.total++;
+  hsSay(`<span class="guess-no">${hsNum(S.ply)} ${fig(san)}</span>: ${describeMove(fen, san, S.ply)}`);
+  S.ply++; hsStep();
+}
+async function onHsMove(from, to) {
+  const S = HS; if (!S || S.busy) return;
+  const c = hsChess(S.ply), fen = c.fen(), ply = S.ply;
+  let mine;
+  try { mine = c.move({ from, to, promotion: 'q' }); } catch { hsSync(); return; }
+  const actual = hsActual();
+  const desc = describeMove(fen, actual.san, ply);
+  if (mine.san === actual.san || (mine.from === actual.from && mine.to === actual.to)) {
+    if (!S.tried) { S.ok++; S.total++; }
+    beep(760, 0.08, 'sine');
+    hsSay(`<span class="guess-ok">✓ ${hsNum(ply)} ${fig(actual.san)}</span>. ${desc}`, 'ok');
+    S.ply++; hsStep();
+    return;
+  }
+  // otra jugada: ¿también era buena? Si no, por qué
+  S.busy = true; hsSync();
+  hsSay('<span class="muted">Mirando tu jugada…</span>', 'tmp');
+  const evB = S.data.evals[ply], evActual = S.data.evals[ply + 1];
+  let evMine = null;
+  try { evMine = await teachEval(c.fen(), 'go depth 11 movetime 400'); } catch {}
+  if (HS !== S || S.ply !== ply) return;
+  S.feed = S.feed.filter((x) => !x.includes('hs-line tmp')); S.busy = false;
+  const lossMine = evMine ? moveLoss(evB, evMine, S.side) : 99, lossActual = moveLoss(evB, evActual, S.side);
+  const who = hsWho(S.rec, S.side), whoJ = who === 'tú' ? 'jugaste' : `jugó ${esc(who)}`;
+  if (lossMine <= Math.max(lossActual + 4, 5)) {
+    if (!S.tried) { S.ok++; S.total++; }
+    hsSay(`<span class="guess-ok">${fig(mine.san)} también es buena.</span> En la partida ${whoJ} <b>${fig(actual.san)}</b>: ${desc}`, 'ok');
+    S.ply++; hsStep();
+    return;
+  }
+  if (!S.tried) { S.total++; S.tried = true; }
+  const why = evMine ? explainOne(fen, mine.san, evB, evMine, S.side, fig) : '';
+  hsSay(`<span class="guess-no">${hsNum(ply)} ${fig(mine.san)}</span> no es lo mejor aquí. ${why}`, 'bad');
+  hsSync();
+  hsButtons(`<button class="btn" id="hsHint">Pista</button><button class="btn primary" id="hsReveal">Mostrar jugada</button><button class="btn" id="hsNext">Siguiente capítulo</button>`);
+  $('#hsChap').insertAdjacentHTML('beforeend', '<div class="small hs-turn">Inténtalo otra vez.</div>');
+}
+function hsJump(k) {
+  const S = HS; if (!S) return;
+  S.started = true; S.busy = false; S.ply = S.chapters[k].ply; S.announced = k;
+  hsSay(`Capítulo ${k + 1}: <b>${esc(S.chapters[k].title)}</b>`, 'chap');
+  hsStep();
+}
+function hsFinish() {
+  const S = HS;
+  S.busy = false; hsSync();
+  const who = hsWho(S.rec, S.side);
+  const pct = S.total ? Math.round((100 * S.ok) / S.total) : 0;
+  hsSay(`<b>Fin de la partida${S.rec.result ? ` (${S.rec.result.replace('1/2-1/2', '½–½')})` : ''}.</b> ${S.total ? `Encontraste ${S.ok} de ${S.total} jugadas${who === 'tú' ? ' tuyas' : ` de ${esc(who)}`} (${pct}%).` : ''}`, 'chap');
+  hsButtons('<button class="btn primary" id="hsOther">Seguir al otro bando</button><button class="btn" id="hsAna">Ver análisis</button><button class="btn" id="hsMore">Otra partida</button>');
+  $('#hsOther').onclick = () => { S.side = S.side === 'w' ? 'b' : 'w'; bindSeg($('#hsSide'), S.side, (v) => { S.side = v; hsIntro(); }); hsIntro(); };
+  $('#hsAna').onclick = () => { const rec = S.rec; HS = null; openAnalysis(rec, 'story'); };
+  $('#hsMore').onclick = () => { HS = null; renderStoryList(); };
+  track('story_done', { ok: S.ok, total: S.total });
+}
+$('#storyBtn').onclick = () => { if (A && A.rec) { const rec = A.rec; if (A.data && !rec.analysis) rec.analysis = A.data; openStory(rec, 'analysis'); } };
 
 // ---------------------------------------------------------------- adivina la jugada
 let GU = null;

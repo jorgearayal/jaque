@@ -8,6 +8,8 @@ Ajedrez para el celular (PWA instalable, sin servidor propio).
 - **Amigos y ranking** entre amigos.
 - **Notificaciones push**: desafíos, solicitudes de amistad, partida lista y «te toca» en correspondencia.
 - **Jugadas validadas en el servidor** (Edge Function `jugar`), límites anti-spam y borrado de cuenta desde la app.
+- **Entrenador contra el bot** (opcional): el bot explica cada jugada suya, te detiene cuando te equivocas (por qué y cuál era mejor, con opción de retroceder) y responde pista, qué está en peligro, planes y quién va mejor. Sin reloj ni rating. Todo sale de Stockfish y de las reglas (`js/teach.js`), sin texto generado por IA.
+- **Partidas como historia**: una partida analizada (de maestros o tuya) se divide en capítulos con nombre —sacrificios, ataques al rey, piezas que se instalan, errores—; eliges a quién sigues, adivinas sus jugadas y cada una viene explicada. Desde Estudiar o con «Estudiar como historia» en el análisis.
 - **Entrenar | Estudiar**: la pestaña separa la práctica con resultado de lo que se aprende a tu ritmo.
 - **Plan semanal**: 5 sesiones de 10 minutos por semana, con foco en los errores que más repites (tus errores pendientes, problemas del foco y dos desafíos).
 - **Cálculo**: problemas contra el reloj (3 minutos) y problemas a ciegas (memorizas la posición y resuelves sin ver las piezas).
