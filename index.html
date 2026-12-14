@@ -45,18 +45,27 @@
   </header>
 
   <div class="tabs-body">
-    <!-- Jugar vs bot -->
+    <!-- Inicio: análisis y entrenamiento (jugar vive en «Jugar», al que lleva el peón flotante) -->
     <div class="tab active" id="tab-play" data-parent="play">
+      <div class="diaghero" id="diagHero"></div>
+      <div id="playToday" class="hublist hidden"></div>
+      <div id="playLast" class="hublist hidden"></div>
+      <div class="trainlist" id="homeHub">
+        <button class="trow" data-open="analyze"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="m21 21-4.34-4.34" /> <circle cx="11" cy="11" r="8" /></svg><span class="tbody"><span class="tt">Analizar una partida</span><span class="tsub">Desde un tablero o un PGN, con Stockfish</span></span><span class="ts chev" aria-hidden="true">›</span></button>
+        <button class="trow" data-open="trainhub"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M21.42 10.922a1 1 0 0 0-.019-1.838L12.83 5.18a2 2 0 0 0-1.66 0L2.6 9.08a1 1 0 0 0 0 1.832l8.57 3.908a2 2 0 0 0 1.66 0z" /> <path d="M22 10v6" /> <path d="M6 12.5V16a6 3 0 0 0 12 0v-3.5" /></svg><span class="tbody"><span class="tt">Entrenar y estudiar</span><span class="tsub">Problemas, finales, lecciones y tu repertorio</span></span><span class="ts chev" aria-hidden="true">›</span></button>
+      </div>
+    </div>
+
+    <!-- Online -->
+    <!-- Jugar: contra el computador y online -->
+    <div class="tab" id="tab-online" data-parent="online">
       <div class="play-board" id="playBoard" aria-hidden="true"></div>
       <div class="play-main">
-      <div class="diaghero" id="diagHero"></div>
       <div class="resume card hidden" id="resumeCard">
         <div><b>Partida en curso</b><div class="muted" id="resumeInfo"></div></div>
         <button class="btn primary" id="resumeBtn">Continuar</button>
       </div>
-      <div id="playToday" class="hublist hidden"></div>
       <div class="trainlist" id="playHub">
-        <button class="trow" id="goOnlineBtn" data-ic="online"><span class="tbody"><span class="tt">Jugar online</span><span class="tsub">Busca rival por tu nivel</span></span><span class="ts" id="hubOnline"></span></button>
         <button class="trow pcrow" id="pcBtn" data-ic="bot" aria-expanded="false" aria-controls="botSetup"><span class="tbody"><span class="tt">Contra el computador</span><span class="tsub">10 niveles, de principiante a maestro</span></span><span class="ts chev" aria-hidden="true">›</span></button>
         <div id="botSetup" class="botsetup hidden">
           <label class="lbl">Nivel</label>
@@ -78,12 +87,7 @@
         <button class="trow" id="blindBtn" data-ic="eyeoff"><span class="tbody"><span class="tt">A ciegas</span><span class="tsub">Juega sin ver las piezas</span></span></button>
         </div>
       </div>
-      <div id="playLast" class="hublist hidden"></div>
-      </div>
-    </div>
-
-    <!-- Online -->
-    <div class="tab" id="tab-online" data-parent="online">
+      <div class="list-title">Online</div>
       <div class="needlogin card hidden"><h3>Juega online con tu cuenta</h3>
         <p class="muted small">Entra con tu correo o con Google para desafiar amigos, jugar por correspondencia y guardar tu rating.</p>
         <button class="btn primary big loginBtn">Entrar o crear cuenta</button></div>
@@ -125,6 +129,7 @@
           <p class="muted small" style="margin:6px 0 0">Crea uno o únete al de un amigo.</p>
           <div id="tourList" class="muted small" style="margin-top:8px">Cargando…</div>
         </div>
+      </div>
       </div>
     </div>
 
@@ -267,13 +272,14 @@
   </div>
 
   <nav class="bottomnav">
-    <button data-tab="play" class="active"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M5 20a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2v1a1 1 0 0 1-1 1H6a1 1 0 0 1-1-1z" /> <path d="m14.5 10 1.5 8" /> <path d="M7 10h10" /> <path d="m8 18 1.5-8" /> <circle cx="12" cy="6" r="4" /></svg>Jugar</button>
-    <button data-tab="online"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><circle cx="12" cy="12" r="10" /> <path d="M12 2a14.5 14.5 0 0 0 0 20 14.5 14.5 0 0 0 0-20" /> <path d="M2 12h20" /></svg>Online<i class="badge hidden" id="onlineBadge"></i></button>
+    <button data-tab="play" class="active"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M15 21v-8a1 1 0 0 0-1-1h-4a1 1 0 0 0-1 1v8" /> <path d="M3 10a2 2 0 0 1 .709-1.528l7-5.999a2 2 0 0 1 2.582 0l7 5.999A2 2 0 0 1 21 10v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z" /></svg>Inicio</button>
+    <button data-tab="online"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M5 20a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2v1a1 1 0 0 1-1 1H6a1 1 0 0 1-1-1z" /> <path d="m14.5 10 1.5 8" /> <path d="M7 10h10" /> <path d="m8 18 1.5-8" /> <circle cx="12" cy="6" r="4" /></svg>Jugar<i class="badge hidden" id="onlineBadge"></i></button>
     <button data-tab="train"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M21.42 10.922a1 1 0 0 0-.019-1.838L12.83 5.18a2 2 0 0 0-1.66 0L2.6 9.08a1 1 0 0 0 0 1.832l8.57 3.908a2 2 0 0 0 1.66 0z" /> <path d="M22 10v6" /> <path d="M6 12.5V16a6 3 0 0 0 12 0v-3.5" /></svg>Entrenar<i class="badge hidden" id="trainBadge"></i></button>
     <button data-tab="friends"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2" /> <path d="M16 3.128a4 4 0 0 1 0 7.744" /> <path d="M22 21v-2a4 4 0 0 0-3-3.87" /> <circle cx="9" cy="7" r="4" /></svg>Amigos<i class="badge hidden" id="friendsBadge"></i></button>
     <button data-tab="community"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M14 9a2 2 0 0 1-2 2H6l-4 4V4a2 2 0 0 1 2-2h8a2 2 0 0 1 2 2z" /> <path d="M18 9h2a2 2 0 0 1 2 2v11l-4-4h-6a2 2 0 0 1-2-2v-1" /></svg>Comunidad<i class="badge hidden" id="communityBadge"></i></button>
     <button data-tab="me"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><circle cx="12" cy="8" r="5" /> <path d="M20 21a8 8 0 0 0-16 0" /></svg>Yo</button>
   </nav>
+  <button class="pawnfab" id="pawnFab" type="button" aria-label="Jugar: online o contra el computador" title="Jugar"><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><circle cx="12" cy="6" r="3.5" /><path d="M8.4 10.3h7.2a.95.95 0 0 1 0 1.9H8.4a.95.95 0 0 1 0-1.9z" /><path d="M9.5 12.9h5c.45 2.2 1.45 3.9 2.75 5.3H6.75c1.3-1.4 2.3-3.1 2.75-5.3z" /><path d="M5.4 19.1h13.2a1 1 0 0 1 1 1v1.1a.8.8 0 0 1-.8.8H5.2a.8.8 0 0 1-.8-.8v-1.1a1 1 0 0 1 1-1z" /></svg><i class="pawndot hidden" id="pawnDot"></i></button>
 </section>
 
 <!-- ============ PARTIDA ============ -->

@@ -500,15 +500,17 @@ details.credits summary { cursor: pointer; padding: 10px 0; min-height: 44px; di
   .tab#tab-settings, .tab#tab-profile { max-width: 640px; }
   .boardbox.small { width: min(calc(100dvh - 300px), 560px); }
 
-  /* Jugar en PC: tablero a la izquierda, panel de juego a la derecha */
-  .tab#tab-play.active { max-width: 1040px; display: grid; grid-template-columns: minmax(320px, 1fr) 440px; gap: 48px; align-items: start; }
-  #tab-play .play-board { display: block; width: 100%; max-width: 540px; aspect-ratio: 1; justify-self: end; position: sticky; top: 24px; border-radius: 6px; overflow: hidden; }
-  #tab-play .play-board .cg-wrap { border-radius: 6px; }
-  #tab-play .play-main { max-width: 440px; }
-  #tab-play #botSetup { display: block !important; }    /* siempre visible en PC */
-  #tab-play .pcrow { cursor: default; }
-  #tab-play .pcrow .chev { display: none; }
-  #tab-play .pcrow.on .tt, #tab-play .pcrow .tt { color: var(--text); }
+  /* Inicio en PC: una columna, centrada en análisis y entrenamiento */
+  .tab#tab-play { max-width: 680px; }
+  /* Jugar en PC: tablero a la izquierda, panel de juego (bot + online) a la derecha */
+  .tab#tab-online.active { max-width: 1040px; display: grid; grid-template-columns: minmax(320px, 1fr) 440px; gap: 48px; align-items: start; }
+  #tab-online .play-board { display: block; width: 100%; max-width: 540px; aspect-ratio: 1; justify-self: end; position: sticky; top: 24px; border-radius: 6px; overflow: hidden; }
+  #tab-online .play-board .cg-wrap { border-radius: 6px; }
+  #tab-online .play-main { max-width: 440px; }
+  #tab-online #botSetup { display: block !important; }    /* siempre visible en PC */
+  #tab-online .pcrow { cursor: default; }
+  #tab-online .pcrow .chev { display: none; }
+  #tab-online .pcrow.on .tt, #tab-online .pcrow .tt { color: var(--text); }
 
   /* partida: tablero grande y panel lateral */
   #game.active { display: grid; grid-template-columns: var(--bs) minmax(300px, 380px); grid-auto-rows: min-content;
@@ -694,11 +696,6 @@ details.credits summary { cursor: pointer; padding: 10px 0; min-height: 44px; di
   #tab-train .seg.trainseg { max-width: 940px; }
   #tab-train .trow { min-height: 72px; }
 
-  /* Online: dos columnas de tarjetas (el flujo va en .whenlogin, que es
-     quien contiene las tarjetas; #tab-online solo la envuelve) */
-  #tab-online { max-width: 1000px; }
-  #tab-online .whenlogin { column-count: 2; column-gap: 48px; }
-  #tab-online .whenlogin > * { break-inside: avoid; margin-bottom: 4px; }
 
   /* Amigos: la lista fluye en dos columnas */
   #tab-friends { max-width: 920px; }
@@ -1053,3 +1050,27 @@ b.neg { color: var(--bad-text); } b.pos { color: var(--good); }
 .montbl table { width: 100%; border-collapse: collapse; font-size: 14px; font-variant-numeric: tabular-nums; }
 .montbl th { text-align: left; color: var(--muted); font-weight: 600; font-size: 12px; padding: 6px 8px 6px 0; white-space: nowrap; }
 .montbl td { padding: 7px 8px 7px 0; border-top: 1px solid var(--line); white-space: nowrap; }
+
+/* Inicio: accesos a análisis y entrenamiento */
+#homeHub { margin-top: 6px; }
+#tab-online .play-main > .list-title { margin-top: 22px; }
+
+/* Peón flotante del Inicio: lleva a «Jugar» sin cargar la primera vista */
+.pawnfab { position: fixed; right: 18px; bottom: calc(var(--safe-b) + 63px + 18px); z-index: 20; width: 60px; height: 60px; border-radius: 50%;
+  border: 0; padding: 0; cursor: pointer; display: grid; place-items: center; background: var(--accent); color: var(--accent-ink);
+  box-shadow: 0 12px 26px rgba(0, 0, 0, .45), 0 0 0 6px rgba(242, 148, 92, .14); -webkit-tap-highlight-color: transparent; }
+.pawnfab svg { width: 38px; height: 38px; fill: currentColor; }
+.pawnfab:focus-visible { outline: 3px solid var(--text); outline-offset: 3px; }
+.pawnfab:active { transform: scale(.94); }
+.pawndot { position: absolute; top: 5px; right: 5px; width: 13px; height: 13px; border-radius: 50%; background: #4ade80; border: 2px solid var(--bg); }
+@media (min-width: 1000px) and (min-height: 560px) {
+  .pawnfab { right: 40px; bottom: 36px; width: 68px; height: 68px; }
+  .pawnfab svg { width: 42px; height: 42px; }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .pawnfab { animation: pawnfloat 3.4s ease-in-out infinite; }
+  .pawnfab:hover, .pawnfab:active { animation-play-state: paused; }
+  @keyframes pawnfloat { 0%, 100% { translate: 0 0; } 50% { translate: 0 -7px; } }
+}
+/* que el último elemento del Inicio no quede tapado por el peón al llegar al final */
+#tab-play { padding-bottom: 72px; }

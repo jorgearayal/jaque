@@ -241,7 +241,7 @@ function renderChips() {
   $('#chipOnline').classList.toggle('nolog', !loggedIn());
   const par = document.querySelector('.tab.active')?.dataset.parent;
   const onlineCtx = par === 'online' || par === 'friends';
-  $('#chipBot').classList.toggle('hidden', onlineCtx);
+  $('#chipBot').classList.toggle('hidden', par === 'friends');
   $('#chipOnline').classList.toggle('hidden', !onlineCtx);
   // cuenta en el encabezado: entrar con un toque, o ir al perfil
   const ha = $('#headAcct');
@@ -314,6 +314,8 @@ function renderHome() {
     const l = LEVELS.find((x) => x.id === cur.levelId);
     $('#resumeInfo').textContent = `${cur.practice ? 'Práctica · ' : ''}vs ${l ? l.name : 'Bot'} · ${cur.sans.length} jugadas`;
   } else rc.classList.add('hidden');
+  // el peón flotante avisa que hay una partida contra el bot por retomar
+  $('#pawnDot')?.classList.toggle('hidden', rc.classList.contains('hidden'));
 
   $('#nameInput').value = state.name;
   $('#localName').classList.toggle('hidden', loggedIn());
@@ -578,7 +580,7 @@ const TAB_HOOKS = {
   history: () => renderHistory(),
   masters: () => renderMasters(),
   profile: () => { renderStats(); renderAccount(); },
-  online: () => { refreshInbox(); if (loggedIn() && !SEEK) seekCountsText().then((t) => { $('#seekInfo').textContent = t; }); },
+  online: () => { try { toggleBotSetup(isDesktop()); renderPlayBoard(); } catch {} refreshInbox(); if (loggedIn() && !SEEK) seekCountsText().then((t) => { $('#seekInfo').textContent = t; }); },
   friends: () => refreshInbox(),
 };
 function goTab(name) {
@@ -594,8 +596,9 @@ function goTab(name) {
   document.querySelector('.tabs-body')?.scrollTo?.(0, 0);
   const onlineCtx = parent === 'online' || parent === 'friends';
   const noCtx = parent === 'community';
-  $('#chipBot').classList.toggle('hidden', onlineCtx || noCtx);
+  $('#chipBot').classList.toggle('hidden', parent === 'friends' || noCtx);
   $('#chipOnline').classList.toggle('hidden', !onlineCtx || noCtx);
+  $('#pawnFab')?.classList.toggle('hidden', name !== 'play');
   TAB_HOOKS[name]?.();
 }
 $$('.bottomnav button').forEach((b) => b.onclick = () => {
@@ -5431,7 +5434,7 @@ async function renderInsights() {
   let fam = state.lastSetup.insFam || '';
   if (fam && !fams.includes(fam)) fam = '';
   if (!games.length) {
-    body.innerHTML = `<h2>Tu juego en detalle</h2><div class="empty">Necesitas partidas importadas de Chess.com o Lichess. Haz tu diagnóstico desde Jugar y vuelve aquí.</div><button class="btn primary big" id="insGo">Ir al diagnóstico</button>`;
+    body.innerHTML = `<h2>Tu juego en detalle</h2><div class="empty">Necesitas partidas importadas de Chess.com o Lichess. Haz tu diagnóstico desde Inicio y vuelve aquí.</div><button class="btn primary big" id="insGo">Ir al diagnóstico</button>`;
     $('#insGo').onclick = () => goTab('play');
     return;
   }
@@ -6434,7 +6437,8 @@ function toggleBotSetup(open) {
   if (show && !isDesktop()) setTimeout(() => $('#startBot')?.scrollIntoView({ block: 'nearest', behavior: 'smooth' }), 60);
 }
 $('#pcBtn').onclick = () => { if (!isDesktop()) toggleBotSetup(); };
-$('#goOnlineBtn').onclick = () => goTab('online');
+// peón flotante del Inicio: lleva a «Jugar» (online y contra el computador)
+$('#pawnFab').onclick = () => goTab('online');
 // «Más formas de jugar»: dos jugadores, variantes y a ciegas quedan plegados para no abrumar al empezar
 function toggleMorePlay(open) {
   const box = $('#morePlay'), btn = $('#morePlayBtn');
@@ -6485,7 +6489,7 @@ function renderPlayExtras() {
     $('#lastGameRow').onclick = () => openAnalysis(g, 'home');
   } else { last.classList.add('hidden'); last.innerHTML = ''; }
 }
-TAB_HOOKS.play = () => { toggleBotSetup(isDesktop());  renderPlayBoard(); renderPlayExtras(); };
+TAB_HOOKS.play = () => renderPlayExtras();
 if (isDesktop()) { toggleBotSetup(true); renderPlayBoard(); }
 matchMedia('(min-width:1000px) and (min-height:560px)').addEventListener?.('change', () => { toggleBotSetup(isDesktop()); renderPlayBoard(); });
 
