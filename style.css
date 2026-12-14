@@ -1139,3 +1139,5 @@ b.neg { color: var(--bad-text); } b.pos { color: var(--good); }
   .hs-panel { margin-top: 0; }
   .hs-feed { max-height: 340px; }
 }
+.newtag { display: inline-block; margin-left: 6px; padding: 1px 8px; border-radius: 99px; background: var(--accent); color: var(--accent-ink); font-size: 11px; font-weight: 800; vertical-align: 1px; }
+.coachtgl { margin: 0 0 14px; border-color: var(--accent); }

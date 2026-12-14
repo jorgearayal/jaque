@@ -1197,6 +1197,7 @@ function showEnd(myScore, reason, deltaTxt, rec) {
   $('#endRematch').classList.remove('hidden');
   $('#endRematch').textContent = G.practice ? 'Repetir línea' : 'Revancha';
   $('#endAnalyze').classList.remove('hidden');
+  $('#endStory').classList.toggle('hidden', !(rec && !rec.variant && !rec.startFen && rec.sans && rec.sans.length >= 16 && G.mode !== 'local'));
   const bl = $('#endBlock');
   const canBlock = (G.mode === 'online' || G.mode === 'corr') && !G.spectator && G.opp?.id;
   bl.classList.toggle('hidden', !canBlock);
@@ -1467,6 +1468,7 @@ $('#claimBtn').onclick = () => finishOnline('time', G.myColor === 'w' ? '1-0' : 
 $('#endClose').onclick = () => $('#endModal').classList.add('hidden');
 $('#endHome').onclick = () => $('#exitBtn').onclick();
 $('#endProfile').onclick = () => { const u = G && G.opp && G.opp.name; $('#exitBtn').onclick(); if (u) setTimeout(() => openProfile(u), 50); };
+$('#endStory').onclick = () => { $('#endModal').classList.add('hidden'); if (G && G.record) openStory(G.record, 'list'); };
 $('#endAnalyze').onclick = () => { $('#endModal').classList.add('hidden'); openAnalysis(G.record, 'game'); };
 $('#endRematch').onclick = async () => {
   $('#endModal').classList.add('hidden');
@@ -1493,6 +1495,10 @@ function coachSetupUi() {
   tc.classList.toggle('hidden', on);
   if (lbl && lbl.classList.contains('lbl')) lbl.classList.toggle('hidden', on);
 }
+const startCoachGame = () => { const s = state.lastSetup; startBotGame(s.color || 'w', s.level, 'none', { coach: true }); };
+$('#homeCoach').onclick = startCoachGame;
+$('#trainCoach').onclick = startCoachGame;
+$$('#homeHub [data-ic]').forEach((b) => b.insertAdjacentHTML('afterbegin', ico(b.dataset.ic)));
 $('#coachChk').onchange = () => { state.lastSetup.coach = $('#coachChk').checked; save(); coachSetupUi(); };
 coachSetupUi();
 $('#resumeBtn').onclick = async () => {
@@ -4727,6 +4733,7 @@ async function openStory(rec, from) {
   S.chapters = buildChapters({ ...rec, opening: rec.opening && book ? bookEs(book, rec.opening) : rec.opening }, data);
   S.side = rec.famous ? (rec.result === '0-1' ? 'b' : 'w') : rec.myColor || 'w';
   track('story_open', { famous: !!rec.famous, n: S.chapters.length });
+  if (!state.storySeen) { state.storySeen = 1; save(); }
   $('#hsWork').innerHTML = `<div class="seg" id="hsSide"><button data-v="w">Sigues a ${esc(shortName(names.w))}</button><button data-v="b">Sigues a ${esc(shortName(names.b))}</button></div>
     <div class="hs-grid">
       <div class="boardbox"><div id="hsBoard" class="board"></div></div>
@@ -5986,6 +5993,7 @@ setTrainSeg(state.lastSetup.trainSeg);
     drawPlanCard(); planFocus().then(drawPlanCard).catch(() => {});
     const set = (id, txt, hot) => { const el = $('#' + id); if (el) { el.textContent = txt; el.classList.toggle('hot', !!hot); } };
     set('hubCalc', state.calc.storm ? `Récord ${state.calc.storm}` : '');
+    set('hubStory', state.storySeen ? '' : 'Nuevo', !state.storySeen);
     set('hubStudies', STUDIES.length ? `${STUDIES.length} ${STUDIES.length === 1 ? 'estudio' : 'estudios'}` : '');
     loadLessons().then((L) => { const n = L.lessons.filter((l) => state.lessons[l.id]?.done).length; set('hubLessons', `${n} de ${L.lessons.length}`); }).catch(() => {});
   };

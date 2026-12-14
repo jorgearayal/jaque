@@ -51,6 +51,8 @@
       <div id="playToday" class="hublist hidden"></div>
       <div id="playLast" class="hublist hidden"></div>
       <div class="trainlist" id="homeHub">
+        <button class="trow" id="homeCoach" data-ic="bot"><span class="tbody"><span class="tt">Juega con entrenador</span><span class="tsub">Te explica cada jugada y te avisa antes de que te equivoques</span></span><span class="ts hot">Nuevo</span></button>
+        <button class="trow" data-open="story" data-ic="book"><span class="tbody"><span class="tt">Partidas como historia</span><span class="tsub">Adivina las jugadas de maestros o las tuyas, capítulo a capítulo</span></span><span class="ts hot">Nuevo</span></button>
         <button class="trow" data-open="analyze"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="m21 21-4.34-4.34" /> <circle cx="11" cy="11" r="8" /></svg><span class="tbody"><span class="tt">Analizar una partida</span><span class="tsub">Desde un tablero o un PGN, con Stockfish</span></span><span class="ts chev" aria-hidden="true">›</span></button>
         <button class="trow" data-open="trainhub"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M21.42 10.922a1 1 0 0 0-.019-1.838L12.83 5.18a2 2 0 0 0-1.66 0L2.6 9.08a1 1 0 0 0 0 1.832l8.57 3.908a2 2 0 0 0 1.66 0z" /> <path d="M22 10v6" /> <path d="M6 12.5V16a6 3 0 0 0 12 0v-3.5" /></svg><span class="tbody"><span class="tt">Entrenar y estudiar</span><span class="tsub">Problemas, finales, lecciones y tu repertorio</span></span><span class="ts chev" aria-hidden="true">›</span></button>
       </div>
@@ -68,6 +70,7 @@
       <div class="trainlist" id="playHub">
         <button class="trow pcrow" id="pcBtn" data-ic="bot" aria-expanded="false" aria-controls="botSetup"><span class="tbody"><span class="tt">Contra el computador</span><span class="tsub">10 niveles, de principiante a maestro</span></span><span class="ts chev" aria-hidden="true">›</span></button>
         <div id="botSetup" class="botsetup hidden">
+          <label class="toggle coachtgl"><input type="checkbox" id="coachChk"><span><b>Con entrenador <span class="newtag">Nuevo</span></b><span class="muted small">Te detiene cuando te equivocas, explica sus jugadas y te da pistas. Sin reloj ni rating.</span></span></label>
           <label class="lbl">Nivel</label>
           <div class="levels" id="levels"></div>
           <label class="lbl">Apertura del bot</label>
@@ -79,7 +82,6 @@
           </div>
           <label class="lbl">Reloj</label>
           <div id="tcSeg"></div>
-          <label class="toggle coachtgl"><input type="checkbox" id="coachChk"><span><b>Con entrenador</b><span class="muted small">Te detiene cuando te equivocas, explica sus jugadas y te da pistas. Sin reloj ni rating.</span></span></label>
           <div class="playbar" id="playBar"><button class="btn primary big" id="startBot">Jugar</button></div>
         </div>
         <button class="trow morerow" id="morePlayBtn" data-ic="plus" aria-expanded="false" aria-controls="morePlay"><span class="tbody"><span class="tt">Más formas de jugar</span><span class="tsub">Dos jugadores, variantes y a ciegas</span></span><span class="ts chev">›</span></button>
@@ -179,6 +181,7 @@
       <div class="trainlist" id="trainHub">
         <div id="planCard"></div>
         <div class="list-title">Practicar</div>
+        <button class="trow" id="trainCoach" data-ic="bot"><span class="tbody"><span class="tt">Partida con entrenador</span><span class="tsub">Contra el bot, con explicaciones y aviso de errores</span></span><span class="ts hot">Nuevo</span></button>
         <button class="trow" data-open="puzzles"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M15.39 4.39a1 1 0 0 0 1.68-.474 2.5 2.5 0 1 1 3.014 3.015 1 1 0 0 0-.474 1.68l1.683 1.682a2.414 2.414 0 0 1 0 3.414L19.61 15.39a1 1 0 0 1-1.68-.474 2.5 2.5 0 1 0-3.014 3.015 1 1 0 0 1 .474 1.68l-1.683 1.682a2.414 2.414 0 0 1-3.414 0L8.61 19.61a1 1 0 0 0-1.68.474 2.5 2.5 0 1 1-3.014-3.015 1 1 0 0 0 .474-1.68l-1.683-1.682a2.414 2.414 0 0 1 0-3.414L4.39 8.61a1 1 0 0 1 1.68.474 2.5 2.5 0 1 0 3.014-3.015 1 1 0 0 1-.474-1.68l1.683-1.682a2.414 2.414 0 0 1 3.414 0z" /></svg><span class="tbody"><span class="tt">Problemas</span><span class="tsub">Tácticas para resolver cada día</span></span><span class="ts" id="hubPuzzle"></span></button>
         <button class="trow" data-open="mistakes"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><circle cx="12" cy="12" r="10" /> <line x1="22" x2="18" y1="12" y2="12" /> <line x1="6" x2="2" y1="12" y2="12" /> <line x1="12" x2="12" y1="6" y2="2" /> <line x1="12" x2="12" y1="22" y2="18" /></svg><span class="tbody"><span class="tt">Mis errores</span><span class="tsub">Qué errores repites y cómo entrenarlos</span></span><span class="ts" id="hubMistakes"></span></button>
         <button class="trow" data-open="calc" data-ic="brain"><span class="tbody"><span class="tt">Cálculo</span><span class="tsub">Contra el reloj y a ciegas</span></span><span class="ts" id="hubCalc"></span></button>
@@ -188,8 +191,8 @@
       <div class="trainlist hidden" id="studyHub">
         <p class="muted small" style="margin:2px 0 4px">Aprende a tu ritmo, sin rating ni reloj.</p>
         <div class="list-title">Aprender</div>
+        <button class="trow" data-open="story" data-ic="book"><span class="tbody"><span class="tt">Partidas como historia</span><span class="tsub">Capítulos, planes y adivina la jugada, en partidas de maestros o tuyas</span></span><span class="ts hot" id="hubStory">Nuevo</span></button>
         <button class="trow" data-open="lessons" data-ic="library"><span class="tbody"><span class="tt">Lecciones</span><span class="tsub">Estructuras, planes y finales teóricos</span></span><span class="ts" id="hubLessons"></span></button>
-        <button class="trow" data-open="story" data-ic="book"><span class="tbody"><span class="tt">Partidas como historia</span><span class="tsub">Capítulos, planes y adivina la jugada, en partidas de maestros o tuyas</span></span><span class="ts" id="hubStory"></span></button>
         <button class="trow" data-open="courses"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M12 5v16" /> <path d="M20.001 19A2 2 0 0 0 22 17V5a2 2 0 0 0-1.999-2L16 3.002A5 5 0 0 0 12 5a5 5 0 0 0-4-2H4a2 2 0 0 0-2 2v12a2 2 0 0 0 1.999 2H8a5 5 0 0 1 4 2 5 5 0 0 1 4-2z" /></svg><span class="tbody"><span class="tt">Cursos de aperturas</span><span class="tsub">Aprende líneas paso a paso</span></span><span class="ts" id="hubCourses"></span></button>
         <button class="trow" data-open="masters"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M11.562 3.266a.5.5 0 0 1 .876 0L15.39 8.87a1 1 0 0 0 1.516.294L21.183 5.5a.5.5 0 0 1 .798.519l-2.834 10.246a1 1 0 0 1-.956.734H5.81a1 1 0 0 1-.957-.734L2.02 6.02a.5.5 0 0 1 .798-.519l4.276 3.664a1 1 0 0 0 1.516-.294z" /> <path d="M5 21h14" /></svg><span class="tbody"><span class="tt">Partidas de maestros</span><span class="tsub">Clásicos para estudiar</span></span><span class="ts" id="hubMasters"></span></button>
         <div class="list-title">Tu material</div>
@@ -402,6 +405,7 @@
     <div class="muted" id="endReason"></div>
     <div class="enddelta" id="endDelta"></div>
     <button class="btn primary big" id="endAnalyze">Analizar partida</button>
+    <button class="btn hidden" id="endStory" style="width:100%;margin-top:8px">Repasar como historia</button>
     <div class="row">
       <button class="btn" id="endRematch">Revancha</button>
       <button class="btn" id="endHome">Inicio</button>
