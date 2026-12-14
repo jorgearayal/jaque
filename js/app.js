@@ -5556,16 +5556,33 @@ const expScore = (me, op) => (me && op ? 1 / (1 + 10 ** ((op - me) / 400)) : 0.5
 const tcFam = (tc) => { const t = TC_BASE(tc); if (!t) return null; const est = t.base + 40 * t.inc; return est < 180 ? 'Bala' : est < 600 ? 'Blitz' : 'Rápidas'; };
 let INS_SEG = 'clock';
 
+// intervalo de confianza 95% (Wilson) para errores cada 100 jugadas, y prueba de diferencia entre dos tasas
+function wilson(err, n) {
+  if (!n) return [0, 0];
+  const z = 1.96, p = err / n, d = 1 + (z * z) / n, c = p + (z * z) / (2 * n), m = z * Math.sqrt((p * (1 - p)) / n + (z * z) / (4 * n * n));
+  return [Math.max(0, ((c - m) / d) * 100), Math.min(100, ((c + m) / d) * 100)];
+}
+const rateDiff = (a, b) => { // true si las tasas difieren de verdad (z > 1,96)
+  if (!a.moves || !b.moves) return false;
+  const p = (a.err + b.err) / (a.moves + b.moves), se = Math.sqrt(p * (1 - p) * (1 / a.moves + 1 / b.moves));
+  return se > 0 && Math.abs(a.err / a.moves - b.err / b.moves) / se > 1.96;
+};
+const fewData = (o) => o.moves < 300 || o.err < 10;
 function clockStats(games, fam) {
   const G = games.filter((g) => g.clk && g.analysis && !g.startFen && TC_BASE(g.tc) && (!fam || tcFam(g.tc) === fam));
   const B = [[0.5, 'Más de la mitad del reloj'], [0.2, 'Entre 20% y 50%'], [0.1, 'Entre 10% y 20%'], [0, 'Menos del 10%']].map(([lo, t]) => ({ lo, t, moves: 0, err: 0 }));
-  let fast = { moves: 0, err: 0 }, slow = { moves: 0, err: 0 }, errTotal = 0, errLow = 0;
+  const mk = () => ({ moves: 0, err: 0 });
+  // sin apuro: al instante vs. pensadas, separado por tipo de posición
+  const habit = { forced: { fast: mk(), slow: mk() }, open: { fast: mk(), slow: mk() } };
+  let errTotal = 0, errLow = 0;
   let trouble = 0, troubleScore = 0, timeLoss = 0, losses = 0;
+  const flag = { win: 0, eq: 0, lost: 0, n: 0 }; // cómo estaba la posición cuando perdiste por tiempo
   let at20 = { me: 0, op: 0, n: 0 };
-  const phase = [0, 0, 0];
+  const phase = [0, 0, 0], phaseN = [0, 0, 0]; // fracción del reloj usada y jugadas, por fase
   for (const g of G) {
-    const { base, inc } = TC_BASE(g.tc), mv = g.analysis.moves || [], myW = g.myColor === 'w';
+    const { base, inc } = TC_BASE(g.tc), mv = g.analysis.moves || [], ev = g.analysis.evals || [], myW = g.myColor === 'w';
     const clk = g.clk.map((x) => x / 10);
+    const myWp = (k) => { const e = ev[k]; if (!e) return 50; const cp = Math.max(-1500, Math.min(1500, e.cpW)); return winPct(myW ? cp : -cp); };
     let minMe = base;
     for (let i = 0; i < g.sans.length; i++) {
       const mine = (i % 2 === 0) === myW;
@@ -5573,34 +5590,60 @@ function clockStats(games, fam) {
       const before = i >= 2 ? clk[i - 2] : base;
       const think = Math.max(0, before - clk[i] + (i >= 2 ? inc : 0));
       minMe = Math.min(minMe, clk[i]);
-      phase[i < 20 ? 0 : i < 60 ? 1 : 2] += think;
+      const ph = i < 20 ? 0 : i < 60 ? 1 : 2;
+      phase[ph] += think / base; phaseN[ph]++;
       const f = before / base, e = isErr(mv[i]);
       const b = B.find((x) => f >= x.lo) || B[3];
       b.moves++; if (e) { b.err++; errTotal++; if (f < 0.1) errLow++; }
-      // rápidas vs pensadas: solo desde la jugada 8 y con reloj de sobra (sin apuro)
-      if (i >= 16 && f >= 0.2) { const o = think < Math.max(2, base * 0.01) ? fast : slow; o.moves++; if (e) o.err++; }
+      // al instante vs. pensadas: desde la jugada 9, con más del 20% del reloj y con la partida en juego
+      const wp = myWp(i);
+      if (i >= 16 && f >= 0.2 && wp >= 10 && wp <= 90) {
+        const kind = /[x+#]/.test(g.sans[i - 1] || '') ? 'forced' : 'open';
+        const o = habit[kind][think < Math.max(2, base * 0.01) ? 'fast' : 'slow'];
+        o.moves++; if (e) o.err++;
+      }
     }
     if (minMe < base * 0.1) { trouble++; troubleScore += g.myScore; }
-    if (g.myScore === 0) { losses++; if (/tiempo/i.test(g.reason || '')) timeLoss++; }
+    if (g.myScore === 0) {
+      losses++;
+      if (/tiempo/i.test(g.reason || '')) {
+        timeLoss++;
+        if (ev.length) { const wp = myWp(ev.length - 1); flag.n++; flag[wp >= 70 ? 'win' : wp <= 30 ? 'lost' : 'eq']++; }
+      }
+    }
     if (g.sans.length > 41) { const me = clk[myW ? 40 : 41], op = clk[myW ? 41 : 40]; if (me != null && op != null) { at20.me += me / base; at20.op += op / base; at20.n++; } }
   }
-  const rate = (o) => (o.moves ? (o.err / o.moves) * 100 : 0);
+  const fin = (o) => ({ ...o, rate: o.moves ? (o.err / o.moves) * 100 : 0, ci: wilson(o.err, o.moves), few: fewData(o) });
+  for (const k of ['forced', 'open']) for (const t of ['fast', 'slow']) habit[k][t] = fin(habit[k][t]);
+  const sum = (t) => fin({ moves: habit.forced[t].moves + habit.open[t].moves, err: habit.forced[t].err + habit.open[t].err });
   const totalT = phase.reduce((a, b) => a + b, 0) || 1;
-  return { n: G.length, buckets: B.map((b) => ({ ...b, rate: rate(b) })), fast: { ...fast, rate: rate(fast) }, slow: { ...slow, rate: rate(slow) },
-    errTotal, errLow, trouble, troubleScore, timeLoss, losses, at20: at20.n >= 5 ? { me: at20.me / at20.n, op: at20.op / at20.n, n: at20.n } : null,
-    phase: phase.map((x) => x / totalT) };
+  return { n: G.length, buckets: B.map(fin), habit, fast: sum('fast'), slow: sum('slow'),
+    errTotal, errLow, trouble, troubleScore, timeLoss, losses, flag, at20: at20.n >= 5 ? { me: at20.me / at20.n, op: at20.op / at20.n, n: at20.n } : null,
+    phase: phase.map((x, k) => ({ share: x / totalT, perMove: phaseN[k] ? x / phaseN[k] : 0, moves: phaseN[k] })) };
 }
 function clockFindings(S) {
   const out = [];
   const low = S.buckets[3], hi = S.buckets[0];
-  if (low.moves >= 30 && hi.moves >= 30 && low.rate > hi.rate * 1.6) out.push(`Con menos del 10% del reloj cometes <b>${(low.rate / Math.max(0.1, hi.rate)).toFixed(1)} veces más errores</b> por jugada que con el reloj holgado.`);
+  if (low.moves >= 30 && hi.moves >= 30 && low.rate > hi.rate * 1.6 && rateDiff(low, hi)) out.push(`Con menos del 10% del reloj cometes <b>${(low.rate / Math.max(0.1, hi.rate)).toFixed(1)} veces más errores</b> por jugada que con el reloj holgado.`);
   if (S.errTotal >= 10 && S.errLow / S.errTotal >= 0.25) out.push(`El <b>${pct(S.errLow, S.errTotal)}%</b> de tus errores graves los cometes con menos del 10% del reloj.`);
-  if (S.fast.moves >= 40 && S.slow.moves >= 40 && S.fast.rate > S.slow.rate * 1.4) out.push(`Cuando juegas al instante sin estar apurado, te equivocas <b>${(S.fast.rate / Math.max(0.1, S.slow.rate)).toFixed(1)} veces más</b> que cuando te tomas unos segundos.`);
+  const o = S.habit.open;
+  if (o.fast.moves >= 40 && o.slow.moves >= 40 && o.fast.rate > o.slow.rate * 1.4 && rateDiff(o.fast, o.slow)) out.push(`En posiciones abiertas y sin apuro, cuando juegas al instante te equivocas <b>${(o.fast.rate / Math.max(0.1, o.slow.rate)).toFixed(1)} veces más</b> que cuando te tomas unos segundos.`);
   if (S.at20 && S.at20.me < S.at20.op - 0.08) out.push(`En la jugada 20 te queda en promedio el <b>${Math.round(S.at20.me * 100)}%</b> del reloj; a tus rivales, el ${Math.round(S.at20.op * 100)}%. Gastas tiempo de más al principio.`);
-  if (S.losses >= 8 && S.timeLoss / S.losses >= 0.2) out.push(`El <b>${pct(S.timeLoss, S.losses)}%</b> de tus derrotas son por tiempo.`);
+  if (S.losses >= 8 && S.timeLoss / S.losses >= 0.2) {
+    out.push(`El <b>${pct(S.timeLoss, S.losses)}%</b> de tus derrotas son por tiempo.`);
+    if (S.at20 && S.at20.me >= S.at20.op - 0.03) out.push('En la jugada 20 vas igual o mejor de reloj que tu rival: el tiempo se te va <b>después</b>, al final del medio juego y en el final.');
+  }
+  const F = S.flag;
+  if (F.n >= 5) {
+    const alive = F.win + F.eq;
+    if (alive / F.n >= 0.4) out.push(`En el <b>${pct(alive, F.n)}%</b> de tus derrotas por tiempo la posición estaba ganada o pareja: ahí el reloj te está costando puntos.`);
+    else out.push(`El <b>${pct(F.lost, F.n)}%</b> de tus derrotas por tiempo ya estaban perdidas en el tablero: el reloj no es lo que más te cuesta.`);
+  }
   if (S.n >= 10 && S.trouble / S.n >= 0.3) out.push(`Llegas a apuro de tiempo (menos del 10%) en el <b>${pct(S.trouble, S.n)}%</b> de tus partidas, y en ellas sacas ${pct(S.troubleScore, S.trouble)}% de los puntos.`);
   return out;
 }
+const fmt1 = (x) => x.toFixed(1).replace('.', ',');
+const ciNote = (b, pre = '') => `${pre}${b.moves} jugadas · ${fmt1(b.ci[0])}–${fmt1(b.ci[1])}${b.few ? ' · <span class="insfew">pocos datos</span>' : ''}`;
 // ---- hábitos
 function habitStats(games, fam) {
   const G = games.filter((g) => g.date && typeof g.myScore === 'number' && (!fam || tcFam(g.tc) === fam)).sort((a, b) => a.date - b.date);
@@ -5930,11 +5973,19 @@ async function renderInsights() {
         $('#insPane').innerHTML = `<p class="muted small">Cruza el tiempo que te quedaba en cada jugada con la calidad de esa jugada, en ${S.n} partidas con tiempos y análisis.</p>
           ${cf.length ? `<div class="insfind">${cf.map((t) => `<p>${t}</p>`).join('')}</div>` : '<div class="insfind"><p>Tu manejo del reloj no muestra un problema claro: tus errores no se concentran en el apuro de tiempo.</p></div>'}
           <div class="list-title">Errores graves cada 100 jugadas, según el reloj que te quedaba</div>
-          ${insBars(S.buckets.filter((b) => b.moves >= 10), (b) => b.rate, (b) => b.rate.toFixed(1).replace('.', ','), (b) => `${b.moves} jugadas`)}
-          ${S.fast.moves >= 20 && S.slow.moves >= 20 ? `<div class="list-title">Sin apuro: jugadas al instante vs. pensadas</div>${insBars([{ ...S.fast, t: 'Al instante' }, { ...S.slow, t: 'Pensadas' }], (b) => b.rate, (b) => b.rate.toFixed(1).replace('.', ','), (b) => `errores c/100 · ${b.moves} jugadas`)}` : ''}
+          ${insBars(S.buckets.filter((b) => b.moves >= 10), (b) => b.rate, (b) => fmt1(b.rate), (b) => ciNote(b))}
+          <p class="muted small">El rango es donde estaría tu tasa real con 95% de probabilidad. Si los rangos de dos filas se cruzan, la diferencia puede ser casualidad.</p>
+          ${S.fast.moves >= 20 && S.slow.moves >= 20 ? `<div class="list-title">Sin apuro: jugadas al instante vs. pensadas</div>
+            <p class="muted small" style="margin-top:0">Desde la jugada 9, con más del 20% del reloj y con la partida aún en juego (${S.fast.moves + S.slow.moves} jugadas). Por eso suman menos que el gráfico de arriba.</p>
+            ${[['open', 'Posiciones abiertas'], ['forced', 'Tras un jaque o una captura']].filter(([k]) => S.habit[k].fast.moves >= 10 && S.habit[k].slow.moves >= 10).map(([k, t]) => `<div class="small" style="margin-top:8px"><b>${t}</b></div>${insBars([{ ...S.habit[k].fast, t: 'Al instante' }, { ...S.habit[k].slow, t: 'Pensadas' }], (b) => b.rate, (b) => fmt1(b.rate), (b) => ciNote(b))}`).join('')}
+            <p class="muted small">Se separan porque tras un jaque o una captura la jugada suele ser casi obligada y se juega rápido; mezclarlas hace parecer que pensar te hace equivocarte más.</p>` : ''}
           <div class="list-title">Dónde gastas tu tiempo</div>
-          ${insBars([{ t: 'Apertura (jugadas 1–10)', v: S.phase[0] }, { t: 'Medio juego (11–30)', v: S.phase[1] }, { t: 'Final (31 en adelante)', v: S.phase[2] }], (r) => r.v, (r) => Math.round(r.v * 100) + '%')}
+          ${insBars([{ t: 'Apertura (jugadas 1–10)', ...S.phase[0] }, { t: 'Medio juego (11–30)', ...S.phase[1] }, { t: 'Final (31 en adelante)', ...S.phase[2] }].filter((r) => r.moves), (r) => r.perMove, (r) => fmt1(r.perMove * 100) + '% por jugada', (r) => `${Math.round(r.share * 100)}% del total`)}
+          <p class="muted small">Porcentaje del reloj inicial que usas en cada jugada, en promedio.</p>
           <div class="insnums"><div><b>${pct(S.trouble, S.n)}%</b><span>partidas con apuro de tiempo</span></div><div><b>${pct(S.timeLoss, S.losses)}%</b><span>de tus derrotas son por tiempo</span></div>${S.at20 ? `<div><b>${Math.round(S.at20.me * 100)}% / ${Math.round(S.at20.op * 100)}%</b><span>reloj en la jugada 20: tú / rival</span></div>` : ''}</div>
+          ${S.flag.n ? `<div class="list-title">Cuando perdiste por tiempo, la posición estaba…</div>
+            ${insBars([{ t: 'Ganada', v: S.flag.win }, { t: 'Pareja', v: S.flag.eq }, { t: 'Perdida', v: S.flag.lost }], (r) => r.v, (r) => pct(r.v, S.flag.n) + '%', (r) => `${r.v} ${r.v === 1 ? 'partida' : 'partidas'}`)}
+            <p class="muted small">Según la evaluación del motor en la última jugada (ganada: 70% o más de probabilidad de ganar; perdida: 30% o menos).</p>` : ''}
           ${needClk ? '<button class="btn small" id="insClk" style="margin-top:12px">Traer los tiempos de más partidas</button>' : ''}`;
       }
     } else {
