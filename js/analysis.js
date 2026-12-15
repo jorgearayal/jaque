@@ -91,3 +91,53 @@ export function uciToSan(fen, u) {
     return c.move({ from: u.slice(0, 2), to: u.slice(2, 4), promotion: u[4] }).san;
   } catch { return u; }
 }
+
+// ---------- formato compacto para la nube (v2) ----------
+// Por cada posición: evaluación desde blancas en centipeones (int16) y mejor jugada (16 bits: origen, destino, coronación),
+// en base64. Los mates van aparte. La clasificación de cada jugada no se guarda: se recalcula igual que en analyzeGame.
+// Unos 0,5 KB por partida en vez de unos 7 KB.
+const PROMO = ['', 'q', 'r', 'b', 'n'];
+const sqIdx = (s) => (s.charCodeAt(0) - 97) + (s.charCodeAt(1) - 49) * 8;
+const sqName = (i) => String.fromCharCode(97 + (i & 7)) + String.fromCharCode(49 + (i >> 3));
+function encUci(u) {
+  if (!u || u.length < 4) return 0xffff;
+  return sqIdx(u.slice(0, 2)) | (sqIdx(u.slice(2, 4)) << 6) | (Math.max(0, PROMO.indexOf(u[4] || '')) << 12);
+}
+function decUci(x) {
+  if (x === 0xffff) return null;
+  return sqName(x & 63) + sqName((x >> 6) & 63) + PROMO[(x >> 12) & 7];
+}
+export function packAnalysis(a) {
+  if (!a || a.v === 2 || !Array.isArray(a.evals)) return a;
+  const n = a.evals.length, dv = new DataView(new ArrayBuffer(n * 4)), m = [];
+  a.evals.forEach((e, i) => {
+    dv.setInt16(i * 4, Math.max(-32767, Math.min(32767, Math.round(e.cpW || 0))));
+    dv.setUint16(i * 4 + 2, encUci(e.best));
+    if (e.mate != null) m.push([i, e.mate]);
+  });
+  let s = ''; const u8 = new Uint8Array(dv.buffer);
+  for (let i = 0; i < u8.length; i++) s += String.fromCharCode(u8[i]);
+  return { v: 2, ...(a.quick ? { quick: 1 } : {}), e: btoa(s), ...(m.length ? { m } : {}), summary: a.summary };
+}
+export function unpackAnalysis(p, sans, startFen) {
+  if (!p || p.v !== 2) return p;
+  try {
+    const bin = atob(p.e || ''), u8 = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) u8[i] = bin.charCodeAt(i);
+    const dv = new DataView(u8.buffer), n = u8.length >> 2, mates = new Map(p.m || []);
+    const evals = [];
+    for (let i = 0; i < n; i++) evals.push({ cpW: dv.getInt16(i * 4), mate: mates.has(i) ? mates.get(i) : null, best: decUci(dv.getUint16(i * 4 + 2)) });
+    const chess = new Chess(startFen), moves = [];
+    for (let i = 0; i < sans.length && i + 1 < evals.length; i++) {
+      const turn = chess.turn(), mv = chess.move(sans[i]);
+      const uci = mv.from + mv.to + (mv.promotion || '');
+      const before = winPct(clampCp(evals[i].cpW)), after = winPct(clampCp(evals[i + 1].cpW));
+      const loss = Math.max(0, turn === 'w' ? before - after : after - before);
+      const isBest = evals[i].best === uci;
+      let cls = null;
+      if (!isBest) for (const c of CLS) if (loss >= c.min) { cls = c.key; break; }
+      moves.push({ cls, isBest, best: evals[i].best });
+    }
+    return { ...(p.quick ? { quick: 1 } : {}), evals, moves, summary: p.summary };
+  } catch (e) { console.warn('análisis comprimido inválido', e); return null; }
+}

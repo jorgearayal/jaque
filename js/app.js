@@ -1,7 +1,7 @@
 import { Chess } from '../vendor/chess.js';
 import { Chessground } from '../vendor/chessground.min.js';
 import { Engine, LEVELS, configureLevel, botMove } from './engine.js';
-import { analyzeGame, uciToSan, fmtEval, winPct, toWhiteCp } from './analysis.js';
+import { analyzeGame, uciToSan, fmtEval, winPct, toWhiteCp, packAnalysis, unpackAnalysis } from './analysis.js';
 import { buildReview } from './review.js';
 import { describeMove, dangerText, passFen, openingGoals, evalWords, moveLoss, explainOne, buildChapters } from './teach.js';
 import { classify } from './openings.js';
@@ -46,6 +46,7 @@ const EXT_READY = (async () => {
     } else if (EXT.games.length) await IDB.set('ext', EXT);
     if (EXT_LS_N) try { localStorage.removeItem('jaque.ext'); } catch {}   // solo si había algo que migrar
   } catch (e) { console.warn('IndexedDB no disponible', e); EXT_IDB = false; }
+  for (const g of EXT.games) if (g.analysis?.v === 2) g.analysis = unpackAnalysis(g.analysis, g.sans, g.startFen) || undefined;
 })();
 import { state, save, applyElo, botCat, addGame, setSession, getSession } from './store.js';
 
@@ -4422,10 +4423,10 @@ function rowToRec(row) {
     id: row.id, cloud: true, date: Date.parse(row.created_at), mode: row.mode, myColor, opp, levelId: row.level, tc: row.tc,
     result: row.result, reason: REASONS[row.reason] || row.reason || '', myScore, delta: (myColor === 'w' ? row.white_delta : row.black_delta) || 0,
     rated: row.rated, ratingBefore: myColor === 'w' ? row.white_rating : row.black_rating, sans: row.sans || [],
-    opening: row.opening_name, eco: row.opening_eco, analysis: row.analysis,
+    opening: row.opening_name, eco: row.opening_eco, analysis: row.analysis?.v === 2 ? unpackAnalysis(row.analysis, row.sans || [], row.start_fen || undefined) : row.analysis,
     ...(row.variant ? { variant: row.variant, startFen: row.start_fen } : {}),
   };
-  if (row.analysis && row.analysis.summary) rec.acc = row.analysis.summary[myColor].accuracy;
+  if (rec.analysis && rec.analysis.summary) rec.acc = rec.analysis.summary[myColor].accuracy;
   rec.pgn = row.pgn || buildPgn(rec);
   return rec;
 }
@@ -4461,7 +4462,8 @@ function extPatchClocks(found, have) {
   for (const g of found) { const old = have.get(g.id); if (old && !old.clk && g.clk && g.clk.length === old.sans.length) { old.clk = g.clk; out.push(old); } }
   return out;
 }
-const extForCloud = (g) => { const { pgn, ...rest } = g; return rest; };
+// a la nube va sin el PGN (se rearma) y con el análisis comprimido
+const extForCloud = (g) => { const { pgn, ...rest } = g; if (rest.analysis) rest.analysis = packAnalysis(rest.analysis); return rest; };
 async function extUpload(games, log) {
   if (!loggedIn() || !games.length) return true;
   try {
@@ -4490,6 +4492,7 @@ async function syncExt(force = false) {
   let added = 0;
   const better = [];   // analizadas en este dispositivo cuya copia en la nube no tiene análisis
   for (const g of rows) {
+    if (g.analysis?.v === 2) g.analysis = unpackAnalysis(g.analysis, g.sans, g.startFen) || undefined;
     const mine = have.get(g.id);
     if (mine) { if (!mine.analysis && g.analysis) { mine.analysis = g.analysis; mine.acc = g.acc; } else if (mine.analysis && !g.analysis) better.push(mine); continue; }
     g.pgn = buildPgn(g); EXT.games.push(g); added++;
@@ -4686,7 +4689,7 @@ async function analyzeRec(rec, onProgress, engine = getAnaEngine(), quick = fals
   if (rec.mode === 'ext') { saveExt(); const g = EXT.games.find((x) => x.id === rec.id); if (g) extUpload([g]); }
   if (loggedIn()) {
     const cid = rec.cloud ? rec.id : rec.cloudId;
-    if (cid) rpc('save_analysis', { p_game: cid, p_analysis: compact }).catch(() => {});
+    if (cid) rpc('save_analysis', { p_game: cid, p_analysis: rec.variant ? compact : packAnalysis(compact) }).catch(() => {});
   }
   return compact;
 }
