@@ -1658,7 +1658,7 @@ function visFinish() {
 // ---------------------------------------------------------------- tablero de problemas (común a Problemas y Mis errores)
 // p = { id, fen, moves:[uci…], opp:true si moves[0] es la jugada del rival que se anima primero }
 let PZ = null, pzCg = null;
-window.__jaque = { get PZ() { return PZ; }, get G() { return G; }, get ST() { return ST; }, move: (u) => userMove(u), pz: (o, d) => pzUserMove(o, d), st: (o, d) => stUserMove(o, d), pgn: (t) => parsePgnChapters(t), stPgn: () => ST && stPgn(ST.study, ST.ci) };   // para pruebas automáticas
+window.__jaque = { get PZ() { return PZ; }, mistAlt: (f, u, e) => mistAltOk(f, u, e), tab: (n) => goTab(n), get G() { return G; }, get ST() { return ST; }, move: (u) => userMove(u), pz: (o, d) => pzUserMove(o, d), st: (o, d) => stUserMove(o, d), pgn: (t) => parsePgnChapters(t), stPgn: () => ST && stPgn(ST.study, ST.ci) };   // para pruebas automáticas
 function pzBoard() {
   const el = $('#pzBoard');
   if (pzCg && pzCg.__el === el) return pzCg;
@@ -1698,6 +1698,7 @@ function pzClaim(host) {
 function startPuzzle(p, cb) {
   const c = new Chess(p.fen);
   PZ = { p, chess: c, step: 0, failed: false, done: false, busy: !!p.opp, cb, reported: false, hints: 0 };
+  if (p.mist) mistPrepare(p);
   PZ.color = p.opp ? (c.turn() === 'w' ? 'b' : 'w') : c.turn();
   pzBoard().cancelMove?.();
   pzSync();
@@ -1706,8 +1707,9 @@ function startPuzzle(p, cb) {
 }
 function pzMsg(t, cls = '') { const el = $('#pzMsg'); if (el) { el.innerHTML = t; el.className = 'pzmsg ' + cls; } }
 function pzReport(ok) { if (PZ.reported) return; PZ.reported = true; PZ.cb?.(ok); }
-function pzUserMove(from, to) {
-  if (!PZ || PZ.done) return;
+async function pzUserMove(from, to) {
+  if (!PZ || PZ.done || PZ.checking) return;
+  const P0 = PZ;
   const exp = PZ.p.moves[PZ.step];
   let uci = from + to;
   const piece = PZ.chess.get(from);
@@ -1715,6 +1717,21 @@ function pzUserMove(from, to) {
   const test = new Chess(PZ.chess.fen());
   let mv; try { mv = test.move({ from, to, promotion: uci[4] }); } catch { pzSync(); return; }
   const ok = uci === exp || (exp && uci.slice(0, 4) === exp.slice(0, 4) && !exp[4]) || test.isCheckmate() || !!PZ.p.alt?.[PZ.step]?.includes(uci);
+  // errores propios: una jugada distinta a la del motor vale si es igual de buena (se comprueba con Stockfish)
+  if (!ok && PZ.p.mist && exp) {
+    PZ.checking = true;
+    pzCg.set({ fen: test.fen(), movable: { color: undefined, dests: new Map() } });
+    pzMsg('<span class="muted">Comprobando tu jugada…</span>');
+    const good = await mistAltOk(PZ.chess.fen(), uci, exp).catch(() => false);
+    if (PZ !== P0 || PZ.done) return;
+    PZ.checking = false;
+    if (good) {
+      const expSan = uciToSan(PZ.chess.fen(), exp);
+      pzPlay(uci); PZ.lastUci = uci; PZ.step = PZ.p.moves.length;
+      return pzSolved(`<b>${fig(mv.san)}</b> también sirve. La del motor era <b>${fig(expSan)}</b>.`);
+    }
+    pzSync(PZ.lastUci);
+  }
   if (!ok) {
     PZ.failed = true;
     beep(180, 0.12, 'square', 0.12); vibrate(60);
@@ -1726,6 +1743,13 @@ function pzUserMove(from, to) {
     return;
   }
   pzPlay(uci); PZ.step++; PZ.lastUci = uci;
+  // errores propios: la continuación se calcula en segundo plano; se espera antes de dar el problema por resuelto
+  if (!test.isCheckmate() && PZ.step >= PZ.p.moves.length && PZ.p.linePromise && !PZ.p.lineDone) {
+    PZ.busy = true; pzSync(uci);
+    await PZ.p.linePromise;
+    if (PZ !== P0 || PZ.done) return;
+    PZ.busy = false;
+  }
   if (test.isCheckmate() || PZ.step >= PZ.p.moves.length) return pzSolved();
   PZ.busy = true; pzSync(uci);
   pzMsg(pzNote(PZ.step - 1) || '¡Bien! Sigue…', 'good');
@@ -1735,10 +1759,10 @@ function pzUserMove(from, to) {
     const n = pzNote(PZ.step - 1); if (n) pzMsg(n);
   }, PZ.p.notes ? 600 : 450);
 }
-function pzSolved() {
+function pzSolved(msg) {
   PZ.done = true; pzSync(PZ.lastUci);
   beep(660, 0.12, 'sine', 0.18); vibrate([20, 30, 20]);
-  pzMsg(PZ.failed ? 'Resuelto (con un error antes).' : '¡Resuelto!', 'good');
+  pzMsg((PZ.failed ? 'Resuelto (con un error antes).' : '¡Resuelto!') + (msg ? ' ' + msg : ''), 'good');
   pzReport(!PZ.failed && !PZ.hints);
   renderPzBar();
 }
@@ -2443,11 +2467,67 @@ function mistakesFrom(games) {
       let opp = null;
       if (i >= 1) { const mv = c.move(g.sans[i - 1]); opp = mv.from + mv.to + (mv.promotion || ''); c.undo(); }
       const key = `${g.cloud ? g.id : g.cloudId || g.id}:${i}`;
-      out.push({ id: 'm:' + key, key, fen: c.fen(), moves: opp ? [opp, m.best] : [m.best], opp: !!opp, n: 1,
-        played: g.sans[i], cls: m.cls, game: g, ply: i, date: g.date });
+      // costo: cuánta probabilidad de ganar perdiste con la jugada (en puntos, desde tu lado)
+      const e0 = an.evals?.[i], e1 = an.evals?.[i + 1];
+      const myWin = (e) => { const w = winPct(clampCp(e.cpW)); return side === 'w' ? w : 100 - w; };
+      const winBefore = e0 && e1 ? myWin(e0) : null, winAfter = e0 && e1 ? myWin(e1) : null;
+      out.push({ id: 'm:' + key, key, fen: c.fen(), moves: opp ? [opp, m.best] : [m.best], opp: !!opp, n: 1, mist: true,
+        played: g.sans[i], cls: m.cls, game: g, ply: i, date: g.date,
+        winBefore, winAfter, loss: winBefore != null ? Math.max(0, winBefore - winAfter) : (m.cls === 'blunder' ? 30 : 20) });
     });
   }
   return out;
+}
+function clampCp(cp) { return Math.max(-1500, Math.min(1500, cp)); }
+// los que más te costaron primero; a igual costo, los más recientes
+const mistByCost = (x, y) => Math.round(y.loss) - Math.round(x.loss) || y.date - x.date;
+const mistCostTxt = (x) => (x.winBefore != null ? ` · bajaste de ${Math.round(x.winBefore)}% a ${Math.round(x.winAfter)}% de probabilidad de ganar` : '');
+// probabilidad de ganar (0–100) para `me` en `fen`, según Stockfish
+async function myWinAt(fen, me, go = 'go depth 14 movetime 900') {
+  const c = new Chess(fen);
+  if (c.isCheckmate()) return c.turn() === me ? 0 : 100;
+  if (c.isDraw()) return 50;
+  const r = await getAnaEngine().search(fen, go);
+  const w = winPct(clampCp(toWhiteCp(r.score, c.turn())));
+  return me === 'w' ? w : 100 - w;
+}
+// ¿la jugada del usuario es igual de buena que la del motor? (hasta 6 puntos de diferencia)
+async function mistAltOk(fen, uci, exp) {
+  const me = new Chess(fen).turn();
+  const after = (u) => { const t = new Chess(fen); t.move({ from: u.slice(0, 2), to: u.slice(2, 4), promotion: u[4] || 'q' }); return t.fen(); };
+  const wExp = await myWinAt(after(exp), me), wUser = await myWinAt(after(uci), me);
+  return wUser >= wExp - 6;
+}
+// continuación del problema: tras la jugada buena, se sigue la línea del motor mientras sea forzada
+// (capturas, jaques, coronaciones o un mate), hasta 3 jugadas tuyas (5 si es mate). Se guarda en memoria por error.
+const MIST_LINES = new Map();
+function mistPrepare(p) {
+  if (p.linePromise) return p.linePromise;
+  const apply = (ext) => { if (ext?.length && !p.lineDone) p.moves = p.moves.concat(ext); p.lineDone = true; return ext; };
+  if (MIST_LINES.has(p.key)) { apply(MIST_LINES.get(p.key)); return (p.linePromise = Promise.resolve()); }
+  const work = (async () => {
+    const c = new Chess(p.fen);
+    for (const u of p.moves) c.move({ from: u.slice(0, 2), to: u.slice(2, 4), promotion: u[4] || 'q' });
+    if (c.isGameOver()) return [];
+    const r = await getAnaEngine().search(c.fen(), 'go depth 16 movetime 1200');
+    const mate = r.score.mate != null && r.score.mate < 0;   // el rival (que mueve) recibe mate
+    const pv = r.pv || [], ext = [];
+    let mine = 1;
+    for (let j = 0; j + 1 < pv.length && mine < (mate ? 5 : 3); j += 2) {
+      const t = new Chess(c.fen());
+      let mo, mm;
+      try { mo = t.move({ from: pv[j].slice(0, 2), to: pv[j].slice(2, 4), promotion: pv[j][4] || 'q' }); mm = t.move({ from: pv[j + 1].slice(0, 2), to: pv[j + 1].slice(2, 4), promotion: pv[j + 1][4] || 'q' }); } catch { break; }
+      if (!mo || !mm) break;
+      if (!(mate || mm.captured || mm.promotion || t.isCheck())) break;
+      c.load(t.fen()); ext.push(pv[j], pv[j + 1]); mine++;
+    }
+    return ext;
+  })();
+  // si el motor está ocupado (p. ej. analizando partidas), no se hace esperar: queda de una jugada
+  const timeout = new Promise((res) => setTimeout(() => res(null), 4000));
+  p.linePromise = Promise.race([work, timeout]).then((ext) => { if (ext) MIST_LINES.set(p.key, ext); apply(ext || []); }).catch(() => apply([]));
+  work.then((ext) => MIST_LINES.set(p.key, ext)).catch(() => {});
+  return p.linePromise;
 }
 // diagnóstico: agrupa tus errores por tipo (pieza sin defensa, horquilla, mate…) y propone problemas de ese tema
 const MIST_PATTERNS = {
@@ -2534,12 +2614,12 @@ function drawMistakes() {
       <div><b>${due.length}</b><span>para repasar</span></div>
       <div><b>${fixed}</b><span>corregidos</span></div>
     </div>
-    <p class="muted small">Los errores de tus partidas analizadas, para que encuentres la jugada buena.</p>
+    <p class="muted small">Los errores de tus partidas analizadas, para que encuentres la jugada buena. Primero salen los que más te costaron.</p>
     ${diagBlock(games)}
     ${due.length ? `<button class="btn primary big" id="mistGo">Repasar ${Math.min(due.length, 10)} ${fresh.length ? `(${fresh.length} nuevos)` : ''}</button>` : `<div class="empty">${all.length ? 'Nada pendiente por hoy. ¡Bien!' : 'Aún no hay errores: analiza partidas para encontrarlos.'}</div>`}
     ${pending.length ? `<button class="btn big" id="mistAnalyze" style="margin-top:10px">Analizar mis ${pending.length} últimas partidas sin análisis</button><div class="muted small center" id="mistProg"></div>` : ''}`;
   $$('#mistakesBody [data-diag]').forEach((b) => (b.onclick = () => diagTrain(b.dataset.diag)));
-  $('#mistGo') && ($('#mistGo').onclick = () => mistakesSession(due.sort((x, y) => (state.mist[x.key] ? 1 : 0) - (state.mist[y.key] ? 1 : 0) || y.date - x.date).slice(0, 10)));
+  $('#mistGo') && ($('#mistGo').onclick = () => mistakesSession(due.sort(mistByCost).slice(0, 10)));
   $('#mistAnalyze') && ($('#mistAnalyze').onclick = async () => {
     const btn = $('#mistAnalyze'); btn.disabled = true;
     for (let i = 0; i < pending.length; i++) {
@@ -2571,7 +2651,7 @@ function mistakesSession(items) {
     const x = items[i++];
     const g = x.game;
     $('#pzInfo').textContent = `${i} / ${items.length}`;
-    $('#pzSrc').innerHTML = `${new Date(g.date).toLocaleDateString('es-CL', { day: '2-digit', month: 'short' })} vs ${esc(g.opp?.name || '')} · jugaste <b>${fig(x.played)}</b> (${x.cls === 'blunder' ? 'error grave' : 'error'})`;
+    $('#pzSrc').innerHTML = `${new Date(g.date).toLocaleDateString('es-CL', { day: '2-digit', month: 'short' })} vs ${esc(g.opp?.name || '')} · jugaste <b>${fig(x.played)}</b> (${x.cls === 'blunder' ? 'error grave' : 'error'})${mistCostTxt(x)}`;
     startPuzzle(x, (ok) => { if (ok) okN++; mistRecord(x, ok); });
     pzMsg(`${PZ.color === 'w' ? 'Juegas con blancas' : 'Juegas con negras'}: ¿cuál era la buena?`);
     PZ.renderBar = () => {
@@ -6110,7 +6190,7 @@ async function buildSession() {
   MIST_GAMES ||= await myGamesForMistakes().catch(() => []);
   const now = Date.now();
   const due = mistakesFrom(MIST_GAMES).filter((x) => { const s = state.mist[x.key]; return !s || !s.ok || (s.due && s.due <= now); })
-    .sort((x, y) => (state.mist[x.key] ? 1 : 0) - (state.mist[y.key] ? 1 : 0) || y.date - x.date).slice(0, 3);
+    .sort(mistByCost).slice(0, 3);
   const ths = focus.length ? focus.flatMap((k) => MIST_PATTERNS[k].th) : ['fork', 'pin', 'hangingPiece', 'mateIn2', 'discoveredAttack', 'skewer', 'deflection'];
   const theme = [...Array(10 - due.length - 2)].map((_, i) => ({ kind: 'theme', th: ths[i % ths.length] }));
   // los errores propios se reparten entre los problemas del foco
@@ -6158,7 +6238,7 @@ async function sessNext() {
   S.seen.add(p.id);
   const label = it.kind === 'mist' ? 'Un error de tus partidas' : it.kind === 'hard' ? 'Desafío: sobre tu nivel' : 'Foco de la semana';
   $('#pzInfo').textContent = `${S.i} de ${S.items.length} · ${label}${it.kind === 'mist' ? '' : ` · problema ${p.r}`}`;
-  $('#pzSrc').innerHTML = it.kind === 'mist' ? `${new Date(p.game.date).toLocaleDateString('es-CL', { day: '2-digit', month: 'short' })} vs ${esc(p.game.opp?.name || '')} · jugaste <b>${fig(p.played)}</b>` : p.lichess ? 'De una partida real · Lichess' : '';
+  $('#pzSrc').innerHTML = it.kind === 'mist' ? `${new Date(p.game.date).toLocaleDateString('es-CL', { day: '2-digit', month: 'short' })} vs ${esc(p.game.opp?.name || '')} · jugaste <b>${fig(p.played)}</b>${mistCostTxt(p)}` : p.lichess ? 'De una partida real · Lichess' : '';
   startPuzzle(p, async (ok) => {
     if (SESS !== S) return;
     S.done++; if (ok) S.ok++;
