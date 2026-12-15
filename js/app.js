@@ -2669,6 +2669,290 @@ function mistakesSession(items) {
   next();
 }
 
+// ---------------------------------------------------------------- preparar un rival
+// Con solo su usuario de Chess.com o Lichess: su repertorio, cómo le va en cada apertura, sus errores repetidos,
+// cómo convierte y defiende, el cruce con tus partidas, un plan y una partida contra el bot que juega su repertorio.
+// Todo se calcula en el navegador (Stockfish incluido); no hay límite de informes.
+state.rivals ||= [];   // últimos informes: { site, user, at, rep }
+let RV = null;         // descarga/análisis en curso
+const RV_MONTHS = [[3, '3 meses'], [6, '6 meses'], [12, '1 año']];
+const RV_ANALYZE = 16;   // partidas recientes que se analizan con Stockfish para ver sus errores
+const RV_EXPLOIT = {
+  hung: 'Deja piezas sin defensa: después de cada jugada suya, revisa si dejó algo para capturar.',
+  fork: 'Se le escapan las horquillas: busca saltos de caballo y dobles ataques.',
+  attacked: 'No ve clavadas, enfiladas ni ataques a la descubierta: son tu arma.',
+  mateAllowed: 'Descuida a su rey: si enroca, prepara el ataque y vigila su última fila.',
+  mateMissed: 'Se le pasan los mates: aunque te ataque, puede no encontrar el remate. Defiende con calma.',
+  missedWin: 'No siempre captura lo que se deja: si te equivocas, no te rindas y sigue jugando.',
+  op: 'Se equivoca en la apertura: plantea líneas activas desde temprano.',
+  mid: 'Comete errores de cálculo en el medio juego: busca posiciones con tensión y varias piezas en juego.',
+};
+const RV_TITLE = { hung: 'Piezas sin defensa', fork: 'Horquillas', attacked: 'Ataques que no ve', mateAllowed: 'Amenazas de mate',
+  mateMissed: 'Mates que se le pasan', missedWin: 'Material que no captura', op: 'Errores en la apertura', mid: 'Cálculo en el medio juego' };
+// «la Defensa Siciliana», «el Gambito de Dama»
+const rvLa = (es) => (/^(Gambito|Contragambito|Ataque|Sistema|Peón|Fianchetto)\b/.test(es) ? 'el' : 'la');
+const RV_PHASE = { op: 'la apertura', mid: 'el medio juego', end: 'el final' };
+const rvKey = (site, user) => `${site}:${String(user).trim().toLowerCase()}`;
+const rvPct = (x) => Math.round(x * 100);
+
+// partidas del rival → informe (objeto simple, sin referencias a las partidas, para poder guardarlo)
+function rvBuild(user, site, games, book) {
+  const sc = (arr) => (arr.length ? arr.reduce((s, g) => s + g.myScore, 0) / arr.length : null);
+  const byDate = [...games].sort((a, b) => b.date - a.date);
+  const rep = { user, site, n: games.length, from: Math.min(...games.map((g) => g.date)), to: Math.max(...games.map((g) => g.date)),
+    rating: byDate.find((g) => g.myRating)?.myRating || null, colors: {}, first: {}, ops: {}, lines: {} };
+  const cats = {};
+  for (const g of games) cats[tcCat(g.tc)] = (cats[tcCat(g.tc)] || 0) + 1;
+  rep.cats = Object.entries(cats).sort((a, b) => b[1] - a[1]).map(([id, n]) => ({ id, n }));
+  for (const c of ['w', 'b']) {
+    const gs = games.filter((g) => g.myColor === c);
+    rep.colors[c] = { n: gs.length, score: sc(gs) };
+    // primera jugada con blancas; con negras, su respuesta a 1.e4 y a 1.d4
+    if (c === 'w') {
+      const f = {}; gs.forEach((g) => { f[g.sans[0]] = (f[g.sans[0]] || 0) + 1; });
+      rep.first.w = Object.entries(f).sort((a, b) => b[1] - a[1]).slice(0, 3).map(([san, n]) => ({ san, n, p: n / gs.length }));
+    } else {
+      rep.first.b = ['e4', 'd4', 'c4', 'Nf3'].map((vs) => {
+        const sub = gs.filter((g) => g.sans[0] === vs);
+        const f = {}; sub.forEach((g) => { if (g.sans[1]) f[g.sans[1]] = (f[g.sans[1]] || 0) + 1; });
+        const top = Object.entries(f).sort((a, b) => b[1] - a[1])[0];
+        return sub.length >= 2 && top ? { vs, n: sub.length, san: top[0], p: top[1] / sub.length } : null;
+      }).filter(Boolean);
+    }
+    // aperturas por familia, con sus variantes más jugadas y resultado
+    const fam = {};
+    for (const g of gs) {
+      const f = famOf(g.opening) || 'Otras';
+      const o = (fam[f] ||= { fam: f, gs: [], vars: {} });
+      o.gs.push(g); if (g.opening && g.opening !== f) o.vars[g.opening] = (o.vars[g.opening] || 0) + 1;
+    }
+    rep.ops[c] = Object.values(fam).sort((a, b) => b.gs.length - a.gs.length).slice(0, 6).map((o) => ({
+      fam: o.fam, es: book ? bookEs(book, o.fam) : o.fam, n: o.gs.length, score: sc(o.gs),
+      vars: Object.entries(o.vars).sort((a, b) => b[1] - a[1]).slice(0, 2).map(([name, n]) => ({ es: book ? bookEs(book, name) : name, n })),
+    }));
+    // sus líneas reales (primeras 14 jugadas) para que el bot juegue su repertorio
+    rep.lines[c] = byDate.filter((g) => g.myColor === c).slice(0, 80).map((g) => g.sans.slice(0, 14).join(' '));
+  }
+  // derrotas por tiempo
+  const losses = games.filter((g) => g.myScore === 0);
+  rep.time = { losses: losses.length, byTime: losses.filter((g) => /tiempo/i.test(g.reason || '')).length };
+  // con análisis: errores repetidos, fase, conversión y defensa
+  const an = games.filter((g) => g.analysis?.evals);
+  rep.analyzed = an.length;
+  if (an.length) {
+    const D = diagnose(an);
+    rep.patterns = D.list.slice(0, 3).map((b) => ({ kind: b.kind, n: b.n }));
+    rep.errors = D.errors;
+    const ph = { op: 0, mid: 0, end: 0 };
+    for (const g of an) { const r = reviewOf(g); if (!r) continue; for (const e of Object.values(r.kinds)) if (e.side === g.myColor && ph[e.phase] != null) ph[e.phase]++; }
+    rep.phases = ph;
+    // «claramente mejor» = 80% o más de probabilidad de ganar en algún momento; «claramente peor» = 20% o menos
+    let conv = 0, won = 0, worse = 0, held = 0;
+    for (const g of an) {
+      const ws = g.analysis.evals.map((e) => { const w = winPct(clampCp(e.cpW)); return g.myColor === 'w' ? w : 100 - w; });
+      if (ws.some((w) => w >= 80)) { conv++; if (g.myScore === 1) won++; }
+      if (ws.some((w) => w <= 20)) { worse++; if (g.myScore > 0) held++; }
+    }
+    rep.conv = { n: conv, ok: won }; rep.save = { n: worse, ok: held };
+  }
+  return rep;
+}
+
+// cruce con tus partidas: en la familia que él juega con un color, cómo te va a ti con el otro
+function rvMine(mine, color, fam) {
+  const gs = mine.filter((g) => g.myColor && g.myColor !== color && famOf(g.opening) === fam && g.result);
+  return gs.length ? { n: gs.length, score: gs.reduce((s, g) => s + g.myScore, 0) / gs.length } : null;
+}
+
+function rvPlan(rep, mine) {
+  const out = [];
+  for (const myC of ['w', 'b']) {
+    const hisC = myC === 'w' ? 'b' : 'w', ops = (rep.ops[hisC] || []).filter((o) => o.fam !== 'Otras');
+    if (!ops.length) continue;
+    const who = myC === 'w' ? 'Con blancas' : 'Con negras';
+    const most = ops[0];
+    let t = `${who}: espera ${rvLa(most.es)} <b>${esc(most.es)}</b> (${most.n} de ${rep.colors[hisC].n} partidas).`;
+    const weak = ops.filter((o) => o.n >= 3 && o.score != null).sort((a, b) => a.score - b.score)[0];
+    if (weak && weak.score < 0.5) {
+      const m = rvMine(mine, hisC, weak.fam);
+      t += ` Le va peor en ${rvLa(weak.es)} <b>${esc(weak.es)}</b> (${rvPct(weak.score)}% en ${weak.n} partidas): intenta llevar la partida ahí${m && m.n >= 2 ? `; a ti te va ${rvPct(m.score)}% en ${m.n}` : ''}.`;
+    } else {
+      const m = rvMine(mine, hisC, most.fam);
+      if (m && m.n >= 2) t += ` Tú tienes ${rvPct(m.score)}% en ${m.n} partidas en ella${m.score < 0.45 ? ': repásala antes de jugar' : ''}.`;
+    }
+    out.push(t);
+  }
+  for (const p of (rep.patterns || []).slice(0, 2)) if (RV_EXPLOIT[p.kind]) out.push(RV_EXPLOIT[p.kind]);
+  if (rep.phases && rep.analyzed >= 5) {
+    const [k, n] = Object.entries(rep.phases).sort((a, b) => b[1] - a[1])[0];
+    const tot = Object.values(rep.phases).reduce((a, b) => a + b, 0);
+    if (n >= 3 && n / tot >= 0.45) out.push(`La mayoría de sus errores son en ${RV_PHASE[k]} (${n} de ${tot}).${k === 'end' ? ' Cambiar piezas y llegar al final te favorece.' : k === 'op' ? ' Sal de la teoría pronto y hazlo pensar.' : ''}`);
+  }
+  if (rep.conv?.n >= 3) {
+    const r = rep.conv.ok / rep.conv.n;
+    if (r < 0.6) out.push(`Le cuesta rematar: de ${rep.conv.n} partidas en que estuvo claramente mejor, ganó ${rep.conv.ok}. Si quedas peor, resiste.`);
+  }
+  if (rep.save?.n >= 3) {
+    const r = rep.save.ok / rep.save.n;
+    if (r < 0.2) out.push(`Cuando queda claramente peor casi nunca se salva (${rep.save.ok} de ${rep.save.n}): buscar una ventaja temprana vale la pena.`);
+    else if (r >= 0.4) out.push(`Defiende bien: salvó ${rep.save.ok} de ${rep.save.n} partidas en que estuvo claramente peor. Con ventaja, no te relajes.`);
+  }
+  if (rep.time.losses >= 4 && rep.time.byTime / rep.time.losses >= 0.3) out.push(`El ${rvPct(rep.time.byTime / rep.time.losses)}% de sus derrotas fueron por tiempo: juega práctico y mantén posiciones complejas.`);
+  return out;
+}
+
+function renderRival() {
+  if (RV) return;
+  const s = state.lastSetup;
+  s.rvSite ||= 'cc'; s.rvMonths ||= 6;
+  const list = state.rivals.slice(0, 5);
+  $('#rivalBody').innerHTML = `<h2 style="margin:0 0 2px">Preparar un rival</h2>
+    <p class="muted small" style="margin:0 0 10px">Escribe su usuario y te mostramos su repertorio, sus errores repetidos y un plan para la partida. Gratis y sin límite.</p>
+    <div class="seg" id="rvSite"><button data-v="cc">Chess.com</button><button data-v="li">Lichess</button></div>
+    <input id="rvUser" maxlength="30" placeholder="Usuario del rival" autocomplete="off" autocapitalize="off" spellcheck="false" style="margin-top:8px">
+    <div class="muted small" style="margin:10px 0 4px">Período</div>
+    <div class="seg" id="rvMonths">${RV_MONTHS.map(([m, t]) => `<button data-v="${m}">${t}</button>`).join('')}</div>
+    <button class="btn primary big" id="rvGo" style="margin-top:12px">Preparar</button>
+    ${list.length ? `<div class="list-title" style="margin-top:16px">Informes recientes</div>${list.map((r, i) => `<button class="trow" data-rv="${i}"><span class="tbody"><span class="tt">${esc(r.user)}</span><span class="tsub">${r.site === 'li' ? 'Lichess' : 'Chess.com'} · ${r.rep.n} partidas · ${new Date(r.at).toLocaleDateString('es-CL', { day: 'numeric', month: 'short' })}</span></span></button>`).join('')}` : ''}`;
+  bindSeg($('#rvSite'), s.rvSite, (v) => { s.rvSite = v; save(); });
+  bindSeg($('#rvMonths'), String(s.rvMonths), (v) => { s.rvMonths = +v; save(); });
+  const go = () => { const u = $('#rvUser').value.trim(); if (!u) { $('#rvUser').focus(); return; } startRival(s.rvSite, u, s.rvMonths); };
+  $('#rvGo').onclick = go;
+  $('#rvUser').onkeydown = (e) => { if (e.key === 'Enter') go(); };
+  $$('#rivalBody [data-rv]').forEach((b) => (b.onclick = () => drawRival(state.rivals[+b.dataset.rv])));
+}
+TAB_HOOKS.rival = renderRival;
+
+async function startRival(site, user, months) {
+  if (RV) return;
+  const R = RV = { cancel: false, stop: false };
+  track('rival_start', { site });
+  const siteName = site === 'li' ? 'Lichess' : 'Chess.com';
+  const el = $('#rivalBody');
+  el.innerHTML = `<h2 style="margin:0 0 2px">Preparando a ${esc(user)}</h2>
+    <div class="muted small">${siteName} · ${RV_MONTHS.find((x) => x[0] === months)?.[1] || months + ' meses'}</div>
+    <div class="qdbar" style="margin-top:12px"><i id="rvFill"></i></div>
+    <ul class="qdsteps"><li class="on" id="rvS1">Buscando sus partidas…</li><li id="rvS2">Revisando su repertorio</li><li id="rvS3">Analizando sus errores con Stockfish</li></ul>
+    <div class="row gap"><button class="btn small hidden" id="rvStop">Ver informe con lo analizado</button><button class="btn ghost small" id="rvCancel">Cancelar</button></div>`;
+  $('#rvCancel').onclick = () => { R.cancel = true; RV = null; renderRival(); };
+  const fail = (msg) => {
+    RV = null;
+    el.innerHTML = `<h2>No pudimos preparar el informe</h2><div class="empty">${esc(msg)}</div><button class="btn primary big" id="rvBack">Volver</button>`;
+    $('#rvBack').onclick = renderRival;
+  };
+  let games;
+  try {
+    const log = (t) => { if (!R.cancel && $('#rvS1')) $('#rvS1').textContent = t; };
+    games = site === 'li' ? await importLichess(user, months, log, 400) : await importChesscom(user, months, log);
+  } catch (e) { if (!R.cancel) fail(e.message || `No pude conectar con ${siteName}.`); return; }
+  if (R.cancel) return;
+  games = games.filter((g) => g.sans.length >= 8 && !g.variant);
+  if (games.length < 5) { fail(`Encontramos ${games.length} partidas de ${user} en ${siteName} en ese período. Necesitamos al menos 5: prueba con un período más largo.`); return; }
+  $('#rvS1').textContent = `${games.length} partidas encontradas`; $('#rvS1').className = 'ok';
+  $('#rvS2').className = 'on';
+  // aperturas: chess.com y Lichess traen el nombre; si falta, se clasifica con nuestra base
+  const book = await loadBook().catch(() => null);
+  for (const g of games) if (!g.opening) { const op = await classify(g.sans).catch(() => null); if (op) g.opening = op.name; }
+  if (R.cancel) return;
+  $('#rvS2').className = 'ok';
+  // errores: las más recientes que no sean bala, con el análisis rápido (no se guardan en tu cuenta)
+  $('#rvS3').className = 'on';
+  const todo = pickDiagGames(games, RV_ANALYZE);
+  if (todo.length > 3) { $('#rvStop').classList.remove('hidden'); $('#rvStop').onclick = () => { R.stop = true; $('#rvStop').disabled = true; $('#rvStop').textContent = 'Terminando la partida en curso…'; }; }
+  const engN = navigator.hardwareConcurrency > 2 ? 2 : 1;
+  const engines = [getAnaEngine(), ...(engN > 1 ? [new Engine()] : [])];
+  let next = 0, done = 0;
+  const paint = () => { if ($('#rvFill')) { $('#rvFill').style.width = Math.round((done / todo.length) * 100) + '%'; $('#rvS3').textContent = `Analizando sus errores con Stockfish: partida ${Math.min(todo.length, done + 1)} de ${todo.length}`; } };
+  paint();
+  const worker = async (eng) => {
+    while (!R.cancel && !R.stop && next < todo.length) {
+      const g = todo[next++];
+      try {
+        const res = await analyzeGame(eng, g.sans, null, undefined, QUICK_GO);
+        g.analysis = { quick: 1, evals: res.evals.map((e) => ({ cpW: e.cpW, mate: e.mate, best: e.best })),
+          moves: res.moves.map((m) => ({ cls: m.cls ? m.cls.key : null, isBest: m.isBest, best: m.bestUci })), summary: res.summary };
+      } catch (e) { console.warn(e); }
+      done++; if (!R.cancel) paint();
+    }
+  };
+  await Promise.all(engines.map((e) => worker(e)));
+  engines.slice(1).forEach((e) => e.worker.terminate());
+  if (R.cancel) return;
+  const rep = rvBuild(user, site, games, book);
+  const entry = { site, user, at: Date.now(), rep };
+  state.rivals = [entry, ...state.rivals.filter((r) => rvKey(r.site, r.user) !== rvKey(site, user))].slice(0, 5);
+  save();
+  RV = null;
+  track('rival_done', { site, n: games.length, an: rep.analyzed });
+  drawRival(entry);
+}
+
+async function drawRival(entry) {
+  const { rep, site } = entry, el = $('#rivalBody');
+  el.innerHTML = '<div class="muted">Cargando…</div>';
+  const mine = await myGamesForMistakes().catch(() => []);
+  const book = await loadBook().catch(() => null);
+  const siteName = site === 'li' ? 'Lichess' : 'Chess.com';
+  const dd = (t) => new Date(t).toLocaleDateString('es-CL', { day: 'numeric', month: 'short', year: 'numeric' });
+  const plan = rvPlan(rep, mine);
+  const cat = rep.cats[0] ? CATS.find((c) => c.id === rep.cats[0].id)?.label : null;
+  const fig2 = (san) => fig(san);
+  const opsBlock = (c) => {
+    const ops = rep.ops[c] || [], tot = rep.colors[c].n;
+    if (!tot) return '<div class="muted small">Sin partidas con este color.</div>';
+    const max = ops[0]?.n || 1;
+    return ops.map((o) => {
+      const m = o.fam !== 'Otras' ? rvMine(mine, c, o.fam) : null;
+      return `<div class="qdrow"><div class="row between"><b>${esc(o.es)}</b><span class="small">${o.n} · ${rvPct(o.score)}%</span></div>
+        <div class="diagbar"><i style="width:${Math.round((o.n / max) * 100)}%"></i></div>
+        ${o.vars.length ? `<div class="muted small">${o.vars.map((v) => `${esc(v.es)} (${v.n})`).join(' · ')}</div>` : ''}
+        ${m ? `<div class="small">Tú, con ${c === 'w' ? 'negras' : 'blancas'}: ${rvPct(m.score)}% en ${m.n} ${m.n === 1 ? 'partida' : 'partidas'}</div>` : ''}</div>`;
+    }).join('');
+  };
+  const firstW = (rep.first.w || []).map((f) => `<b>1.${fig2(f.san)}</b> ${rvPct(f.p)}%`).join(' · ');
+  const firstB = (rep.first.b || []).map((f) => `contra 1.${fig2(f.vs)}: <b>1…${fig2(f.san)}</b> (${rvPct(f.p)}%)`).join(' · ');
+  const pat = (rep.patterns || []).filter((p) => MIST_PATTERNS[p.kind]);
+  el.innerHTML = `<div class="qdhead"><div class="muted small">${esc(siteName)} · ${dd(rep.from)} al ${dd(rep.to)}</div>
+      <h2 style="margin:2px 0 4px">${esc(rep.user)}${rep.rating ? ` <span class="muted small">${rep.rating}</span>` : ''}</h2>
+      <div class="qdnums">
+        <div><b>${rep.n}</b><span>partidas${cat ? `, sobre todo ${cat.toLowerCase()}` : ''}</span></div>
+        <div><b>${rep.colors.w.n ? rvPct(rep.colors.w.score) + '%' : '—'}</b><span>con blancas</span></div>
+        <div><b>${rep.colors.b.n ? rvPct(rep.colors.b.score) + '%' : '—'}</b><span>con negras</span></div>
+      </div></div>
+    ${plan.length ? `<div class="card"><b>Plan para la partida</b><ul class="rvplan">${plan.map((t) => `<li>${t}</li>`).join('')}</ul></div>` : ''}
+    <div class="list-title">Practicar contra su repertorio</div>
+    <p class="muted small" style="margin:0 0 6px">El bot repite las aperturas que ${esc(rep.user)} jugó de verdad, con la misma frecuencia, y después sigue con fuerza parecida a su rating.</p>
+    <div class="row gap"><button class="btn grow" data-rvp="w" ${rep.lines.b?.length ? '' : 'disabled'}>Yo con blancas</button><button class="btn grow" data-rvp="b" ${rep.lines.w?.length ? '' : 'disabled'}>Yo con negras</button></div>
+    <div class="list-title">Con blancas</div>
+    ${firstW ? `<div class="small" style="margin-bottom:6px">Empieza con ${firstW}</div>` : ''}
+    ${opsBlock('w')}
+    <div class="list-title">Con negras</div>
+    ${firstB ? `<div class="small" style="margin-bottom:6px">${firstB}</div>` : ''}
+    ${opsBlock('b')}
+    <div class="list-title">Sus errores</div>
+    ${rep.analyzed ? `<div class="muted small" style="margin-bottom:6px">${rep.errors || 0} errores en sus ${rep.analyzed} partidas más recientes analizadas con Stockfish.</div>
+      ${pat.length ? pat.map((p) => `<div class="qdrow"><div class="row between"><b>${RV_TITLE[p.kind] || MIST_PATTERNS[p.kind].t}</b><span class="small">${p.n} ${p.n === 1 ? 'vez' : 'veces'}</span></div><div class="muted small">${RV_EXPLOIT[p.kind] || MIST_PATTERNS[p.kind].d}</div></div>`).join('') : '<div class="muted small">No repite un tipo de error en particular.</div>'}
+      ${rep.conv?.n ? `<div class="small" style="margin-top:6px">Claramente mejor en ${rep.conv.n} partidas: ganó ${rep.conv.ok}.</div>` : ''}
+      ${rep.save?.n ? `<div class="small">Claramente peor en ${rep.save.n} partidas: salvó ${rep.save.ok}.</div>` : ''}` : '<div class="muted small">No se analizaron partidas.</div>'}
+    ${rep.time.byTime ? `<div class="small" style="margin-top:6px">Derrotas por tiempo: ${rep.time.byTime} de ${rep.time.losses}.</div>` : ''}
+    ${rep.analyzed && rep.analyzed < 6 ? '<div class="qdwarn" style="margin-top:8px">Con pocas partidas analizadas, toma los errores como una pista, no como una regla.</div>' : ''}
+    <div class="row gap" style="margin-top:14px"><button class="btn small" id="rvRedo">Actualizar</button><button class="btn ghost small" id="rvOther">Otro rival</button></div>`;
+  $$('#rivalBody [data-rvp]').forEach((b) => (b.onclick = () => rvPractice(rep, b.dataset.rvp, book)));
+  $('#rvRedo').onclick = () => startRival(site, rep.user, state.lastSetup.rvMonths || 6);
+  $('#rvOther').onclick = renderRival;
+}
+
+// partida contra el bot que juega las líneas reales del rival (sus partidas con el color contrario al tuyo)
+function rvPractice(rep, myColor, book) {
+  const hisC = myColor === 'w' ? 'b' : 'w';
+  const lines = (rep.lines[hisC] || []).map((s) => ({ sans: s.split(' ') }));
+  if (!lines.length) return;
+  const target = rep.rating || 1500;
+  const lv = LEVELS.filter((l) => !l.full).reduce((a, b) => (Math.abs(b.elo - target) < Math.abs(a.elo - target) ? b : a));
+  track('rival_practice', { color: myColor });
+  startBotGame(myColor, lv.id, state.lastSetup.tc || '10+0', { bookLines: lines, openingLabel: `Repertorio de ${rep.user}` });
+}
+
 // ---------------------------------------------------------------- informe de mi juego
 const famOf = (op) => (op ? String(op).split(':')[0].trim() : null);
 function phaseAt(sans, ply) {
