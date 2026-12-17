@@ -12,6 +12,7 @@ Ajedrez para el celular (PWA instalable, sin servidor propio).
 - **Partidas como historia**: una partida analizada (de maestros o tuya) se divide en capítulos con nombre —sacrificios, ataques al rey, piezas que se instalan, errores—; eliges a quién sigues, adivinas sus jugadas y cada una viene explicada. Desde Estudiar o con «Estudiar como historia» en el análisis.
 - **Entrenar | Estudiar**: la pestaña separa la práctica con resultado de lo que se aprende a tu ritmo.
 - **Plan semanal**: 5 sesiones de 10 minutos por semana, con foco en los errores que más repites (tus errores pendientes, problemas del foco y dos desafíos).
+- **Mis aperturas**: los errores que repites en tus primeras 12 jugadas, agrupados por posición o por idea; en cada uno puedes retroceder hasta el inicio, resolver y comparar tu jugada con la buena, con repetición espaciada (`js/opfix.js`).
 - **Cálculo**: problemas contra el reloj (3 minutos) y problemas a ciegas (memorizas la posición y resuelves sin ver las piezas).
 - **Lecciones**: estructuras de peones, planes típicos y finales teóricos (cuadrado, oposición, Lucena, Philidor), con ejercicios verificados con Stockfish (`vendor/lessons.json`).
 - **Mis estudios**: capítulos con variantes, comentarios y flechas; importar y exportar PGN (compatible con Lichess), guardado en la cuenta y link para compartir en modo lectura.

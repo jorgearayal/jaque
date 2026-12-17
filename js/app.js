@@ -3,8 +3,9 @@ import { Chessground } from '../vendor/chessground.min.js';
 import { Engine, LEVELS, configureLevel, botMove } from './engine.js';
 import { analyzeGame, uciToSan, fmtEval, winPct, toWhiteCp, packAnalysis, unpackAnalysis } from './analysis.js';
 import { buildReview } from './review.js';
-import { describeMove, dangerText, passFen, openingGoals, evalWords, moveLoss, explainOne, buildChapters } from './teach.js';
+import { describeMove, dangerText, passFen, openingGoals, material as matFen, dangers, evalWords, moveLoss, explainOne, buildChapters } from './teach.js';
 import { classify } from './openings.js';
+import { openingMistakes, OPFIX_PLIES } from './opfix.js';
 import { loadBook, esName as bookEs, linesFor, bookMove, mainLine } from './book.js';
 import { cloud, initCloud, loggedIn, signInGoogle, sendEmailCode, verifyEmailCode, signOut, rpc, callFn, deleteAccount, pushSupported, pushState, enablePush, disablePush, notify, refreshProfile, syncTime, serverToLocal, watchGame, watchChat, watchInbox, watchDMs, onAuthChange, fetchNews, notifyComm } from './cloud.js';
 import { DRILL_GROUPS, DRILLS, goalText } from './drills.js';
@@ -107,7 +108,7 @@ function toast(msg, ms = 2400) {
 function show(id) { $$('.screen').forEach((s) => s.classList.toggle('active', s.id === id)); resizeBoards(); try { window.Sentry?.setTag('pantalla', id); } catch {} }
 // chessground guarda la posición del tablero; si algo lo desplaza sin cambiar su tamaño hay que recalcularla
 function resizeBoards() {
-  requestAnimationFrame(() => { for (const b of [cg, anaCg, guessCg, typeof hsCg !== 'undefined' && hsCg]) if (b && b.state.dom.elements.wrap.offsetParent) { try { b.state.dom.bounds.clear(); } catch {} b.redrawAll(); } });
+  requestAnimationFrame(() => { for (const b of [cg, anaCg, guessCg, typeof hsCg !== 'undefined' && hsCg, typeof ofCg !== 'undefined' && ofCg]) if (b && b.state.dom.elements.wrap.offsetParent) { try { b.state.dom.bounds.clear(); } catch {} b.redrawAll(); } });
 }
 window.addEventListener('resize', resizeBoards);
 function parseTc(id) {
@@ -2041,6 +2042,252 @@ function drawRepertoire(color, rep, fam) {
 }
 TAB_HOOKS.repertoire = renderRepertoire;
 
+// ================================================================ Mis aperturas
+// Los errores que repites en tus primeras 12 jugadas, en un tablero donde puedes retroceder hasta el inicio,
+// resolver la posición y comparar tu jugada con la buena. Vuelven con repetición espaciada. Todo corre en el navegador.
+state.opfix ||= {};      // id del grupo -> { s, due, tries, ok } · { no: 1 } si el motor, con más tiempo, la da por buena
+let OF = null, ofCg = null, OF_GAMES = null, OF_BOOK = null;
+const ofName = (g) => (g.opening ? (OF_BOOK ? bookEs(OF_BOOK, g.opening.split(',')[0]) : g.opening) : 'Apertura');
+const OF_GO = 'go depth 16 movetime 1500', OF_CHECKS = new Map();
+const ofDue = (x) => { const s = state.opfix[x.id]; return !s || s.due <= Date.now(); };
+const ofNum = (ply) => `${Math.floor(ply / 2) + 1}${ply % 2 ? '...' : '.'}`;
+const ofTail = (sans, n = 4) => { const from = Math.max(0, sans.length - n); return (from ? '… ' : '') + sans.slice(from).map((s, k) => `${(from + k) % 2 === 0 || k === 0 ? ofNum(from + k) + ' ' : ''}${fig(esc(s))}`).join(' '); };
+async function renderOpfix() {
+  OF = null;
+  const el = $('#opfixBody');
+  el.innerHTML = '<h2>Mis aperturas</h2><div class="muted">Revisando tus partidas…</div>';
+  OF_GAMES = (await myGamesForMistakes()).filter((g) => !g.variant && !g.startFen);
+  await drawOpfix();
+}
+TAB_HOOKS.opfix = () => {
+  if (OF?.x && $('#ofBoard')) { ofDraw(); return resizeBoards(); }   // volver de «Ver partida» sin perder la sesión
+  state.opfixSeen = 1; save(); track('opfix_open'); return renderOpfix(); };
+async function drawOpfix() {
+  OF = null; $('#opfixBack').classList.remove('hidden');
+  const color = (state.lastSetup.opfixColor ||= 'b'), el = $('#opfixBody');
+  const games = (OF_GAMES || []).filter((g) => g.myColor === color), done = games.filter((g) => g.analysis?.evals);
+  const list = openingMistakes(done, color, 20).filter((x) => !state.opfix[x.id]?.no).slice(0, 12);
+  OF_BOOK ||= await loadBook().catch(() => null);
+  const name = (x) => ofName(x.items[0].game);
+  const due = list.filter(ofDue), learned = list.filter((x) => state.opfix[x.id]?.ok).length;
+  const times = (n) => `${n} ${n === 1 ? 'partida' : 'partidas'}`;
+  const row = (x, i) => {
+    const s = x.items[0], st = state.opfix[x.id];
+    const title = x.kind === 'idea' ? `Cuando te juegan ${fig(esc(s.path.at(-1)))}` : esc(name(x));
+    const sub = x.kind === 'idea' ? `La misma respuesta se te pasó en ${x.items.length} posiciones: ${esc([...new Set(x.items.map((y) => ofName(y.game)))].slice(0, 2).join(' y '))}` : `${ofTail(s.path)} · jugaste <b>${fig(esc(s.played))}</b>`;
+    return `<div class="cline"><div style="flex:1;min-width:0"><b>${title}</b><div class="muted small">${sub}</div>
+      <div class="repmeta">${times(x.n)} · ${x.pct}% de los puntos · te cuesta ${Math.round(x.loss)} puntos de probabilidad de ganar</div>${dueLabel(st)}</div>
+      <div class="cbtns"><button class="btn small" data-of="${i}">Practicar</button></div></div>`;
+  };
+  const rep = list.map((x, i) => [x, i]).filter(([x]) => x.n >= 2), one = list.map((x, i) => [x, i]).filter(([x]) => x.n < 2);
+  const pend = games.length - done.length;
+  el.innerHTML = `<h2 style="margin-bottom:2px">Mis aperturas</h2>
+    <p class="muted small" style="margin-top:0">Los errores de tus primeras 12 jugadas, sacados de tus partidas. Primero, los que más te cuestan.</p>
+    <div class="seg" id="ofColor"><button data-v="w">Blancas</button><button data-v="b">Negras</button></div>
+    ${list.length ? `<div class="pzstats" style="margin-top:12px"><div><b>${list.length}</b><span>posiciones</span></div><div><b>${due.length}</b><span>para practicar</span></div><div><b>${learned}</b><span>aprendidas</span></div></div>
+    ${due.length ? `<button class="btn primary big" id="ofGo">Practicar ${Math.min(due.length, 5)}</button>` : '<div class="empty">Nada pendiente por hoy. ¡Bien!</div>'}` : ''}
+    ${rep.length ? `<h3 style="margin:18px 0 2px">Errores que repites</h3><div class="clines">${rep.map(([x, i]) => row(x, i)).join('')}</div>` : ''}
+    ${one.length ? `<h3 style="margin:18px 0 2px">Una sola vez, pero graves</h3><div class="clines">${one.map(([x, i]) => row(x, i)).join('')}</div>` : ''}
+    ${!list.length ? `<div class="empty">${done.length ? `No encontramos errores de apertura en tus ${times(done.length)} con ${color === 'w' ? 'blancas' : 'negras'}. ¡Bien!` : `Aún no hay partidas analizadas con ${color === 'w' ? 'blancas' : 'negras'}.`}</div>` : ''}
+    ${!games.length ? '<button class="btn primary big" id="ofImport" style="margin-top:12px">Importar partidas</button>' : ''}
+    ${games.length ? `<p class="muted small">Sale de ${times(done.length)} con análisis.${pend ? ` Te quedan ${pend} sin analizar: puedes hacerlo en <button class="linkbtn" data-open="mistakes">Mis errores</button>.` : ''}</p>` : ''}`;
+  bindSeg($('#ofColor'), color, (v) => { state.lastSetup.opfixColor = v; save(); drawOpfix(); });
+  $('#ofGo') && ($('#ofGo').onclick = () => ofSession(due.slice(0, 5)));
+  $('#ofImport') && ($('#ofImport').onclick = openImport);
+  el.querySelectorAll('[data-of]').forEach((b) => (b.onclick = () => ofSession([list[+b.dataset.of]])));
+}
+// El análisis guardado puede ser rápido: antes de corregirte se revisan las dos jugadas con más tiempo.
+function ofCheck(x) {
+  const k = `${x.key}|${x.played}`;
+  if (!OF_CHECKS.has(k)) {
+    const work = (async () => {
+      const side = x.fen.split(' ')[1], eng = getAnaEngine();
+      const ev = (r, t) => ({ cpW: toWhiteCp(r.score, t), mate: r.score.mate != null ? (t === 'w' ? r.score.mate : -r.score.mate) : null, best: r.best });
+      const r0 = await eng.search(x.fen, OF_GO), c = new Chess(x.fen); c.move(x.played);
+      const e0 = ev(r0, side);
+      let e1, pv1 = [];
+      if (c.isGameOver()) e1 = { cpW: 0, mate: null, best: null };
+      else { const r1 = await eng.search(c.fen(), OF_GO); e1 = ev(r1, c.turn()); pv1 = r1.pv; }
+      const line = (start, uci, n) => { const t = new Chess(start), out = []; for (const u of uci.slice(0, n)) { try { out.push(t.move({ from: u.slice(0, 2), to: u.slice(2, 4), promotion: u[4] }).san); } catch { break; } } return out; };
+      const good = line(x.fen, r0.pv[0] === r0.best ? r0.pv : [r0.best], 5);
+      return { e0, e1, best: r0.best, good, bad: [x.played, ...line(c.fen(), pv1, 3)], loss: moveLoss(e0, e1, side) };
+    })();
+    work.catch(() => OF_CHECKS.delete(k));
+    OF_CHECKS.set(k, work);
+  }
+  return OF_CHECKS.get(k);
+}
+function ofSession(groups) {
+  // de cada grupo, hasta 3 posiciones distintas
+  const items = groups.flatMap((g) => { const xs = [...new Map(g.items.map((x) => [x.key, x])).values()].slice(0, 3); return xs.map((x, j) => ({ g, x, j, of: xs.length })); });
+  const el = $('#opfixBody');
+  $('#opfixBack').classList.add('hidden');
+  el.innerHTML = `<div class="of-top"><div class="seg" id="ofMode"><button data-v="try">Resolver</button><button data-v="bad">Tu jugada</button><button data-v="good">La buena</button></div><span class="muted small" id="ofInfo"></span></div>
+    <div class="of-grid"><div class="of-say" id="ofSay" aria-live="polite"></div>
+      <div class="of-main"><div class="boardbox small"><div id="ofBoard" class="board"></div></div>
+        <div class="movestrip of-strip" id="ofMoves" role="group" aria-label="Jugadas"></div>
+        <div class="of-nav"><button class="btn" id="ofFirst">Inicio</button><button class="btn" id="ofPrev">Atrás</button><button class="btn" id="ofNext">Adelante</button><button class="btn" id="ofBase">Posición</button></div></div>
+      <div class="of-side"><div class="pzbar" id="ofBar"></div><div class="of-com" id="ofCom"></div><div class="of-src" id="ofSrc"></div></div></div>`;
+  ofCg = Chessground($('#ofBoard'), { animation: { duration: 200 }, highlight: { lastMove: true, check: true }, drawable: { enabled: true },
+    movable: { free: false, showDests: P.dests, events: { after: ofUserMove } } });
+  OF = { items, k: -1, res: new Map(), okN: 0, seen: 0 };
+  $('#ofFirst').onclick = () => ofTo(-99); $('#ofBase').onclick = () => ofTo(0);
+  $('#ofPrev').onclick = () => ofTo(OF.step - 1); $('#ofNext').onclick = () => ofTo(OF.step + 1);
+  $('#ofMoves').onclick = (e) => { const b = e.target.closest('[data-s]'); if (b) ofTo(+b.dataset.s); };
+  $('#ofMode').onclick = (e) => { const b = e.target.closest('button'); if (b && OF?.x) ofMode(b.dataset.v); };
+  ofNextItem();
+}
+function ofNextItem() {
+  const S = OF; S.k++;
+  if (S.k >= S.items.length) return ofEnd();
+  const it = S.items[S.k], x = it.x;
+  Object.assign(S, { it, x, mode: 'try', step: 0, data: null, solved: false, failed: false, busy: false, msg: null });
+  $('#ofInfo').textContent = `${S.k + 1} / ${S.items.length}`;
+  const g = x.game;
+  $('#ofSrc').innerHTML = `<b>${esc(ofName(g))}</b><span class="muted small">${gWhen(g)} vs ${gOpp(g)} · ${resTxt(g)}${it.of > 1 ? ` · posición ${it.j + 1} de ${it.of} con la misma idea` : ''}</span>`;
+  ofDraw();
+  ofCheck(x).then((d) => {
+    if (OF !== S || S.x !== x) return;
+    S.data = d;
+    if (d.loss < 6 && !S.solved && !S.failed) {          // falsa alarma del análisis rápido: la jugada era buena
+      S.res.set(it.g, [...(S.res.get(it.g) || []), null]); ofRecord(it); return ofNextItem();
+    }
+    ofDraw();
+    const nx = S.items[S.k + 1]; if (nx) ofCheck(nx.x).catch(() => {});   // la siguiente queda lista
+  }).catch(() => { if (OF === S && S.x === x) { S.msg = ['No pude usar el motor', 'Revisa tu conexión y vuelve a intentarlo.']; ofDraw(); } });
+}
+// Comentario de la posición que está en el tablero: qué hizo la última jugada, material, qué está en peligro,
+// cómo va tu apertura y la evaluación cuando se conoce. Antes de resolver no muestra nada que delate la respuesta.
+function ofComment(c, prev, san, at, me) {
+  const S = OF, x = S.x, hide = S.mode === 'try' && !S.solved && S.step >= 0, out = [];
+  const who = (side) => (side === me ? 'Tú' : 'Tu rival');
+  if (prev && san) {
+    const d = describeMove(prev, san, at - 1);
+    if (d) out.push(`<b>${who(prev.split(' ')[1])}: ${ofNum(at - 1)} ${fig(esc(san))}.</b> ${d}`);
+  } else out.push('Posición inicial.');
+  const m = matFen(c.fen()), diff = (m.w - m.b) * (me === 'w' ? 1 : -1);
+  out.push(diff ? `Material: ${diff > 0 ? 'tienes' : 'tu rival tiene'} ${Math.abs(diff)} ${Math.abs(diff) === 1 ? 'punto' : 'puntos'} más.` : 'Material: igualado.');
+  if (!c.isGameOver()) {
+    const dm = dangers(c.fen(), me), sq = (p) => `${{ p: 'peón', n: 'caballo', b: 'alfil', r: 'torre', q: 'dama' }[p.type]} de ${p.sq}`;
+    if (dm.mine.length) out.push(`En peligro: ${dm.mine.slice(0, 3).map(sq).join(', ')}.`);
+    if (dm.theirs.length && !hide) out.push(`Del rival están expuestas: ${dm.theirs.slice(0, 3).map(sq).join(', ')}.`);   // antes de resolver sería la pista
+  }
+  if (at <= OPFIX_PLIES + 6) {
+    const g = openingGoals(c.fen(), me), dev = g.find((y) => y.id === 'develop'), king = g.find((y) => y.id === 'king');
+    const bits = [dev.done ? 'piezas menores desarrolladas' : `te falta sacar ${dev.left} ${dev.left === 1 ? 'pieza menor' : 'piezas menores'}`, king.done ? 'rey enrocado' : 'rey sin enrocar'];
+    out.push(`Tu apertura: ${bits.join(', ')}.`);
+  }
+  let ev = null;
+  if (S.step <= 0) ev = x.game.analysis?.evals?.[at];
+  else if (S.step === 1 && S.data) ev = S.mode === 'good' ? null : S.data.e1;
+  if (S.mode === 'good' && S.step === 0 && S.data) ev = S.data.e0;
+  if (ev && !(hide && S.step === 0)) out.push(evalWords(ev.cpW, ev.mate, me));
+  return `<b class="of-com-t">Comentario</b><ul>${out.map((y) => `<li>${y}</li>`).join('')}</ul>`;
+}
+const ofSeq = () => (OF.mode === 'try' || !OF.data ? [] : OF.data[OF.mode]);
+function ofTo(s) { if (!OF?.x) return; OF.step = Math.max(-OF.x.path.length, Math.min(ofSeq().length, s)); ofDraw(); }
+function ofMode(m) {
+  const S = OF;
+  if (m !== 'try' && !S.data) { toast('El motor está revisando la posición…'); return; }
+  if (m === 'good' && !S.solved) { S.failed = true; S.solved = true; ofScore(false); }   // ver la respuesta no cuenta como resuelto
+  S.mode = m; S.step = m === 'try' ? 0 : 1; S.msg = null; ofDraw();
+}
+function ofDraw() {
+  const S = OF, x = S.x, sans = [...x.path, ...ofSeq()], at = x.path.length + S.step;
+  const c = new Chess(); let last, prev = null;
+  for (let i = 0; i < at; i++) { prev = c.fen(); const m = c.move(sans[i]); last = [m.from, m.to]; }
+  const me = x.fen.split(' ')[1], mine = S.mode === 'try' && S.step === 0 && !S.busy && !S.solved;
+  ofCg.set({ fen: c.fen(), orientation: colorName(me), turnColor: colorName(c.turn()), lastMove: last, check: c.isCheck() ? colorName(c.turn()) : false,
+    movable: { color: mine ? colorName(me) : undefined, dests: mine ? dests(c) : new Map() } });
+  ofCg.setAutoShapes([]);
+  const strip = $('#ofMoves');
+  strip.innerHTML = sans.map((s, i) => { const st = i + 1 - x.path.length; return `<button data-s="${st}" class="${st === S.step ? 'cur' : ''}${st === 0 ? ' base' : ''}" ${st === S.step ? 'aria-current="step"' : ''}>${i % 2 === 0 ? ofNum(i) + ' ' : st === 1 ? ofNum(i) + ' ' : ''}${fig(esc(s))}</button>`; }).join('');
+  const cur = strip.querySelector('.cur'); strip.scrollLeft = cur ? cur.offsetLeft - strip.clientWidth / 2 + cur.offsetWidth / 2 : 0;
+  $('#ofFirst').disabled = $('#ofPrev').disabled = S.step <= -x.path.length;
+  $('#ofNext').disabled = S.step >= ofSeq().length; $('#ofBase').disabled = S.step === 0;
+  $$('#ofMode button').forEach((b) => b.classList.toggle('on', b.dataset.v === S.mode));
+  let h, t;
+  if (S.step < 0) { h = 'Cómo llegaste a la posición'; t = 'Avanza jugada a jugada, o toca «Posición» para volver al ejercicio.'; }
+  else if (S.mode === 'good') {
+    const d = S.data; h = `${S.msg ? S.msg + ' ' : ''}La buena era ${fig(d.good[0])}`;
+    t = `${describeMove(x.fen, d.good[0], x.path.length)} ${evalWords(d.e0.cpW, d.e0.mate, me)}`;
+  } else if (S.mode === 'bad') {
+    const d = S.data; h = `Jugaste ${fig(esc(x.played))}`;
+    // la explicación nombra la jugada buena: antes de resolver solo se muestra cómo queda la posición
+    const why = S.solved ? explainOne(x.fen, x.played, d.e0, d.e1, me, fig) : '';
+    t = `${why ? why + ' ' : ''}${evalWords(d.e1.cpW, d.e1.mate, me)}${d.bad.length > 1 ? ' Avanza para ver cómo te responden.' : ''}`;
+  } else if (S.busy) { h = 'Comprobando tu jugada…'; t = ''; }
+  else if (S.msg) [h, t] = S.msg;
+  else { h = me === 'w' ? 'Juegas con blancas' : 'Juegas con negras'; t = S.solved ? 'Ya resolviste esta posición.' : `En esta posición jugaste ${fig(esc(x.played))}. ¿Cuál era la buena?`; }
+  $('#ofSay').innerHTML = `<b>${h}</b><p>${t}</p>`;
+  $('#ofCom').innerHTML = ofComment(c, prev, sans[at - 1], at, me);
+  const end = S.k + 1 >= S.items.length;
+  $('#ofBar').innerHTML = S.solved
+    ? `<button class="btn primary" data-a="next">${end ? 'Terminar' : 'Siguiente'}</button><button class="btn" data-a="game">Ver partida</button>`
+    : '<button class="btn" data-a="hint">Pista</button><button class="btn" data-a="stop">Salir</button>';
+  $('#ofBar').onclick = (e) => { const a = e.target.closest('[data-a]')?.dataset.a; if (a === 'next') ofNextItem(); else if (a === 'stop') drawOpfix(); else if (a === 'hint') ofHint();
+    else if (a === 'game') { openAnalysis(x.game, 'opfix'); A.ply = x.ply; gotoPly(x.ply); } };
+}
+function ofHint() {
+  const S = OF; if (!S.data) { toast('El motor está revisando la posición…'); return; }
+  S.mode = 'try'; S.step = 0; S.failed = true; ofScore(false);
+  S.msg = ['Pista', 'Mueve la pieza marcada. Con pista no cuenta como resuelto.']; ofDraw();
+  ofCg.setAutoShapes([{ orig: S.data.best.slice(0, 2), brush: 'blue' }]);
+}
+async function ofUserMove(from, to) {
+  const S = OF, x = S?.x; if (!x || S.solved || S.busy) return;
+  const t = new Chess(x.fen); let m; try { m = t.move({ from, to, promotion: 'q' }); } catch { return ofDraw(); }
+  moveSound(m, t);
+  S.busy = true; $('#ofSay').innerHTML = '<b>Comprobando tu jugada…</b><p></p>';
+  ofCg.set({ movable: { color: undefined, dests: new Map() } });
+  let good = false, same = false;
+  try {
+    const d = await ofCheck(x), uci = m.from + m.to + (m.promotion || '');
+    same = uci === d.best;
+    good = same || t.isCheckmate() || (m.san !== x.played && await mistAltOk(x.fen, uci, d.best));
+    S.data = d;
+  } catch { if (OF === S && S.x === x) { S.busy = false; S.msg = ['No pude comprobar tu jugada', 'Inténtalo de nuevo.']; ofDraw(); } return; }
+  if (OF !== S || S.x !== x) return;
+  S.busy = false;
+  if (good) {
+    beep(660, 0.12, 'sine', 0.18); vibrate([20, 30, 20]);
+    S.solved = true; ofScore(!S.failed); S.mode = 'good'; S.step = 1;
+    S.msg = same ? '¡Correcto!' : `${fig(m.san)} también sirve.`;
+  } else {
+    beep(180, 0.12, 'square', 0.12); vibrate(60);
+    S.failed = true; ofScore(false);
+    S.msg = [m.san === x.played ? `${fig(m.san)} es la que jugaste` : `${fig(m.san)} no es`, 'Intenta otra vez, o toca «La buena» para verla.'];
+  }
+  ofDraw();
+}
+// guarda el primer resultado de cada posición; el grupo se da por aprendido si todas salieron a la primera
+function ofScore(ok) {
+  const S = OF, it = S.it; if (it.scored) return;
+  it.scored = true; S.seen++; if (ok) S.okN++;
+  S.res.set(it.g, [...(S.res.get(it.g) || []), ok]); ofRecord(it);
+  window.dispatchEvent(new CustomEvent('jaque:mistake', { detail: { ok } }));
+}
+function ofRecord(it) {
+  const r = OF.res.get(it.g); if (r.length < it.of) return;
+  const real = r.filter((v) => v !== null), old = state.opfix[it.g.id] || {};
+  if (!real.length) state.opfix[it.g.id] = { no: 1, due: 9e15 };
+  else if (real.every(Boolean)) { const n = (old.s || 0) + 1; state.opfix[it.g.id] = { s: n, ok: true, tries: (old.tries || 0) + 1, due: Date.now() + SRS_DAYS[Math.min(n, SRS_DAYS.length) - 1] * DAY }; }
+  else state.opfix[it.g.id] = { s: 0, ok: false, tries: (old.tries || 0) + 1, due: Date.now() };
+  save();
+}
+function ofEnd() {
+  const S = OF; OF = null; $('#opfixBack').classList.remove('hidden');
+  track('opfix_session', { n: S.seen, ok: S.okN });
+  $('#opfixBody').innerHTML = `<h2>Mis aperturas</h2><div class="pzmsg good">${S.seen ? `Listo: ${S.okN} de ${S.seen} a la primera.` : 'El motor revisó estas jugadas con más tiempo y eran buenas: las sacamos de tu lista.'}</div>
+    ${S.seen ? `<p class="muted small center">${S.okN === S.seen ? 'Volverán en unos días para que no se te olviden.' : 'Las que fallaste quedan pendientes para hoy.'}</p>` : ''}
+    <div class="pzbar"><button class="btn primary" id="ofBack">Volver</button></div>`;
+  $('#ofBack').onclick = drawOpfix;
+}
+document.addEventListener('keydown', (e) => {
+  if (!OF?.x || !$('#tab-opfix').classList.contains('active') || !$('#home').classList.contains('active') || /INPUT|TEXTAREA/.test(e.target.tagName)) return;
+  if (e.key === 'ArrowLeft') ofTo(OF.step - 1); else if (e.key === 'ArrowRight') ofTo(OF.step + 1);
+});
+
 // ================================================================ Analizar una partida (tablero libre o PGN)
 let AS = null;
 function asSync() {
@@ -2130,6 +2377,8 @@ TAB_HOOKS.train = async () => {
   const now = Date.now();
   const mist = mistakesFrom(state.games.filter((g) => g.analysis && !g.variant)).filter((x) => { const st = state.mist?.[x.key]; return !st || !st.ok || (st.due && st.due <= now); }).length;
   set('hubMistakes', mist ? `${mist} por repasar` : '', mist);
+  const ofN = Object.values(state.opfix || {}).filter((x) => !x.no && x.due <= now).length;
+  set('hubOpfix', state.opfixSeen ? (ofN ? `${ofN} por repasar` : '') : 'Nuevo', !state.opfixSeen || ofN);
   let repDue = 0, repN = 0;
   for (const c of ['w', 'b']) { const r = state.rep[c]; if (!r) continue; repN += r.lines.length; const cid = 'rep-' + c; repDue += r.lines.filter((_, i) => { const s = lineState(cid, i); return s && s.due <= now; }).length; }
   set('hubRep', repDue ? `${repDue} por repasar` : repN ? `${repN} líneas` : '', repDue);
@@ -4854,6 +5103,7 @@ $('#anaBack').onclick = () => {
   else if (A && A.from === 'famous') { show('home'); goTab('masters'); }
   else if (A && A.from === 'profile') { show('home'); goTab('user'); }
   else if (A && A.from === 'mistakes') { show('home'); goTab('mistakes'); }
+  else if (A && A.from === 'opfix') { show('home'); goTab('opfix'); }
   else if (A && A.from === 'analyze') { show('home'); goTab('analyze'); }
   else if (A && A.from === 'studies') { show('home'); goTab('studies'); }
   else if (A && A.from === 'story') { show('home'); goTab('story'); }
