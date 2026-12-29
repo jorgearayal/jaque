@@ -8,7 +8,7 @@ const $ = (s) => document.querySelector(s);
 const aqui = (r) => new URL(r, import.meta.url).href;
 configurePdf({ workerSrc: aqui('../vendor/libros/pdf.worker.min.mjs'), assets: aqui('../vendor/libros/') });
 const PIEZA = { k: ['king', 'rey'], q: ['queen', 'dama'], r: ['rook', 'torre'], b: ['bishop', 'alfil'], n: ['knight', 'caballo'], p: ['pawn', 'peón'] };
-const chico = matchMedia('(max-width: 819px)');
+const chico = matchMedia('(max-width: 699px)');
 const el = (t, clase, texto) => { const e = document.createElement(t); if (clase) e.className = clase; if (texto != null) e.textContent = texto; return e; };
 let X = null;
 
@@ -109,6 +109,7 @@ function armarPantalla() {
 
 async function abrir(archivo, guardado) {
   $('#lbErr').textContent = '';
+  if (typeof OffscreenCanvas === 'undefined') { $('#lbErr').textContent = 'Tu navegador es muy antiguo para leer diagramas. En iPad y iPhone se necesita iOS 16.4 o posterior.'; return; }
   const mio = ++carga; let doc, id;
   X.toast('Abriendo el libro…');
   try { [doc, id] = await Promise.all([openPdf(archivo), guardado?.id ?? idDe(archivo)]); }
@@ -395,6 +396,31 @@ function pintarGuardadas() {
 }
 
 /* ---------------------------------------------------------------- eventos */
+// Zoom con dos dedos: mientras dura se estira lo dibujado; al soltar se redibuja nítido, con el mismo punto bajo los dedos
+function pellizco() {
+  const L = $('#lbLector'), H = $('#lbHojas'); let z = null;
+  const dist = (t) => Math.hypot(t[0].clientX - t[1].clientX, t[0].clientY - t[1].clientY);
+  L.addEventListener('touchstart', (e) => {
+    if (e.touches.length !== 2 || !libro) return;
+    const r = L.getBoundingClientRect(), x = (e.touches[0].clientX + e.touches[1].clientX) / 2 - r.left, y = (e.touches[0].clientY + e.touches[1].clientY) / 2 - r.top;
+    // el punto se recuerda como fracción de su hoja: los márgenes entre hojas no crecen con el zoom
+    const h = hojas.find((q) => q && q.e.offsetTop + q.e.offsetHeight + 12 > y + L.scrollTop) ?? hojas[libro.total];
+    z = { d: dist(e.touches), k: 1, x, y, h, fx: (x + L.scrollLeft - h.e.offsetLeft) / h.e.offsetWidth, fy: (y + L.scrollTop - h.e.offsetTop) / h.e.offsetHeight };
+    H.style.transformOrigin = `${x + L.scrollLeft}px ${y + L.scrollTop}px`;
+  }, { passive: true });
+  L.addEventListener('touchmove', (e) => {
+    if (!z || e.touches.length !== 2) return;
+    e.preventDefault(); z.k = Math.max(0.5 / zoom, Math.min(3 / zoom, dist(e.touches) / z.d)); H.style.transform = `scale(${z.k})`;
+  }, { passive: false });
+  const fin = () => {
+    if (!z) return; const q = z; z = null; H.style.transform = '';
+    if (!libro || Math.abs(q.k - 1) < 0.03) return;
+    zoom *= q.k; if (Math.abs(zoom - 1) < 0.06) zoom = 1;
+    medir(); L.scrollTop = q.h.e.offsetTop + q.fy * q.h.e.offsetHeight - q.y; L.scrollLeft = q.h.e.offsetLeft + q.fx * q.h.e.offsetWidth - q.x;
+    for (const h of hojas) if (h?.cerca) dibujar(h);
+  };
+  L.addEventListener('touchend', fin); L.addEventListener('touchcancel', fin);
+}
 function enlazar() {
   cg = X.Chessground($('#lbBoard'), { animation: { duration: 180 }, highlight: { lastMove: true, check: true }, drawable: { enabled: true }, movable: { free: false, events: { after: alMover } } });
   $('#lbVolver').onclick = cerrar;
@@ -402,6 +428,7 @@ function enlazar() {
   $('#lbPag').onchange = () => { irA(+$('#lbPag').value); $('#lbPag').value = actual; $('#lbPag').blur(); };
   const acercar = (k) => { zoom = Math.max(0.5, Math.min(3, zoom * k)); remedir(); };
   $('#lbMas').onclick = () => acercar(1.2); $('#lbMenos').onclick = () => acercar(1 / 1.2);
+  pellizco();
   let gp, tm;
   $('#lbLector').addEventListener('scroll', () => {
     if (!libro || !hojas.length) return;
