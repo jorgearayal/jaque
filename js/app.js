@@ -1691,7 +1691,7 @@ function pzPlay(uci) {
   return m;
 }
 // cada pantalla con tablero de problemas usa los mismos id (#pzBoard, #pzMsg…): al abrir una, se vacían las demás
-const PZ_HOSTS = ['#puzzlesBody', '#mistakesBody', '#coursesBody', '#sessBody', '#calcBody', '#lessonsBody'];
+const PZ_HOSTS = ['#puzzlesBody', '#mistakesBody', '#coursesBody', '#sessBody', '#calcBody', '#lessonsBody', '#libposBody'];
 function pzClaim(host) {
   for (const h of PZ_HOSTS) { const el = $(h); if (h !== host && el && el.querySelector('#pzBoard')) el.innerHTML = ''; }
   pzCg = null;
@@ -6662,6 +6662,8 @@ setTrainSeg(state.lastSetup.trainSeg);
     const set = (id, txt, hot) => { const el = $('#' + id); if (el) { el.textContent = txt; el.classList.toggle('hot', !!hot); } };
     set('hubCalc', state.calc.storm ? `Récord ${state.calc.storm}` : '');
     set('hubStory', state.storySeen ? '' : 'Nuevo', !state.storySeen);
+    set('hubBooks', state.booksSeen ? '' : 'Nuevo', !state.booksSeen);
+    const bn = bookChaps().length, bd = bookDue().length; $('#hubLibposRow').classList.toggle('hidden', !bn); set('hubLibpos', bd ? `${bd} por repasar` : '', bd);
     set('hubStudies', STUDIES.length ? `${STUDIES.length} ${STUDIES.length === 1 ? 'estudio' : 'estudios'}` : '');
     loadLessons().then((L) => { const n = L.lessons.filter((l) => state.lessons[l.id]?.done).length; set('hubLessons', `${n} de ${L.lessons.length}`); }).catch(() => {});
   };
@@ -7172,6 +7174,126 @@ function stPgnSheet(study) {
       openStudy(s); stDirty(true);
     };
   });
+}
+// ================================================================ Mis libros
+// El lector (PDF, diagramas y tablero) está en js/libros.js y se descarga solo al entrar. Las posiciones que guardas
+// son capítulos de un estudio «Libro: …», así que se sincronizan con la cuenta como cualquier estudio.
+// Campos extra del capítulo: bk (huella del PDF), pg (página), best (jugada del motor), srs { s, due }.
+const bookChaps = () => STUDIES.flatMap((s) => s.chapters.filter((c) => c.bk && c.fen).map((c) => ({ s, c, bk: c.bk, pg: c.pg, fen: c.fen })));
+const bookDue = () => { const now = Date.now(); return bookChaps().filter(({ c }) => !c.srs || c.srs.due <= now); };
+function bookTouch(s) { s.upd = Date.now(); saveStudiesLocal(); return stPush(s); }
+async function bookSave({ bk, titulo, pg, fen, best }) {
+  await syncStudies();   // si se agregó algo desde otro dispositivo, no pisarlo
+  let s = STUDIES.find((x) => x.chapters.length < 64 && x.chapters.some((c) => c.bk === bk));
+  if (!s) {
+    if (STUDIES.length >= 100) { toast('Llegaste al máximo de 100 estudios. Elimina alguno para guardar este libro.', 4000); return false; }
+    s = { id: newId(), title: `Libro: ${titulo}`.slice(0, 80), chapters: [], pub: false, upd: Date.now() }; STUDIES.unshift(s);
+  }
+  const n = bookChaps().filter((x) => x.bk === bk && x.pg === pg).length;
+  s.chapters.push({ ...newChapter(`Página ${pg}${n ? ` · ${n + 1}` : ''}`, fen), bk, pg, ...(best ? { best } : {}) });
+  track('book_save'); bookTouch(s);
+  return true;
+}
+async function bookDelete(p) {
+  await syncStudies();
+  const s = STUDIES.find((x) => x.id === p.s.id), i = s ? s.chapters.findIndex((c) => c.bk === p.bk && c.pg === p.pg && c.fen === p.fen) : -1;
+  if (i < 0) return;
+  s.chapters.splice(i, 1);
+  if (s.chapters.length) return void bookTouch(s);
+  STUDIES = STUDIES.filter((x) => x !== s); saveStudiesLocal();
+  if (loggedIn() && s.cl) rpc('delete_study', { p_id: s.id }).catch(() => {});
+}
+async function bookRename(bk, name) {
+  await syncStudies();
+  for (const s of STUDIES) if (s.title.startsWith('Libro: ') && s.chapters.some((c) => c.bk === bk)) { s.title = `Libro: ${name}`.slice(0, 80); bookTouch(s); }
+}
+let LIBROS = null;
+async function renderBooks() {
+  if (!state.booksSeen) { state.booksSeen = 1; save(); }
+  try {
+    if (!$('#librosCss')) document.head.insertAdjacentHTML('beforeend', '<link rel="stylesheet" id="librosCss" href="libros.css">');
+    if (!LIBROS) $('#booksBody').innerHTML = '<h2>Mis libros</h2><div class="muted">Cargando el lector…</div>';
+    LIBROS ||= await import('./libros.js');
+  } catch { $('#booksBody').innerHTML = '<h2>Mis libros</h2><div class="empty">No pudimos cargar el lector. Revisa tu conexión y vuelve a entrar.</div>'; return; }
+  const ctx = { Chessground, ico, esc, fig, toast, show, dests, moveSound, winPct, track, motor: getAnaEngine,
+    guardadas: bookChaps, guardar: bookSave, borrar: bookDelete, renombrar: bookRename, volver: () => { show('home'); goTab('books'); } };
+  await LIBROS.abrirLista(ctx);
+  syncStudies().then(() => { if ($('#tab-books').classList.contains('active') && $('#home').classList.contains('active')) LIBROS.abrirLista(ctx); });
+}
+TAB_HOOKS.books = renderBooks;
+
+// ---- repaso de las posiciones guardadas (Entrenar): buscas la jugada y Stockfish la comprueba
+async function renderLibpos() {
+  PZ = null; drawLibpos();
+  await syncStudies();
+  if ($('#tab-libpos').classList.contains('active') && !$('#libposBody #pzBoard')) drawLibpos();
+}
+TAB_HOOKS.libpos = renderLibpos;
+function drawLibpos() {
+  PZ = null; $('#libposBack').classList.remove('hidden');
+  const all = bookChaps(), due = bookDue(), by = new Map();
+  for (const x of all) (by.get(x.s) || by.set(x.s, []).get(x.s)).push(x);
+  $('#libposBody').innerHTML = `<h2 style="margin-bottom:2px">Posiciones de tus libros</h2>
+    <p class="muted small" style="margin-top:0">Los diagramas que guardaste en Mis libros. Encuentra la mejor jugada; vuelven cada vez más espaciados.</p>
+    ${all.length ? `<div class="pzstats"><div><b>${due.length}</b><span>para repasar</span></div><div><b>${all.filter(({ c }) => c.srs?.s).length}</b><span>aprendidas</span></div><div><b>${all.length}</b><span>en total</span></div></div>
+    ${due.length ? `<button class="btn primary big" id="lpGo">Repasar ${Math.min(due.length, 10)}</button>` : '<div class="empty">Nada pendiente por hoy. ¡Bien!</div>'}
+    <div class="clines" style="margin-top:16px">${[...by].map(([s, xs], i) => { const d = xs.filter((x) => due.some((y) => y.c === x.c)).length;
+      return `<div class="cline"><div style="flex:1;min-width:0"><b>${esc(s.title.replace(/^Libro: /, ''))}</b><div class="muted small">${xs.length} ${xs.length === 1 ? 'posición' : 'posiciones'}${d ? ` · ${d} por repasar` : ''}</div></div><div class="cbtns"><button class="btn small" data-lp="${i}">Practicar</button></div></div>`; }).join('')}</div>`
+    : '<div class="empty">Aún no guardas posiciones.</div><button class="btn primary big" data-open="books">Abrir un libro</button>'}`;
+  const mix = (xs) => xs.map((x) => [Math.random(), x]).sort((a, b) => a[0] - b[0]).map((x) => x[1]);
+  $('#lpGo') && ($('#lpGo').onclick = () => libposSession(mix(due).slice(0, 10)));
+  const groups = [...by.values()];
+  $$('#libposBody [data-lp]').forEach((b) => (b.onclick = () => { const xs = groups[+b.dataset.lp], d = xs.filter((x) => due.some((y) => y.c === x.c)); libposSession(mix(d.length ? d : xs).slice(0, 10)); }));
+}
+function libposSession(items) {
+  let i = 0, okN = 0;
+  $('#libposBack').classList.add('hidden');
+  pzClaim('#libposBody');
+  $('#libposBody').innerHTML = `<div class="row between"><h2 style="margin:0">Posiciones de tus libros</h2><span class="muted small" id="pzInfo"></span></div>
+    <div class="pzmsg" id="pzMsg"></div>
+    <div class="boardbox small"><div id="pzBoard" class="board"></div></div>
+    <div class="muted small center" id="pzSrc" style="margin-top:6px"></div>
+    <div class="pzbar" id="pzBar"></div>`;
+  const stop = () => drawLibpos();
+  const next = async () => {
+    if (i >= items.length) {
+      track('book_session', { n: items.length, ok: okN });
+      $('#pzMsg').innerHTML = `Listo: ${okN} de ${items.length} a la primera.`; $('#pzMsg').className = 'pzmsg good';
+      $('#pzBar').innerHTML = '<button class="btn primary" id="lpBack">Volver</button>'; $('#lpBack').onclick = stop; return;
+    }
+    const x = items[i++], c = x.c, k = i;
+    PZ = null; $('#pzInfo').textContent = `${i} / ${items.length}`;
+    $('#pzSrc').textContent = `${x.s.title.replace(/^Libro: /, '')} · página ${x.pg}`;
+    const side = new Chess(c.fen).turn();
+    pzBoard().set({ fen: c.fen, orientation: colorName(side), turnColor: colorName(side), lastMove: undefined, check: false, movable: { color: undefined, dests: new Map() }, drawable: { autoShapes: [] } });
+    $('#pzBar').innerHTML = '<button class="btn" id="lpStop">Terminar</button>'; $('#lpStop').onclick = stop;
+    const vivo = () => i === k && $('#libposBody #pzBoard') && !PZ;
+    if (!c.best) {
+      pzMsg('<span class="muted">Preparando la posición…</span>');
+      try { c.best = (await getAnaEngine().search(c.fen, 'go depth 18 movetime 2500')).best; }
+      catch { if (vivo()) pzMsg('No pudimos usar el motor. Revisa tu conexión y vuelve a entrar.', 'bad'); return; }
+      if (!vivo()) return;
+    }
+    if (!c.best) return next();   // sin jugadas legales: no hay nada que buscar
+    startPuzzle({ id: 'libro', key: 'libro|' + c.fen, fen: c.fen, moves: [c.best], mist: true }, (ok) => {
+      if (ok) okN++;
+      const n = ok ? (c.srs?.s || 0) + 1 : 0;
+      c.srs = { s: n, due: ok ? Date.now() + SRS_DAYS[Math.min(n, SRS_DAYS.length) - 1] * DAY : Date.now() };
+      const s = STUDIES.find((y) => y.id === x.s.id), o = s?.chapters.find((y) => y.bk === c.bk && y.pg === c.pg && y.fen === c.fen);
+      if (o) { o.srs = c.srs; o.best = c.best; bookTouch(s); }
+    });
+    PZ.renderBar = () => {
+      $('#pzBar').innerHTML = PZ.done ? `<button class="btn primary" id="lpNext">${i >= items.length ? 'Terminar' : 'Siguiente'}</button><button class="btn" id="lpSt">Abrir en Mis estudios</button>`
+        : '<button class="btn" id="pzHint">Pista</button><button class="btn" id="pzSol">Ver solución</button><button class="btn" id="lpStop">Salir</button>';
+      $('#lpNext') && ($('#lpNext').onclick = next);
+      $('#lpSt') && ($('#lpSt').onclick = () => { const s = STUDIES.find((y) => y.id === x.s.id); if (!s) return; ST = null; $('#studiesBody').innerHTML = ''; goTab('studies'); openStudy(s); const ci = s.chapters.findIndex((y) => y.fen === c.fen); if (ci > 0) { ST.ci = ci; ST.path = []; stDraw(); } });
+      $('#pzHint') && ($('#pzHint').onclick = pzHint);
+      $('#pzSol') && ($('#pzSol').onclick = pzShowSolution);
+      $('#lpStop') && ($('#lpStop').onclick = stop);
+    };
+    PZ.renderBar();
+  };
+  next();
 }
 // ---- PGN con variantes y comentarios
 const PGN_COL = { G: 'green', R: 'red', Y: 'yellow', B: 'blue' }, COL_PGN = { green: 'G', red: 'R', yellow: 'Y', blue: 'B' };

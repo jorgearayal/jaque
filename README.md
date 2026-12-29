@@ -16,6 +16,7 @@ Ajedrez para el celular (PWA instalable, sin servidor propio).
 - **Cálculo**: problemas contra el reloj (3 minutos) y problemas a ciegas (memorizas la posición y resuelves sin ver las piezas).
 - **Lecciones**: estructuras de peones, planes típicos y finales teóricos (cuadrado, oposición, Lucena, Philidor), con ejercicios verificados con Stockfish (`vendor/lessons.json`).
 - **Mis estudios**: capítulos con variantes, comentarios y flechas; importar y exportar PGN (compatible con Lichess), guardado en la cuenta y link para compartir en modo lectura.
+- **Mis libros**: abre un PDF de ajedrez, marca sus diagramas y arma en un tablero con Stockfish el que pinches; corrige lecturas y guarda posiciones, que quedan en Mis estudios y se repasan en Entrenar (`js/libros.js`, `js/libros-worker.js`, `vendor/libros`; el PDF nunca se sube).
 - **Cursos de aperturas y práctica**: aprende líneas y practícalas contra el bot desde la propia app.
 - **Reloj**: bala (1+0, 1+1, 2+1), blitz (3+0, 3+2, 5+0, 5+3), rápidas (10+0, 10+5, 15+10, 30+0), sin reloj y correspondencia (1, 3 o 7 días por jugada).
 - **Análisis post-partida**: evaluación por jugada, gráfico, barra de evaluación, imprecisiones/errores/errores graves, mejor jugada sugerida y precisión de cada jugador.
@@ -28,6 +29,7 @@ Sin cuenta, todo queda en el teléfono. Configuración de la nube: ver `supabase
 ## Créditos y licencias
 - Stockfish 19 vía [stockfish.js](https://github.com/nmrugg/stockfish.js) — GPLv3
 - [chessground](https://github.com/lichess-org/chessground) (lichess) — GPLv3; piezas cburnett — CC BY-SA 3.0
+- [Fenshot](https://github.com/scoriiu/fenshot) y `@kibitzo/chess-book-reader` — MIT (lectura de diagramas); [PDF.js](https://github.com/mozilla/pdf.js) — Apache-2.0. Detalle en `vendor/libros/LICENCIAS.txt`
 - [chess.js](https://github.com/jhlywa/chess.js) — BSD-2
 - [Lucide](https://lucide.dev) — ISC (íconos)
 - [chessops](https://github.com/niklasf/chessops) — GPLv3 (variantes: Chess960, Rey de la colina, Tres jaques)

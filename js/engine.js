@@ -70,7 +70,7 @@ export class Engine {
         const depth = +(l.match(/ depth (\d+)/) || [0, 0])[1];
         const pv = l.split(' pv ')[1].trim().split(' ');
         lines[mpv] = { depth, score: mate ? { mate: +mate[1] } : { cp: +(cp ? cp[1] : 0) }, pv };
-        if (mpv === 1 && onInfo) onInfo(lines[1]);
+        if (onInfo && lines[1]) onInfo(lines[1], lines);   // todas las líneas, para quien las muestre en vivo
       });
       this.send(goCmd);
       const bm = await done;

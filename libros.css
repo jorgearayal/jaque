@@ -1,0 +1,69 @@
+/* Mis libros: se carga con js/libros.js */
+#lbArchivo { position: absolute; width: 1px; height: 1px; opacity: 0; }
+.lb-soltar { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px; min-height: 160px; padding: 20px; text-align: center; border: 2px dashed var(--field-line); border-radius: 14px; background: var(--surface); cursor: pointer; }
+.lb-soltar:hover, .lb-soltar.encima, #lbArchivo:focus-visible + .lb-soltar { border-color: var(--accent); }
+.lb-soltar .btn { display: inline-flex; align-items: center; pointer-events: none; }
+.lb-fila { display: flex; align-items: center; gap: 8px; border-bottom: 1px solid var(--line); }
+.lb-fila .ccard { flex: 1; min-width: 0; border-bottom: 0 !important; overflow-wrap: anywhere; }
+#book { overflow: hidden; }
+.lb-cab { gap: 8px; }
+.lb-titulo { flex: 1; min-width: 0; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.lb-nav { display: flex; align-items: center; gap: 2px; }
+.lb-i { min-width: 44px; padding: 0 !important; display: inline-flex; align-items: center; justify-content: center; font-size: 20px; }
+.lb-i .ic { width: 20px; height: 20px; }
+#lbPag { width: 54px; min-height: 44px; padding: 4px; text-align: center; font-size: 16px; }
+#lbTotal { white-space: nowrap; }
+.lb-main { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(0, 1fr) clamp(340px, 38vw, 520px); }
+#lbLector { overflow: auto; background: #0f0d15; position: relative; overscroll-behavior: contain; outline-offset: -3px; }
+#lbHojas { display: flex; flex-direction: column; align-items: center; gap: 12px; padding: 12px; width: max-content; min-width: 100%; }
+.lb-hoja { position: relative; flex: none; background: #fff; cursor: crosshair; }
+.lb-hoja canvas { position: absolute; inset: 0; width: 100%; height: 100%; }
+.lb-diag { position: absolute; padding: 0; background: transparent; border: 3px solid rgb(226 104 32 / .55); border-radius: 4px; cursor: pointer; }
+.lb-diag:hover { background: rgb(242 148 92 / .16); border-color: #e26820; }
+.lb-diag.sel { border: 5px solid #e26820; }
+.lb-diag.mal { border-style: dashed; }
+.lb-gira { position: absolute; width: 44px; height: 44px; margin: -22px; border-radius: 50%; border: 5px solid rgb(24 20 30 / .25); border-top-color: #e26820; animation: lbg .8s linear infinite; pointer-events: none; }
+@keyframes lbg { to { transform: rotate(1turn); } }
+#lbPanel { overflow: auto; border-left: 1px solid var(--line); padding: 10px 16px 24px; background: var(--bg); }
+.lb-origen { display: flex; align-items: center; gap: 8px; min-height: 48px; }
+.lb-origen b { flex: 1; font-size: 20px; font-stretch: 78%; font-weight: 750; }
+.lb-aviso { margin: 4px 0 10px; padding: 10px 12px; border-radius: 10px; background: #4b2c1b; color: #ffd9c0; font-size: 14px; }
+.lb-mesa { display: grid; grid-template-columns: 12px minmax(0, 1fr); gap: 8px; margin: 0 auto; max-width: max(260px, min(100%, calc(100dvh - 390px))); }
+.lb-barra { background: #3a3243; border-radius: 4px; overflow: hidden; display: flex; flex-direction: column; justify-content: flex-end; }
+.lb-barra.g { justify-content: flex-start; } .lb-barra.no { visibility: hidden; }
+.lb-barra i { display: block; height: 50%; background: #f4eff8; transition: height .3s; }
+.lb-tablero { position: relative; aspect-ratio: 1; }
+#lbBoard { width: 100%; height: 100%; }
+.lb-mandos { display: flex; align-items: center; justify-content: center; flex-wrap: wrap; gap: 0 2px; margin: 4px 0; }
+.lb-mandos .btn:disabled { opacity: .35; }
+.lb-jugadas { max-height: 110px; overflow: auto; line-height: 1.9; }
+.lb-jugadas button { background: none; border: 0; color: inherit; font: inherit; min-height: 32px; padding: 0 5px; border-radius: 6px; cursor: pointer; }
+.lb-jugadas .ya { background: var(--accent); color: var(--accent-ink); }
+#lbEval { border-top: 1px solid var(--line); padding-top: 4px; }
+.lb-nota { display: flex; align-items: center; gap: 10px; }
+.lb-nota b { font-size: 25px; font-stretch: 80%; min-width: 64px; font-variant-numeric: tabular-nums; } .lb-nota span { flex: 1; }
+#lbLineas { min-height: 102px; }
+.lb-lin { display: flex; gap: 10px; width: 100%; min-height: 34px; align-items: center; background: none; border: 0; color: var(--text); font: inherit; font-size: 14px; text-align: left; padding: 0; cursor: pointer; }
+.lb-lin b { flex: 0 0 48px; font-variant-numeric: tabular-nums; } .lb-lin span { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: var(--muted); }
+.lb-lin:hover span { color: var(--text); }
+#lbPanel .btn.big { margin-top: 10px; }
+#lbEditor { background: var(--surface); border-radius: 12px; padding: 12px; margin: 10px 0; }
+#lbRecorte { display: block; width: 100%; max-width: 230px; margin: 0 auto; border-radius: 6px; }
+.lb-paleta { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 4px; margin-bottom: 10px; }
+.lb-paleta button { min-height: 44px; border: 0; border-radius: 8px; background: #9c8fa8; padding: 0; display: grid; place-items: center; cursor: pointer; color: #1c1626; }
+.lb-paleta .on { background: var(--accent); }
+.lb-paleta .cg-wrap { width: 36px; height: 36px; pointer-events: none; }
+.lb-paleta .cg-wrap piece { position: static; display: block; width: 36px; height: 36px; background-size: cover; }
+#lbGuardadas h3 { margin: 18px 0 0; }
+.lb-g { flex: 1; display: flex; justify-content: space-between; align-items: center; min-height: 48px; background: none; border: 0; color: inherit; font: inherit; cursor: pointer; padding: 0; }
+#lbCerrar { display: none; }
+@media (max-width: 1100px) { .lb-titulo { visibility: hidden; } }
+@media (max-width: 819px) {
+  .lb-main { grid-template-columns: minmax(0, 1fr); }
+  .lb-zoom { display: none; } .lb-titulo { display: none; } .lb-cab { justify-content: space-between; }
+  #lbPanel { position: fixed; inset: auto 0 0; max-height: 92%; border: 0; border-top: 3px solid var(--accent); border-radius: 16px 16px 0 0; z-index: 20; transform: translateY(105%); visibility: hidden; transition: transform .22s, visibility .22s; padding-bottom: calc(24px + var(--safe-b)); }
+  #lbPanel.ver { transform: none; visibility: visible; }
+  #lbCerrar { display: inline-flex; }
+  .lb-mesa { max-width: min(100%, 54dvh); }
+}
+@media (prefers-reduced-motion: reduce) { .lb-gira { animation-duration: 3s; } #lbPanel, .lb-barra i { transition: none; } }
