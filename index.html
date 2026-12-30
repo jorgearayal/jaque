@@ -193,6 +193,7 @@
       <div class="trainlist hidden" id="studyHub">
         <p class="muted small" style="margin:2px 0 4px">Aprende a tu ritmo, sin rating ni reloj.</p>
         <div class="list-title">Aprender</div>
+        <button class="trow" data-open="relato" data-ic="book"><span class="tbody"><span class="tt">El relato de tus partidas</span><span class="tsub">Qué buscabas en las jugadas que más te costaron, y qué causas se repiten</span></span><span class="ts hot" id="hubRelato">Nuevo</span></button>
         <button class="trow" data-open="story" data-ic="book"><span class="tbody"><span class="tt">Partidas como historia</span><span class="tsub">Capítulos, planes y adivina la jugada, en partidas de maestros o tuyas</span></span><span class="ts hot" id="hubStory">Nuevo</span></button>
         <button class="trow" data-open="books" data-ic="library"><span class="tbody"><span class="tt">Mis libros</span><span class="tsub">Abre un PDF, pincha un diagrama y juégalo en el tablero</span></span><span class="ts hot" id="hubBooks">Nuevo</span></button>
         <button class="trow" data-open="lessons" data-ic="library"><span class="tbody"><span class="tt">Lecciones</span><span class="tsub">Estructuras, planes y finales teóricos</span></span><span class="ts" id="hubLessons"></span></button>
@@ -214,6 +215,7 @@
     <div class="tab" id="tab-calc" data-parent="train"><button class="btn ghost small back" data-open="trainhub">‹ Entrenar</button><div id="calcBody"></div></div>
     <div class="tab" id="tab-lessons" data-parent="train"><button class="btn ghost small back" data-open="study" id="lessonsBack">‹ Estudiar</button><div id="lessonsBody"></div></div>
     <div class="tab" id="tab-story" data-parent="train"><button class="btn ghost small back" data-open="study" id="storyBack">‹ Estudiar</button><div id="storyBody"></div></div>
+    <div class="tab" id="tab-relato" data-parent="train"><button class="btn ghost small back" data-open="study" id="relatoBack">‹ Estudiar</button><div id="relatoBody"></div></div>
     <div class="tab" id="tab-books" data-parent="train"><button class="btn ghost small back" data-open="study">‹ Estudiar</button><div id="booksBody"></div></div>
     <div class="tab" id="tab-libpos" data-parent="train"><button class="btn ghost small back" data-open="trainhub" id="libposBack">‹ Entrenar</button><div id="libposBody"></div></div>
     <div class="tab" id="tab-studies" data-parent="train"><button class="btn ghost small back" data-open="study" id="studiesBack">‹ Estudiar</button><div id="studiesBody"></div></div>
@@ -370,7 +372,8 @@
     <div class="ana-summary" id="anaSummary"></div>
     <div class="ana-review hidden" id="anaReview"></div>
     <div class="ana-moves" id="anaMoves"></div>
-    <button class="btn primary hidden" id="storyBtn" style="width:100%;margin-top:8px">Estudiar como historia</button>
+    <button class="btn primary hidden" id="relatoBtn" style="width:100%;margin-top:8px">Entender mis ideas en esta partida</button>
+    <button class="btn hidden" id="storyBtn" style="width:100%;margin-top:8px">Estudiar como historia</button>
     <div class="row hidden" id="famActions">
       <button class="btn primary" id="guessBtn">Adivina la jugada</button>
       <button class="btn" id="famPractice">Practicar apertura vs bot</button>

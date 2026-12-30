@@ -86,7 +86,7 @@ export function describeMove(fen, mv, ply = null) {
   // piezas propias que estaban en peligro y ahora quedan protegidas por la que se movió
   const saved = [];
   for (const p of pieces(b, side)) {
-    if (p.sq === m.from || p.type === 'k') continue;
+    if (p.sq === m.from || p.type === 'k' || p.type === 'q') continue;
     if (!inDanger(b, p.sq, p.type, side)) continue;
     if (x.attackers(p.sq, side).includes(m.to)) saved.push(p);
   }
@@ -112,7 +112,7 @@ export function describeMove(fen, mv, ply = null) {
     return `Mueve ${the(m.piece)} a ${m.to}.`;
   }
   if (!parts.length) return cap(list(extra.slice(0, 2))) + '.';
-  return cap(parts[0]) + (extra.length ? ` y ${list(extra.slice(0, 2))}` : '') + '.';
+  return cap(list([parts[0], ...extra.slice(0, 2)])) + '.';
 }
 
 function pinFrom(c, from, type, side) {
@@ -151,6 +151,7 @@ export function dangers(fen, me) {
 }
 // la posición con el turno cambiado (para ver qué amenaza el rival); null si no es posible
 export function passFen(fen) {
+  try { if (new Chess(fen).inCheck()) return null; } catch { return null; }   // en jaque no se puede pasar: quedaría un rey capturable
   const f = fen.split(' ');
   f[1] = f[1] === 'w' ? 'b' : 'w'; f[3] = '-';
   const s = f.join(' ');

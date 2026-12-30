@@ -586,7 +586,7 @@ const TAB_HOOKS = {
   online: () => { try { toggleBotSetup(isDesktop()); renderPlayBoard(); } catch {} refreshInbox(); if (loggedIn() && !SEEK) seekCountsText().then((t) => { $('#seekInfo').textContent = t; }); },
   friends: () => refreshInbox(),
 };
-function goTab(name) {
+function goTab(name, quiet) {
   if (name === 'study' || name === 'trainhub') { setTrainSeg(name === 'study' ? 'study' : 'train'); name = 'train'; }
   name = NAV_DEFAULT[name] && !document.getElementById('tab-' + name)?.dataset.parent ? NAV_DEFAULT[name] : name;
   const tab = document.getElementById('tab-' + name);
@@ -602,7 +602,7 @@ function goTab(name) {
   $('#chipBot').classList.toggle('hidden', parent === 'friends' || noCtx);
   $('#chipOnline').classList.toggle('hidden', !onlineCtx || noCtx);
   $('#pawnFab')?.classList.toggle('hidden', name !== 'play');
-  TAB_HOOKS[name]?.();
+  if (!quiet) TAB_HOOKS[name]?.();
 }
 $$('.bottomnav button').forEach((b) => b.onclick = () => {
   const p = b.dataset.tab;
@@ -4743,7 +4743,7 @@ async function syncExt(force = false) {
   for (const g of rows) {
     if (g.analysis?.v === 2) g.analysis = unpackAnalysis(g.analysis, g.sans, g.startFen) || undefined;
     const mine = have.get(g.id);
-    if (mine) { if (!mine.analysis && g.analysis) { mine.analysis = g.analysis; mine.acc = g.acc; } else if (mine.analysis && !g.analysis) better.push(mine); continue; }
+    if (mine) { mergeIdeas(mine, g); if (!mine.analysis && g.analysis) { mine.analysis = g.analysis; mine.acc = g.acc; } else if (mine.analysis && !g.analysis) better.push(mine); continue; }
     g.pgn = buildPgn(g); EXT.games.push(g); added++;
   }
   // las que estaban solo en este teléfono (importadas antes de existir la copia en la cuenta) se suben
@@ -4903,7 +4903,7 @@ function openAnalysis(rec, from) {
   anaCg.set({ orientation: rec.myColor === 'w' ? 'white' : 'black' });
   $('#anaOpening').textContent = [rec.famous ? rec.reason : '', rec.opening ? `${rec.eco ? rec.eco + ' · ' : ''}${rec.opening}` : ''].filter(Boolean).join(' · ');
   $('#famActions').classList.toggle('hidden', !rec.famous);
-  $('#storyBtn').classList.add('hidden');
+  $('#storyBtn').classList.add('hidden'); $('#relatoBtn').classList.add('hidden');
   renderAnaMoves();
   gotoPly(A.ply);
   $('#anaSummary').innerHTML = '';
@@ -4959,7 +4959,7 @@ async function runAnalysis() {
   finally { $('#anaProgress').classList.add('hidden'); }
 }
 function afterAnalysis() { renderAnaMoves(); renderGraph(); renderSummary(); renderReview(); gotoPly(A.ply); storyBtnToggle(); }
-function storyBtnToggle() { const r = A && A.rec; $('#storyBtn').classList.toggle('hidden', !(r && A.data && !r.variant && !r.startFen && r.sans.length >= 16)); }
+function storyBtnToggle() { const r = A && A.rec; $('#relatoBtn').classList.toggle('hidden', !(r && A.data && relatoOk({ ...r, analysis: A.data }))); $('#storyBtn').classList.toggle('hidden', !(r && A.data && !r.variant && !r.startFen && r.sans.length >= 16)); }
 // revisión en palabras: resumen y momentos clave (se pueden tocar para ir a la jugada)
 function renderReview() {
   const el = $('#anaReview');
@@ -5107,6 +5107,7 @@ $('#anaBack').onclick = () => {
   else if (A && A.from === 'analyze') { show('home'); goTab('analyze'); }
   else if (A && A.from === 'studies') { show('home'); goTab('studies'); }
   else if (A && A.from === 'story') { show('home'); goTab('story'); }
+  else if (A && A.from === 'relato') { show('home'); goTab('relato'); }
   else if (A && A.from === 'insights') { show('home'); goTab('insights'); }
   else if (A && A.from === 'home') { renderHome(); goTab('play'); show('home'); }
   else if (A && A.from === 'tournament') { show('home'); if (LAST_TOUR) openTournament(LAST_TOUR); else goTab('online'); }
@@ -5521,6 +5522,57 @@ function hsFinish() {
   track('story_done', { ok: S.ok, total: S.total });
 }
 $('#storyBtn').onclick = () => { if (A && A.rec) { const rec = A.rec; if (A.data && !rec.analysis) rec.analysis = A.data; openStory(rec, 'analysis'); } };
+
+// ================================================================ el relato de tus partidas
+// La historia de una partida tuya con la pregunta «¿qué buscabas?» (ideas.js y relato.js). Las respuestas de una partida
+// importada van dentro de la partida (`ideas`, y así llegan a la cuenta); las de las demás quedan en este equipo.
+let RELATO = null, RELATO_GAMES = [];
+const RELATO_GO = 'go depth 17 movetime 1200';
+const relatoOk = (r) => !!(r.analysis?.evals && !r.famous && !r.spectator && !r.variant && !r.startFen && r.mode !== 'local' && r.myColor && r.result && r.sans?.length >= 16);
+const relatoNotes = (r) => (r.mode === 'ext' ? r.ideas : state.ideas?.[r.cloudId || r.id]) || {};
+// al sincronizar: por cada jugada queda la respuesta más nueva
+function mergeIdeas(mine, theirs) {
+  for (const [k, v] of Object.entries(theirs.ideas || {})) if (!(mine.ideas?.[k]?.at >= v.at)) (mine.ideas ||= {})[k] = v;
+}
+function relatoSave(rec, notes) {
+  const clean = Object.fromEntries(Object.entries(notes));
+  if (rec.mode !== 'ext') { (state.ideas ||= {})[rec.cloudId || rec.id] = clean; save(); return; }
+  const g = EXT.games.find((x) => x.id === rec.id) || rec;
+  g.ideas = rec.ideas = clean; saveExt(); extUpload([g]);
+}
+async function relatoCtx() {
+  RELATO ||= await import('./relato.js');
+  const book = await loadBook().catch(() => null);
+  return { Chessground, fig, esc, toast, track, evalAt: (fen) => teachEval(fen, RELATO_GO), notes: relatoNotes, save: relatoSave,
+    opening: (r) => (r.opening && book ? bookEs(book, r.opening) : r.opening),
+    list: () => RELATO_GAMES.slice(0, 24),
+    all: () => RELATO_GAMES.flatMap((r) => Object.entries(relatoNotes(r)).filter(([, n]) => n.cause).map(([ply, n]) => ({ ...n, ply, game: r.id, date: r.date }))),
+    open: (id) => { const r = RELATO_GAMES.find((x) => x.id === id); if (r) openRelato(r); }, back: renderRelato };
+}
+async function renderRelato() {
+  const body = $('#relatoBody');
+  $('#relatoBack').classList.remove('hidden');
+  if (!body.innerHTML.trim()) body.innerHTML = '<h2>El relato de tus partidas</h2><p class="muted">Buscando tus partidas analizadas…</p>';
+  try {
+    RELATO_GAMES = (await myGamesForMistakes()).filter(relatoOk);
+    const X = await relatoCtx();
+    RELATO.renderRelatos(body, X);
+  } catch (e) { console.error(e); body.innerHTML = '<h2>El relato de tus partidas</h2><div class="empty">No pudimos cargar tus partidas. Revisa tu conexión y vuelve a entrar.</div>'; }
+}
+async function openRelato(rec) {
+  const X = await relatoCtx();
+  if (!RELATO_GAMES.length) RELATO_GAMES = (await myGamesForMistakes()).filter(relatoOk);
+  show('home'); goTab('relato', true);
+  $('#relatoBack').classList.add('hidden');
+  if (!state.relatoSeen) { state.relatoSeen = 1; save(); }
+  RELATO.openRelato($('#relatoBody'), X, rec, rec.analysis);
+}
+TAB_HOOKS.relato = renderRelato;
+$('#relatoBtn').onclick = () => { if (!A?.rec) return; const rec = A.rec; if (!rec.analysis) rec.analysis = A.data; stopLive(); openRelato(rec); };
+document.addEventListener('keydown', (e) => {
+  if (!RELATO || !$('#home').classList.contains('active') || !$('#tab-relato').classList.contains('active') || e.target.closest('input, select, textarea')) return;
+  if (e.key === 'ArrowLeft') RELATO.relatoKey(-1); else if (e.key === 'ArrowRight') RELATO.relatoKey(1);
+});
 
 // ---------------------------------------------------------------- adivina la jugada
 let GU = null;
@@ -6662,6 +6714,7 @@ setTrainSeg(state.lastSetup.trainSeg);
     const set = (id, txt, hot) => { const el = $('#' + id); if (el) { el.textContent = txt; el.classList.toggle('hot', !!hot); } };
     set('hubCalc', state.calc.storm ? `Récord ${state.calc.storm}` : '');
     set('hubStory', state.storySeen ? '' : 'Nuevo', !state.storySeen);
+    set('hubRelato', state.relatoSeen ? '' : 'Nuevo', !state.relatoSeen);
     set('hubBooks', state.booksSeen ? '' : 'Nuevo', !state.booksSeen);
     const bn = bookChaps().length, bd = bookDue().length; $('#hubLibposRow').classList.toggle('hidden', !bn); set('hubLibpos', bd ? `${bd} por repasar` : '', bd);
     set('hubStudies', STUDIES.length ? `${STUDIES.length} ${STUDIES.length === 1 ? 'estudio' : 'estudios'}` : '');
