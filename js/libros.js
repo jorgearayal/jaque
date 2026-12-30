@@ -2,6 +2,7 @@
 // Se carga solo al entrar (app.js pasa lo que necesita en `X`). El PDF y las lecturas quedan en IndexedDB, en este
 // equipo; las posiciones guardadas las maneja app.js (capítulos de Mis estudios) y van a la cuenta.
 import { Chess } from '../vendor/chess.js';
+import { renglonesDe, renglonEn, parrafo, tramo } from './libros-renglones.js';
 import { openPdf, configurePdf, diagramPictures, wordsOf, turnNear, sideBelow, placementToFen, flipPlacement } from '../vendor/libros/lector.js';
 
 const $ = (s) => document.querySelector(s);
@@ -15,9 +16,9 @@ let X = null;
 /* ---------------------------------------------------------------- guardado en este equipo */
 const base = new Promise((ok) => {
   try {
-    const r = indexedDB.open('jaque-libros', 1);
-    r.onupgradeneeded = () => { for (const n of ['libros', 'lecturas']) r.result.createObjectStore(n, { keyPath: 'id' }); };
-    r.onsuccess = () => ok(r.result); r.onerror = r.onblocked = () => ok(null);
+    const r = indexedDB.open('jaque-libros', 2);
+    r.onupgradeneeded = () => { for (const n of ['libros', 'lecturas', 'marcas']) if (!r.result.objectStoreNames.contains(n)) r.result.createObjectStore(n, { keyPath: 'id' }); };
+    r.onsuccess = () => { r.result.onversionchange = () => r.result.close(); ok(r.result); }; r.onerror = () => ok(null);
   } catch { ok(null); }
 });
 async function bd(tabla, modo, f) {
@@ -58,16 +59,17 @@ export async function abrirLista(ctx) {
     z.ondrop = (e) => { e.preventDefault(); z.classList.remove('encima'); const f = e.dataTransfer.files[0]; if (f) abrir(f); };
   }
   const ls = ((await bd('libros', 'readonly', (s) => s.getAll())) || []).sort((a, b) => b.abierto - a.abierto);
+  const destacados = new Map(((await bd('marcas', 'readonly', (s) => s.getAll())) || []).map((m) => [m.id, m.marcas.length]));
   const porLibro = new Map();
   for (const p of X.guardadas()) porLibro.set(p.bk, (porLibro.get(p.bk) || []).concat(p));
   $('#lbLista').innerHTML = ls.length ? '<h3 style="margin:20px 0 2px">Tus libros</h3>' : '';
   for (const l of ls) {
-    const n = porLibro.get(l.id)?.length || 0, f = el('div', 'lb-fila'), a = el('button', 'ccard'), t = el('b', '', l.nombre), x = el('button', 'btn small ghost', 'Quitar');
-    a.append(t, el('div', 'muted small', `Página ${l.pagina} de ${l.total}${n ? ` · ${n} ${n === 1 ? 'posición guardada' : 'posiciones guardadas'}` : ''}`));
+    const n = porLibro.get(l.id)?.length || 0, m = destacados.get(l.id) || 0, f = el('div', 'lb-fila'), a = el('button', 'ccard'), t = el('b', '', l.nombre), x = el('button', 'btn small ghost', 'Quitar');
+    a.append(t, el('div', 'muted small', `Página ${l.pagina} de ${l.total}${n ? ` · ${n} ${n === 1 ? 'posición guardada' : 'posiciones guardadas'}` : ''}${m ? ` · ${m} ${m === 1 ? 'destacado' : 'destacados'}` : ''}`));
     a.onclick = () => abrir(l.archivo, l);
     x.setAttribute('aria-label', `Quitar ${l.nombre}`);
     x.onclick = async () => {
-      if (!confirm(`¿Quitar «${l.nombre}» de este equipo?${n ? ' Tus posiciones guardadas se conservan en Mis estudios.' : ''}`)) return;
+      if (!confirm(`¿Quitar «${l.nombre}» de este equipo?${n ? ' Tus posiciones guardadas se conservan en Mis estudios.' : ''}${m ? ' Tus destacados quedan en este equipo y vuelven si lo abres de nuevo.' : ''}`)) return;
       await bd('libros', 'readwrite', (s) => s.delete(l.id));
       await bd('lecturas', 'readwrite', (s) => s.delete(IDBKeyRange.bound(l.id + '|', l.id + '|\uffff')));
       abrirLista(X);
@@ -89,9 +91,12 @@ const bi = (id, icono, label) => `<button class="btn ghost lb-i" id="${id}" aria
 function armarPantalla() {
   if ($('#lbHojas')) return;
   $('#book').innerHTML = `<header class="topbar lb-cab"><button class="btn ghost" id="lbVolver">‹ Libros</button><div class="lb-titulo" id="lbTitulo"></div>
-      <div class="lb-nav">${bi('lbAntes', 'prev', 'Página anterior')}<input id="lbPag" inputmode="numeric" aria-label="Página"><span class="muted small" id="lbTotal"></span>${bi('lbDespues', 'next', 'Página siguiente')}
+      <div class="lb-nav">${bi('lbMarcar', 'marker', 'Destacar')}${bi('lbAntes', 'prev', 'Página anterior')}<input id="lbPag" inputmode="numeric" aria-label="Página"><span class="muted small" id="lbTotal"></span>${bi('lbDespues', 'next', 'Página siguiente')}
       <button class="btn ghost lb-i lb-zoom" id="lbMenos" aria-label="Alejar">−</button><button class="btn ghost lb-i lb-zoom" id="lbMas" aria-label="Acercar">+</button></div></header>
-    <div class="lb-main"><div id="lbLector" tabindex="0" aria-label="Libro"><div id="lbHojas"></div></div>
+    <div class="lb-main"><div class="lb-libro"><div id="lbLector" tabindex="0" aria-label="Libro"><div id="lbHojas"></div></div>
+        <div id="lbBarraM" class="lb-flota hidden" role="toolbar" aria-label="Marcador"><span class="lb-colores"></span>${bi('lbDeshacer', 'undo', 'Deshacer')}<button class="btn ghost" id="lbVerM">Ver todos</button><button class="btn small primary" id="lbFinM">Listo</button></div>
+        <div id="lbMenuM" class="lb-flota lb-menu hidden" role="dialog" aria-label="Destacado"><div class="lb-mfila"><span class="lb-colores"></span><button class="btn small ghost" id="lbBorrarM">Borrar</button><button class="btn small primary" id="lbCerrarM">Listo</button></div><textarea id="lbNotaM" rows="2" maxlength="600" placeholder="Nota (opcional)" aria-label="Nota"></textarea></div>
+        <div id="lbListaM" class="hidden" role="dialog" aria-label="Destacados"><div class="lb-origen"><b>Destacados</b>${bi('lbCerrarL', 'x', 'Cerrar')}</div><div></div></div></div>
       <aside id="lbPanel" aria-label="Tablero de análisis">
         <div class="lb-origen"><b id="lbDonde">Pincha un diagrama</b><button class="btn small" id="lbEditar">Corregir</button>${bi('lbCerrar', 'x', 'Cerrar tablero')}</div>
         <p class="lb-aviso hidden" id="lbAviso" role="status"></p>
@@ -124,6 +129,8 @@ async function abrir(archivo, guardado) {
   $('#lbTitulo').textContent = libro.nombre; $('#lbTotal').textContent = `de ${libro.total}`; $('#lbPag').value = actual;
   $('#lbDonde').textContent = 'Pincha un diagrama'; aviso(''); if (editando) salirEditor();
   cargarFen(new Chess().fen()); pintarGuardadas();
+  marcas = (await bd('marcas', 'readonly', (s) => s.get(id)))?.marcas ?? []; hecho = []; cerrarMenu(); marcar(false); verLista(false);
+  if (mio !== carga) return;
   await armarHojas(); if (mio !== carga) return;
   irA(actual);
   clics ??= crearLector(); if (!chico.matches) fondo ??= crearLector();
@@ -131,7 +138,7 @@ async function abrir(archivo, guardado) {
 function cerrar() {
   carga++; vista.disconnect(); parar(); $('#lbHojas').replaceChildren(); hojas = []; $('#lbPanel').classList.remove('ver');
   if (libro) { guardarLibro(libro); libro.doc.destroy(); libro = null; }
-  X.volver();
+  cerrarMenu(); marcar(false); verLista(false); X.volver();
 }
 
 let vista = { disconnect() {} };
@@ -164,7 +171,7 @@ async function dibujar(h) {
   h.tarea?.cancel?.(); const t = (h.tarea = pg.render({ canvas: c, viewport: v }));
   try { await t.promise; } catch { return; }
   if (libro !== l || h.ancho !== ancho) return;
-  h.e.querySelector('canvas')?.remove(); h.e.prepend(c);
+  h.e.querySelector('canvas')?.remove(); h.e.prepend(c); pintarMarcas(h);
   leerPagina(h);
 }
 async function imagenDe(h) {
@@ -216,6 +223,9 @@ function pintarDiagramas(h) {
   }
 }
 async function pinchar(h, ev) {
+  if (marcando) return;
+  const m0 = marcaEn(h, ...punto(h, ev)); if (m0) return abrirMenu(m0);
+  cerrarMenu();
   if (h.e.querySelector('.lb-gira')) return;
   const r = h.e.getBoundingClientRect(), fx = (ev.clientX - r.left) / r.width, fy = (ev.clientY - r.top) / r.height, l = libro;
   const g = el('div', 'lb-gira'); g.style.left = fx * 100 + '%'; g.style.top = fy * 100 + '%'; h.e.append(g);
@@ -395,14 +405,132 @@ function pintarGuardadas() {
   }
 }
 
+/* ---------------------------------------------------------------- marcador
+   Un toque destaca el párrafo; un trazo, lo que recorre, renglón a renglón. Donde no hay texto, el trazo destaca la zona.
+   Quedan en IndexedDB: { id, p: página, c: color, rs: [recuadros en fracciones de la página], nota, img, t } */
+const COLORES = [['a', 'Amarillo'], ['v', 'Verde'], ['r', 'Rosado']];
+let marcas = [], hecho = [], marcando = false, color = 'a', abierta = null, lapiz = false;
+const guardarMarcas = () => { if (libro) poner('marcas', { id: libro.id, marcas }); };
+const punto = (h, ev) => { const r = h.e.getBoundingClientRect(); return [(ev.clientX - r.left) / r.width, (ev.clientY - r.top) / r.height]; };
+function marcaEn(h, x, y) {
+  const m = 0.004;
+  return marcas.findLast?.((q) => q.p === h.n && q.rs.some((r) => x > r.x0 - m && x < r.x1 + m && y > r.y0 - m && y < r.y1 + m)) ?? null;
+}
+function capa(rs, c, clase = '') {
+  const e = el('div', `lb-marca ${c} ${clase}`);
+  for (const r of rs) { const i = el('i'), a = (r.y1 - r.y0) * 0.14; Object.assign(i.style, { left: r.x0 * 100 + '%', top: (r.y0 - a) * 100 + '%', width: (r.x1 - r.x0) * 100 + '%', height: (r.y1 - r.y0 + 2 * a) * 100 + '%' }); e.append(i); }
+  return e;
+}
+function pintarMarcas(h) {
+  h.e.querySelectorAll('.lb-marca, .lb-tienenota').forEach((e) => e.remove());
+  const c = h.e.querySelector('canvas'); if (!c) return;
+  for (const m of marcas) if (m.p === h.n) {
+    c.after(capa(m.rs, m.c, m === abierta ? 'sel' : ''));
+    if (m.nota) { const n = el('span', 'lb-tienenota'), r = m.rs[0]; n.style.left = r.x0 * 100 + '%'; n.style.top = r.y0 * 100 + '%'; h.e.append(n); }
+  }
+}
+const repintar = (m) => { const h = hojas[m.p]; if (h) pintarMarcas(h); };
+function anotar(antes) { hecho.push(antes); if (hecho.length > 40) hecho.shift(); $('#lbDeshacer').disabled = false; }
+const copia = () => marcas.map((m) => ({ ...m }));
+
+function marcar(si) {
+  marcando = si; $('#lbMarcar').classList.toggle('on', si); $('#lbMarcar').setAttribute('aria-pressed', si);
+  $('#lbLector').classList.toggle('marcando', si); $('#lbBarraM').classList.toggle('hidden', !si); $('#lbDeshacer').disabled = !hecho.length;
+  if (si) { cerrarMenu(); verLista(false); if (chico.matches) $('#lbPanel').classList.remove('ver'); pintarColores(); }
+}
+function pintarColores() {
+  const poner = (caja, act, f) => caja.replaceChildren(...COLORES.map(([k, n]) => { const b = el('button', `lb-color ${k}${act === k ? ' on' : ''}`); b.setAttribute('aria-label', n); b.setAttribute('aria-pressed', act === k); b.onclick = () => f(k); return b; }));
+  poner($('#lbBarraM .lb-colores'), color, (k) => { color = k; try { localStorage.setItem('jaque.marcador', k); } catch { /* sin almacenamiento */ } pintarColores(); });
+  if (abierta) poner($('#lbMenuM .lb-colores'), abierta.c, (k) => { anotar(copia()); abierta.c = k; guardarMarcas(); repintar(abierta); pintarColores(); });
+}
+function agregar(h, rs) {
+  if (!rs.length) return;
+  anotar(copia());
+  const m = { id: Date.now().toString(36) + Math.random().toString(36).slice(2, 5), p: h.n, c: color, rs: rs.map(({ x0, y0, x1, y1 }) => ({ x0, y0, x1, y1 })), nota: '', img: recorteDe(h, rs), t: Date.now() };
+  // un destacado nuevo encima de otro lo reemplaza, si lo cubre entero
+  const cubre = (q) => q.p === m.p && !q.nota && q.rs.every((a) => m.rs.some((b) => a.x0 >= b.x0 - 0.01 && a.x1 <= b.x1 + 0.01 && Math.abs(a.y0 - b.y0) < 0.006));
+  marcas = [...marcas.filter((q) => !cubre(q)), m]; guardarMarcas(); pintarMarcas(h); X.track('book_mark');
+  if (marcas.length === 1) navigator.storage?.persist?.().catch(() => {});   // pide al navegador que no lo borre por falta de uso
+}
+/** Las primeras líneas, para reconocer el destacado en la lista (un escaneo no tiene texto que copiar). */
+function recorteDe(h, rs) {
+  const o = h.e.querySelector('canvas'); if (!o) return '';
+  const q = rs.slice(0, 3), x0 = Math.max(0, Math.min(...q.map((r) => r.x0)) - 0.006), x1 = Math.min(1, Math.max(...q.map((r) => r.x1)) + 0.006), y0 = Math.max(0, q[0].y0 - 0.004), y1 = Math.min(1, Math.min(y0 + 0.16, Math.max(...q.map((r) => r.y1)) + 0.004));
+  const w = (x1 - x0) * o.width, al = (y1 - y0) * o.height, c = el('canvas'); c.width = Math.min(520, Math.round(w)); c.height = Math.max(1, Math.round(al * c.width / w));
+  c.getContext('2d').drawImage(o, x0 * o.width, y0 * o.height, w, al, 0, 0, c.width, c.height); const u = c.toDataURL('image/jpeg', 0.7); c.width = 0; return u;
+}
+function abrirMenu(m) {
+  if (abierta && abierta !== m) cerrarMenu();
+  abierta = m; repintar(m); pintarColores(); $('#lbNotaM').value = m.nota; $('#lbMenuM').classList.remove('hidden'); $('#lbBarraM').classList.add('hidden');
+}
+function cerrarMenu() {
+  const m = abierta; if (!m) return;
+  const n = $('#lbNotaM').value.trim(); if (n !== m.nota) { anotar(copia()); m.nota = n; guardarMarcas(); }
+  abierta = null; repintar(m); $('#lbNotaM').blur(); $('#lbMenuM').classList.add('hidden'); $('#lbBarraM').classList.toggle('hidden', !marcando);
+}
+function verLista(si) {
+  const caja = $('#lbListaM'); caja.classList.toggle('hidden', !si); if (!si) return;
+  cerrarMenu();
+  const ms = marcas.slice().sort((a, b) => a.p - b.p || a.rs[0].y0 - b.rs[0].y0);
+  caja.lastElementChild.replaceChildren(...(ms.length ? ms.map((m) => {
+    const b = el('button', `lb-item ${m.c}`), i = el('img'); i.src = m.img; i.alt = ''; b.setAttribute('aria-label', `Destacado de la página ${m.p}${m.nota ? ': ' + m.nota : ''}`);
+    b.append(el('span', 'muted small', `Página ${m.p}`), i); if (m.nota) b.append(el('span', 'lb-nota2', m.nota));
+    b.onclick = () => { verLista(false); marcar(false); const h = hojas[m.p]; $('#lbLector').scrollTop = h.e.offsetTop + m.rs[0].y0 * h.e.offsetHeight - 90; abrirMenu(m); };
+    return b;
+  }) : [el('div', 'empty', 'Aún no destacas nada. Toca un párrafo o pasa el dedo sobre las líneas.')]));
+}
+
+function marcador() {
+  try { color = COLORES.find(([k]) => k === localStorage.getItem('jaque.marcador'))?.[0] ?? 'a'; } catch { /* sin almacenamiento */ }
+  $('#lbMarcar').onclick = () => { marcar(!marcando); };
+  $('#lbFinM').onclick = () => marcar(false); $('#lbCerrarM').onclick = cerrarMenu; $('#lbCerrarL').onclick = () => verLista(false);
+  $('#lbVerM').onclick = () => verLista(true);
+  $('#lbBorrarM').onclick = () => { const m = abierta; $('#lbNotaM').value = m.nota; cerrarMenu(); anotar(copia()); marcas = marcas.filter((q) => q !== m); guardarMarcas(); repintar(m); };
+  $('#lbDeshacer').onclick = () => { if (!hecho.length) return; const v = marcas; marcas = hecho.pop(); guardarMarcas(); $('#lbDeshacer').disabled = !hecho.length; for (const p of new Set([...v, ...marcas].map((m) => m.p))) if (hojas[p]) pintarMarcas(hojas[p]); };
+
+  const L = $('#lbLector'); let t = null;   // trazo en curso
+  const cortar = () => { t?.capa?.remove(); t = null; };
+  const empezar = (ev, objetivo) => {
+    const e = objetivo.closest('.lb-hoja'), h = e && hojas[e.dataset.n], c = h?.e.querySelector('canvas'); if (!c) return false;
+    if (h.rsDe !== c || h.rsN !== (h.diagramas?.length ?? 0)) { h.renglones = renglonesDe(c, h.diagramas ?? h.sueltos ?? []); h.rsDe = c; h.rsN = h.diagramas?.length ?? 0; }
+    const [x, y] = punto(h, ev); t = { h, a: { x, y }, b: { x, y }, cx: ev.clientX, cy: ev.clientY, ini: renglonEn(h.renglones, x, y), movio: false, rs: [] }; return true;
+  };
+  const seguir = (ev) => {
+    if (!t.movio && Math.hypot(ev.clientX - t.cx, ev.clientY - t.cy) < 9) return;
+    t.movio = true; const [x, y] = punto(t.h, ev); t.b = { x: Math.max(0, Math.min(1, x)), y: Math.max(0, Math.min(1, y)) };
+    t.rs = t.ini ? tramo(t.h.renglones, t.ini, t.a, t.b) : [{ x0: Math.min(t.a.x, t.b.x), x1: Math.max(t.a.x, t.b.x), y0: Math.min(t.a.y, t.b.y), y1: Math.max(t.a.y, t.b.y) }];
+    t.capa?.remove(); t.capa = capa(t.rs, color); t.h.e.querySelector('canvas')?.after(t.capa);
+  };
+  const soltarTrazo = () => {
+    const q = t; cortar(); if (!q) return;
+    if (!q.movio) { const m = marcaEn(q.h, q.a.x, q.a.y); if (m) return abrirMenu(m); if (abierta) return cerrarMenu(); if (q.ini) agregar(q.h, parrafo(q.h.renglones, q.ini)); else X.toast('Toca un párrafo o pasa el dedo sobre las líneas.', 2600); return; }
+    if (q.ini || (q.rs[0].x1 - q.rs[0].x0 > 0.02 && q.rs[0].y1 - q.rs[0].y0 > 0.008)) agregar(q.h, q.rs);
+  };
+  // Dedo o lápiz. Apenas se usa un lápiz, el dedo vuelve a mover la página. Un diagrama se sigue abriendo al tocarlo.
+  L.addEventListener('touchstart', (e) => {
+    if (!marcando) return;
+    if (e.touches.length > 1) return cortar();
+    const d = e.touches[0]; if (d.touchType === 'stylus') lapiz = true;
+    if ((lapiz && d.touchType !== 'stylus') || e.target.closest('.lb-diag')) return;
+    if (empezar(d, e.target)) e.preventDefault();
+  }, { passive: false });
+  L.addEventListener('touchmove', (e) => { if (t && e.touches.length === 1) { e.preventDefault(); seguir(e.touches[0]); } }, { passive: false });
+  L.addEventListener('touchend', (e) => { if (t) { e.preventDefault(); soltarTrazo(); } }, { passive: false });
+  L.addEventListener('touchcancel', cortar);
+  L.addEventListener('mousedown', (e) => { if (marcando && !e.button && !e.target.closest('.lb-diag') && empezar(e, e.target)) e.preventDefault(); });
+  addEventListener('mousemove', (e) => { if (t) seguir(e); });
+  addEventListener('mouseup', () => { if (t) soltarTrazo(); });
+}
+
 /* ---------------------------------------------------------------- eventos */
 // Zoom con dos dedos: mientras dura se estira lo dibujado; al soltar se redibuja nítido, con el mismo punto bajo los dedos
 function pellizco() {
   const L = $('#lbLector'), H = $('#lbHojas'); let z = null;
+  const medio = (t) => { const r = L.getBoundingClientRect(); return [(t[0].clientX + t[1].clientX) / 2 - r.left, (t[0].clientY + t[1].clientY) / 2 - r.top]; };
   const dist = (t) => Math.hypot(t[0].clientX - t[1].clientX, t[0].clientY - t[1].clientY);
   L.addEventListener('touchstart', (e) => {
     if (e.touches.length !== 2 || !libro) return;
-    const r = L.getBoundingClientRect(), x = (e.touches[0].clientX + e.touches[1].clientX) / 2 - r.left, y = (e.touches[0].clientY + e.touches[1].clientY) / 2 - r.top;
+    const [x, y] = medio(e.touches);
     // el punto se recuerda como fracción de su hoja: los márgenes entre hojas no crecen con el zoom
     const h = hojas.find((q) => q && q.e.offsetTop + q.e.offsetHeight + 12 > y + L.scrollTop) ?? hojas[libro.total];
     z = { d: dist(e.touches), k: 1, x, y, h, fx: (x + L.scrollLeft - h.e.offsetLeft) / h.e.offsetWidth, fy: (y + L.scrollTop - h.e.offsetTop) / h.e.offsetHeight };
@@ -410,13 +538,14 @@ function pellizco() {
   }, { passive: true });
   L.addEventListener('touchmove', (e) => {
     if (!z || e.touches.length !== 2) return;
-    e.preventDefault(); z.k = Math.max(0.5 / zoom, Math.min(3 / zoom, dist(e.touches) / z.d)); H.style.transform = `scale(${z.k})`;
+    e.preventDefault(); z.k = Math.max(0.5 / zoom, Math.min(3 / zoom, dist(e.touches) / z.d)); [z.mx, z.my] = medio(e.touches); H.style.transform = `translate(${z.mx - z.x}px, ${z.my - z.y}px) scale(${z.k})`;
   }, { passive: false });
   const fin = () => {
     if (!z) return; const q = z; z = null; H.style.transform = '';
-    if (!libro || Math.abs(q.k - 1) < 0.03) return;
+    if (!libro || q.mx == null) return;
+    if (Math.abs(q.k - 1) < 0.03) { L.scrollTop -= q.my - q.y; L.scrollLeft -= q.mx - q.x; return; }
     zoom *= q.k; if (Math.abs(zoom - 1) < 0.06) zoom = 1;
-    medir(); L.scrollTop = q.h.e.offsetTop + q.fy * q.h.e.offsetHeight - q.y; L.scrollLeft = q.h.e.offsetLeft + q.fx * q.h.e.offsetWidth - q.x;
+    medir(); L.scrollTop = q.h.e.offsetTop + q.fy * q.h.e.offsetHeight - q.my; L.scrollLeft = q.h.e.offsetLeft + q.fx * q.h.e.offsetWidth - q.mx;
     for (const h of hojas) if (h?.cerca) dibujar(h);
   };
   L.addEventListener('touchend', fin); L.addEventListener('touchcancel', fin);
@@ -428,7 +557,7 @@ function enlazar() {
   $('#lbPag').onchange = () => { irA(+$('#lbPag').value); $('#lbPag').value = actual; $('#lbPag').blur(); };
   const acercar = (k) => { zoom = Math.max(0.5, Math.min(3, zoom * k)); remedir(); };
   $('#lbMas').onclick = () => acercar(1.2); $('#lbMenos').onclick = () => acercar(1 / 1.2);
-  pellizco();
+  pellizco(); marcador();
   let gp, tm;
   $('#lbLector').addEventListener('scroll', () => {
     if (!libro || !hojas.length) return;
@@ -465,6 +594,6 @@ function enlazar() {
     if (!$('#book').classList.contains('active') || /INPUT|TEXTAREA/.test(e.target.tagName) || editando) return;
     if (e.key === 'ArrowLeft') { e.preventDefault(); if (pos) $('#lbAtras').click(); }
     else if (e.key === 'ArrowRight') { e.preventDefault(); if (pos < linea.length) $('#lbSigue').click(); }
-    else if (e.key === 'Escape') $('#lbCerrar').click();
+    else if (e.key === 'Escape') { if (!$('#lbMenuM').classList.contains('hidden')) cerrarMenu(); else if (!$('#lbListaM').classList.contains('hidden')) verLista(false); else if (marcando) marcar(false); else $('#lbCerrar').click(); }
   });
 }

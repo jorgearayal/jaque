@@ -14,6 +14,33 @@
 #lbPag { width: 54px; min-height: 44px; padding: 4px; text-align: center; font-size: 16px; }
 #lbTotal { white-space: nowrap; }
 .lb-main { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(0, 1fr) clamp(340px, 38vw, 520px); }
+/* marcador */
+.lb-libro { position: relative; min-height: 0; overflow: hidden; }
+#lbLector { height: 100%; }
+#lbMarcar.on { background: var(--accent); color: var(--accent-ink); border-radius: 10px; }
+#lbHojas { -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
+.marcando .lb-hoja { cursor: text; }
+.lb-marca { position: absolute; inset: 0; pointer-events: none; mix-blend-mode: multiply; }
+.lb-marca i, .lb-color, .lb-item { --m: #ffe14d; }
+.lb-marca.v i, .lb-color.v, .lb-item.v { --m: #9fee9b; }
+.lb-marca.r i, .lb-color.r, .lb-item.r { --m: #ffb3d1; }
+.lb-marca i { position: absolute; background: var(--m); border-radius: 2px; }
+.lb-marca.sel i { box-shadow: 0 0 0 2px var(--m); }
+.lb-tienenota { position: absolute; width: 12px; height: 12px; margin: -9px 0 0 -11px; border-radius: 50% 50% 0 50%; background: #e26820; pointer-events: none; }
+.lb-flota { position: absolute; left: 50%; bottom: calc(14px + var(--safe-b)); transform: translateX(-50%); z-index: 6; display: flex; align-items: center; gap: 4px; padding: 6px 8px; border-radius: 14px; background: var(--surface); border: 1px solid var(--field-line); box-shadow: 0 6px 24px rgb(0 0 0 / .45); max-width: calc(100% - 16px); }
+.lb-flota .btn { white-space: nowrap; }
+.lb-colores { display: flex; }
+.lb-color { width: 44px; height: 44px; padding: 0; border: 0; background: none; cursor: pointer; display: grid; place-items: center; }
+.lb-color::before { content: ''; width: 26px; height: 26px; border-radius: 50%; background: var(--m); }
+.lb-color.on::before { outline: 3px solid var(--text); outline-offset: 2px; }
+.lb-menu { flex-direction: column; align-items: stretch; width: 340px; }
+.lb-mfila { display: flex; align-items: center; justify-content: space-between; }
+#lbNotaM { width: 100%; font: inherit; font-size: 16px; resize: none; padding: 8px 10px; border-radius: 10px; border: 1px solid var(--field-line); background: var(--bg); color: var(--text); }
+#lbListaM { position: absolute; inset: 0; z-index: 7; overflow: auto; background: var(--bg); padding: 10px 16px calc(24px + var(--safe-b)); }
+#lbListaM .lb-i { display: inline-flex; }
+.lb-item { display: grid; gap: 6px; width: 100%; max-width: 640px; padding: 12px 0; text-align: left; background: none; border: 0; border-bottom: 1px solid var(--line); color: var(--text); font: inherit; cursor: pointer; }
+.lb-item img { max-width: 100%; justify-self: start; border-radius: 4px; background: #fff; border-left: 6px solid var(--m); }
+.lb-nota2 { white-space: pre-wrap; overflow-wrap: anywhere; }
 #lbLector { overflow: auto; background: #0f0d15; position: relative; overscroll-behavior: contain; outline-offset: -3px; }
 #lbLector { touch-action: pan-x pan-y; }
 #lbHojas { display: flex; flex-direction: column; align-items: center; gap: 12px; padding: 12px; width: max-content; min-width: 100%; }

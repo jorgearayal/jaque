@@ -16,7 +16,7 @@ Ajedrez para el celular (PWA instalable, sin servidor propio).
 - **Cálculo**: problemas contra el reloj (3 minutos) y problemas a ciegas (memorizas la posición y resuelves sin ver las piezas).
 - **Lecciones**: estructuras de peones, planes típicos y finales teóricos (cuadrado, oposición, Lucena, Philidor), con ejercicios verificados con Stockfish (`vendor/lessons.json`).
 - **Mis estudios**: capítulos con variantes, comentarios y flechas; importar y exportar PGN (compatible con Lichess), guardado en la cuenta y link para compartir en modo lectura.
-- **Mis libros**: abre un PDF de ajedrez, marca sus diagramas y arma en un tablero con Stockfish el que pinches; corrige lecturas y guarda posiciones, que quedan en Mis estudios y se repasan en Entrenar (`js/libros.js`, `js/libros-worker.js`, `vendor/libros`; el PDF nunca se sube).
+- **Mis libros**: abre un PDF de ajedrez, marca sus diagramas y arma en un tablero con Stockfish el que pinches; corrige lecturas y guarda posiciones, que quedan en Mis estudios y se repasan en Entrenar (`js/libros.js`, `js/libros-worker.js`, `vendor/libros`; el PDF nunca se sube). Marcador con tres colores y notas, también en escaneos (`js/libros-renglones.js` reconoce los renglones en la imagen); los destacados quedan en el equipo.
 - **Cursos de aperturas y práctica**: aprende líneas y practícalas contra el bot desde la propia app.
 - **Reloj**: bala (1+0, 1+1, 2+1), blitz (3+0, 3+2, 5+0, 5+3), rápidas (10+0, 10+5, 15+10, 30+0), sin reloj y correspondencia (1, 3 o 7 días por jugada).
 - **Análisis post-partida**: evaluación por jugada, gráfico, barra de evaluación, imprecisiones/errores/errores graves, mejor jugada sugerida y precisión de cada jugador.

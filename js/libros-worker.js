@@ -1,5 +1,6 @@
 // Lee diagramas de una página de libro fuera del hilo de la pantalla. La red es scripts/libros/red.c (1,3 MB de pesos).
 import { extractTiles, recognizeGray, rgbaToGray, readTogether, findDiagrams, readAt, readPicture } from '../vendor/libros/lector.js';
+import { recuadros } from './libros-renglones.js';
 
 const BASE = new URL('../vendor/libros/', import.meta.url).href;
 const bajar = async (f) => { const r = await fetch(BASE + f); if (!r.ok) throw new Error(`${f}: ${r.status}`); return r.arrayBuffer(); };
@@ -45,41 +46,6 @@ const lector = {
     return r && { ...r, frame: { width, height } };
   },
 };
-
-/** Recuadros cuadrados que se separan del papel: ahí suele haber un diagrama. En fracciones de la página. */
-function recuadros(pagina) {
-  const k = 4, w = Math.floor(pagina.width / k), h = Math.floor(pagina.height / k);
-  const c = new OffscreenCanvas(w, h), p = c.getContext('2d', { willReadFrequently: true });
-  p.drawImage(pagina, 0, 0, w, h);
-  const px = p.getImageData(0, 0, w, h).data;
-  // El color del papel es el más repetido.
-  const cuenta = new Map();
-  for (let i = 0; i < w * h; i += 3) { const t = (px[i * 4] >> 4 << 8) | (px[i * 4 + 1] >> 4 << 4) | (px[i * 4 + 2] >> 4); cuenta.set(t, (cuenta.get(t) ?? 0) + 1); }
-  const papel = [...cuenta].sort((a, b) => b[1] - a[1])[0][0];
-  const [R, G, B] = [papel >> 8, papel >> 4 & 15, papel & 15].map((v) => v * 16 + 8);
-  const tinta = new Uint8Array(w * h);
-  for (let i = 0; i < w * h; i++) {
-    const r = px[i * 4], g = px[i * 4 + 1], b = px[i * 4 + 2];
-    tinta[i] = Math.abs((r - b) - (R - B)) > 18 || Math.abs((r + g + b) - (R + G + B)) > 130 ? 1 : 0;
-  }
-  const visto = new Uint8Array(w * h), salen = [];
-  for (let s = 0; s < w * h; s++) {
-    if (visto[s] || !tinta[s]) continue;
-    let x0 = w, x1 = 0, y0 = h, y1 = 0, n = 0; const cola = [s]; visto[s] = 1;
-    while (cola.length) {
-      const i = cola.pop(), x = i % w, y = (i - x) / w; n++;
-      if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y;
-      if (x > 0 && !visto[i - 1] && tinta[i - 1]) { visto[i - 1] = 1; cola.push(i - 1); }
-      if (x < w - 1 && !visto[i + 1] && tinta[i + 1]) { visto[i + 1] = 1; cola.push(i + 1); }
-      if (y > 0 && !visto[i - w] && tinta[i - w]) { visto[i - w] = 1; cola.push(i - w); }
-      if (y < h - 1 && !visto[i + w] && tinta[i + w]) { visto[i + w] = 1; cola.push(i + w); }
-    }
-    const bw = x1 - x0 + 1, bh = y1 - y0 + 1;
-    if (bw > w * 0.12 && bw < w * 0.85 && Math.abs(bw - bh) < bw * 0.14 && n / (bw * bh) > 0.3)
-      salen.push({ x0: x0 / w, y0: y0 / h, x1: (x1 + 1) / w, y1: (y1 + 1) / h });
-  }
-  return salen;
-}
 
 const dentro = (b, fx, fy) => fx >= b.x0 && fx <= b.x1 && fy >= b.y0 && fy <= b.y1;
 
