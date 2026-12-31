@@ -5543,7 +5543,7 @@ function relatoSave(rec, notes) {
 async function relatoCtx() {
   RELATO ||= await import('./relato.js');
   const book = await loadBook().catch(() => null);
-  return { Chessground, fig, esc, toast, track, evalAt: (fen) => teachEval(fen, RELATO_GO), notes: relatoNotes, save: relatoSave,
+  return { Chessground, fig, esc, toast, track, dests: P.dests, evalAt: (fen) => teachEval(fen, RELATO_GO), notes: relatoNotes, save: relatoSave,
     opening: (r) => (r.opening && book ? bookEs(book, r.opening) : r.opening),
     list: () => RELATO_GAMES.slice(0, 24),
     all: () => RELATO_GAMES.flatMap((r) => Object.entries(relatoNotes(r)).filter(([, n]) => n.cause).map(([ply, n]) => ({ ...n, ply, game: r.id, date: r.date }))),
