@@ -3,6 +3,7 @@
 // Quien lo usa pasa en `X` lo que necesita: { Chessground, fig, esc, evalAt, notes(rec), save(rec, notes), all(), list(), open(rec), back(), track }.
 import { Chess } from '../vendor/chess.js';
 import { winPct } from './analysis.js';
+import { reviewIdeas } from './temas.js';
 import { pickMoments, buildStory, goalsFor, studyMoment, sawQuestion, verdict, causesSummary, CAUSES, moveNo } from './ideas.js';
 
 const color = (c) => (c === 'w' ? 'white' : 'black');
@@ -66,7 +67,7 @@ function draw(S) {
     if (!done || S.hold === p.ply) stop = true;
   }
   if (S.hold != null) h += '<button class="btn primary rl-go" data-next="1">Seguir el relato</button>';
-  else if (!stop) h += closing(S);
+  else if (!stop) h += ideasBlock(S) + closing(S);
   else { const left = S.moments.filter((m) => !S.notes[m.ply]).length; h += `<p class="muted small rl-more">El relato sigue cuando respondas.${left > 1 ? ` Quedan ${left} preguntas.` : ''} <button class="linkbtn" data-skip="1">Saltar esta pregunta</button></p>`; }
   el.innerHTML = h;
   graph(S);
@@ -112,7 +113,7 @@ async function fillVerdict(S, ply) {
 function closing(S) {
   const { X } = S, mine = S.moments.map((m) => S.notes[m.ply]).filter((n) => n && !n.skip);
   const rep = causesSummary(X.all()).filter((c) => c.n >= 2 && mine.some((m) => m.cause === c.id));
-  if (!S.moments.length) return '<section class="rl-end"><h3>Lo que te llevas</h3><p>No hubo una jugada tuya que hundiera la posición, así que esta vez no hay preguntas.</p></section>';
+  if (!S.moments.length) return cleanEnd(S);
   if (!mine.length) return `<section class="rl-end"><h3>Lo que te llevas</h3><p>Saltaste las preguntas. Cuando respondas alguna, aquí verás qué hubo detrás del error.</p></section>`;
   const cs = causesSummary(mine);
   return `<section class="rl-end"><h3>Lo que te llevas</h3>
@@ -121,9 +122,36 @@ function closing(S) {
     <button class="btn primary" data-home="1">Ver lo que se repite</button></section>`;
 }
 
+// las ideas de la partida, por tema: se calculan una vez, cuando ya no queda nada que adelantar
+const ideasOf = (S) => { if (!S.ideas) try { S.ideas = reviewIdeas(S.rec, S.data, S.X.fig); } catch (e) { console.error(e); S.ideas = []; } return S.ideas; };
+const MARK = { ok: 'Funcionó', mal: 'No funcionó' };
+function ideasBlock(S) {
+  const all = ideasOf(S), on = all.filter((c) => c.items.length), off = all.filter((c) => c.none && !c.items.length).map((c) => c.none);
+  if (!on.length) return '';
+  const no = off.length < 2 ? off.join('') : `${off.slice(0, -1).join(', ')} ni ${off.at(-1)}`;
+  return `<section class="rl-ideas" id="rlIdeas"><h3>Las ideas de la partida</h3><p class="muted small">Tuyas y de tu rival, por tema. Abre uno y míralo en el tablero.</p>
+    ${on.map((c) => { const k = all.indexOf(c); return `<details${S.openIdeas?.has(k) ? ' open' : ''} data-theme="${k}"><summary><span>${c.title}</span><small class="muted">${c.items.length}</small></summary>
+      <ul>${c.items.map((x, j) => `<li><p>${x.text}</p><div class="rl-ifoot"><button class="linkbtn" data-idea="${k}:${j}">Ver en el tablero</button>${x.res ? `<span class="rl-mark ${x.res}">${MARK[x.res]}${x.side === S.rec.myColor ? '' : ' a tu rival'}</span>` : ''}</div></li>`).join('')}</ul></details>`; }).join('')}
+    ${no ? `<p class="muted small">En esta partida no hubo ${no}.</p>` : ''}</section>`;
+}
+// sin errores graves también hay algo que llevarse: la idea que mejor funcionó y la que faltó
+const BEST = ['sacrificio', 'ataque', 'tactica', 'ruptura', 'casilla', 'columna', 'pasado', 'iniciativa', 'desarrollo', 'cambio'];
+function cleanEnd(S) {
+  const all = ideasOf(S), me = S.rec.myColor, get = (id) => all.find((c) => c.id === id)?.items || [];
+  const good = BEST.map((id) => get(id).find((x) => x.side === me && x.res === 'ok')).find(Boolean), miss = [...get('pudiste')].sort((a, b) => b.loss - a.loss)[0] || get('actividad').find((x) => x.low);
+  return `<section class="rl-end"><h3>Lo que te llevas</h3><p>No hubo una jugada tuya que hundiera la posición, así que esta vez no hay preguntas.</p>
+    ${good ? `<p><b>Lo que mejor te funcionó.</b> ${good.text}</p>` : ''}${miss ? `<p><b>Lo que podías mejorar.</b> ${miss.text}</p>` : ''}</section>`;
+}
+function showIdea(S, x) {
+  goto(S, x.show ?? x.ply);
+  const k = x.from?.length && x.sq[0];
+  S.cg.setAutoShapes([...(x.arrow ? [{ orig: x.arrow[0], dest: x.arrow[1], brush: 'green' }] : []), ...x.sq.map((q) => ({ orig: q, brush: 'yellow' })), ...(k ? x.from.flatMap((f) => x.sq.slice(0, 3).map((q) => ({ orig: f, dest: q, brush: x.side === S.rec.myColor ? 'green' : 'red' }))) : [])]);
+}
+
 async function onStory(S, e) {
   const { X } = S, b = e.target.closest('button, .mv'); if (!b) return;
   const d = b.dataset;
+  if (d.idea) { const [k, j] = d.idea.split(':'); showIdea(S, ideasOf(S)[k].items[j]); return; }
   if (b.classList.contains('mv')) { S.line = null; goto(S, +d.ply); return; }
   if (d.range != null) { const p = S.story.parts[+d.range]; S.line = null; goto(S, Math.min(p.from + 1, p.to)); return; }
   if (d.next) { const from = S.hold; S.hold = null; const ready = draw(S), p = nextPending(S); goto(S, p ? p.ply + 1 : S.rec.sans.length); if (p) prepare(S, p.ply); await ready; if (V !== S) return; S.root.querySelector(`#rlM${from}`)?.nextElementSibling?.scrollIntoView({ block: 'start', behavior: calm() ? 'auto' : 'smooth' }); return; }
@@ -230,9 +258,25 @@ export function renderRelatos(root, X) {
       <ul class="rl-causes">${sum.map((c) => `<li><details><summary><span>${esc(c.t)}</span><i style="--w:${Math.round(c.n / top.n * 100)}%"></i><b>${c.n}</b></summary>
         <ul>${c.items.sort((a, b) => b.date - a.date).slice(0, 8).map((x) => `<li><button class="linkbtn" data-open="${esc(x.game)}">${moveNo(+x.ply)} ${X.fig(esc(x.san))}</button> <span class="muted">${x.goal === 'none' ? 'sin un plan claro' : x.goal === 'other' ? `«${esc(x.goalT)}»` : `buscabas ${esc(x.goalT)}`}</span></li>`).join('')}</ul></details></li>`).join('')}</ul></div>`
     : '<p class="muted">Elige una partida. Te la contamos por partes y, en las jugadas que más te costaron, te preguntamos qué buscabas. Con tus respuestas aparece aquí lo que se repite.</p>'}
+    <div id="rlThemes"></div>
     <div class="list-title">Tus partidas</div>
     <div class="rl-games">${games.length ? games.map((r) => gameRow(X, r)).join('') : '<p class="muted">Aquí aparecerán tus partidas analizadas. Impórtalas desde Chess.com o Lichess y analízalas.</p>'}</div>`;
+  themesSummary(root.querySelector('#rlThemes'), games);
   root.onclick = (e) => { const b = e.target.closest('[data-open]'); if (b) { root.onclick = null; X.open(b.dataset.open); } };
+}
+// tus ideas en las últimas partidas: cuántas veces aparece cada tema y cómo te fue. Se calcula de a una, sin trabar la pantalla.
+const themeCache = new Map();
+async function themesSummary(el, games) {
+  const last = [...games].sort((a, b) => b.date - a.date).slice(0, 20), sum = new Map();
+  if (last.length < 3) return;
+  for (const g of last) {
+    const key = `${g.id}|${g.analysis?.summary?.depth ?? ''}`;
+    if (!themeCache.has(key)) { await new Promise((ok) => setTimeout(ok, 0)); if (!el.isConnected) return; let v = []; try { v = reviewIdeas(g, g.analysis).map((c) => ({ id: c.id, title: c.title, mine: c.items.filter((x) => x.side === g.myColor).map((x) => x.res) })); } catch (e) { console.error(e); } themeCache.set(key, v); }
+    for (const c of themeCache.get(key)) if (!['actividad', 'pudiste', 'debil', 'reyfinal'].includes(c.id) && c.mine.length) { const t = sum.get(c.id) || { title: c.title, n: 0, ok: 0, mal: 0 }; t.n++; if (c.mine.includes('ok')) t.ok++; if (c.mine.includes('mal')) t.mal++; sum.set(c.id, t); }
+  }
+  const rows = [...sum.values()].sort((a, b) => b.n - a.n);
+  if (!rows.length || !el.isConnected) return;
+  el.innerHTML = `<details class="rl-themes"><summary>Tus ideas en las últimas ${last.length} partidas</summary><table><thead><tr><th>Idea</th><th>Partidas</th><th>Funcionó</th><th>No funcionó</th></tr></thead><tbody>${rows.map((t) => `<tr><td>${t.title}</td><td>${t.n}</td><td>${t.ok || '–'}</td><td>${t.mal || '–'}</td></tr>`).join('')}</tbody></table></details>`;
 }
 const GOAL_WORDS = { king: 'atacar al rey', threat: 'amenazar una pieza', win: 'ganar material', trade: 'cambiar piezas', defend: 'defender algo', block: 'tapar un ataque', escape: 'salvar una pieza', develop: 'desarrollar', improve: 'mejorar una pieza', space: 'ganar espacio', file: 'ocupar una columna', safe: 'asegurar tu rey', kingact: 'activar el rey' };
 function gameRow(X, r) {
