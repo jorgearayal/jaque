@@ -25,13 +25,16 @@ export function openRelato(root, X, rec, data) {
       <div class="rl-side">
         <div class="boardbox"><div id="rlBoard" class="board"></div></div>
         <div class="rl-nav"><button class="btn" data-go="-1" aria-label="Jugada anterior">‹</button><div class="rl-cap" id="rlCap" aria-live="polite"></div><button class="btn" data-go="1" aria-label="Jugada siguiente">›</button></div>
+        <div class="rl-try" id="rlTry"></div>
         <div class="rl-graph" id="rlGraph"></div>
       </div>
       <div class="rl-story" id="rlStory"></div>
     </div></div>`;
-  S.cg = X.Chessground(root.querySelector('#rlBoard'), { viewOnly: true, orientation: color(rec.myColor), animation: { duration: 180 }, drawable: { enabled: false, visible: true } });
+  S.cg = X.Chessground(root.querySelector('#rlBoard'), { orientation: color(rec.myColor), animation: { duration: 180 }, premovable: { enabled: false }, drawable: { enabled: false, visible: true },
+    movable: { free: false, showDests: X.dests ?? true, events: { after: (a, b) => tryDrop(S, a, b) } } });
   root.querySelector('#rlBack').onclick = () => { V = null; X.back(); };
   root.querySelector('.rl-nav').onclick = (e) => { const b = e.target.closest('[data-go]'); if (b) step(S, +b.dataset.go); };
+  root.querySelector('#rlTry').onclick = (e) => { const b = e.target.closest('button'); if (b?.dataset.reply) tryReply(S); else if (b) leaveTry(S); };
   root.querySelector('#rlStory').onclick = (e) => onStory(S, e);
   root.querySelector('#rlStory').oninput = (e) => { if (e.target.matches('textarea')) S.draft.txt = e.target.value; };
   X.track?.('relato_open', { n: moments.length });
@@ -185,14 +188,22 @@ function scrollTo(S, ply) { S.root.querySelector(`#rlM${ply}`)?.scrollIntoView({
 const calm = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
 
 // ---------------------------------------------------------------- tablero
+// toda posición que se muestra pasa por aquí: queda lista para mover las piezas del bando que juega
+function board(S, fen, last, shapes = []) {
+  const c = new Chess(fen), d = new Map();
+  for (const m of c.moves({ verbose: true })) { if (!d.has(m.from)) d.set(m.from, []); d.get(m.from).push(m.to); }
+  S.fen = fen;
+  S.cg.set({ fen, lastMove: last, turnColor: color(c.turn()), check: c.isCheck() ? color(c.turn()) : false, movable: { color: color(c.turn()), dests: d } });
+  S.cg.setAutoShapes(shapes);
+  tryBar(S);
+}
 function goto(S, ply) {
-  clearInterval(S.timer); S.line = null;
+  clearInterval(S.timer); S.line = null; S.try = null;
   const max = horizon(S);
   S.ply = Math.max(0, Math.min(max, ply));
   const pend = S.hold == null && nextPending(S), here = pend && S.ply === pend.ply + 1;
-  const c = new Chess(S.fens[S.ply]), i = S.ply - 1;
-  S.cg.set({ fen: S.fens[S.ply], lastMove: S.last[S.ply], check: c.isCheck() ? color(c.turn()) : false });
-  S.cg.setAutoShapes(here ? [{ orig: S.last[S.ply][0], dest: S.last[S.ply][1], brush: 'yellow' }] : []);
+  const i = S.ply - 1;
+  board(S, S.fens[S.ply], S.last[S.ply], here ? [{ orig: S.last[S.ply][0], dest: S.last[S.ply][1], brush: 'yellow' }] : []);
   cap(S, S.ply ? `<b>${moveNo(i)} ${S.X.fig(S.rec.sans[i])}</b>${S.ply === max && pend ? '<span class="muted small">Responde para seguir</span>' : ''}` : 'Posición inicial');
   graph(S);
 }
@@ -202,13 +213,13 @@ function showMoment(S, ply, M) {
   if (falseAlarm(M)) return;
   const q = sawQuestion(M), bad = q.show === 'reply', u = bad ? M.reply.uci : M.best.uci;
   clearInterval(S.timer);
-  S.line = null; S.ply = bad ? ply + 1 : ply;
-  S.cg.set({ fen: bad ? M.after : M.fen, lastMove: S.last[S.ply], check: false });
-  S.cg.setAutoShapes([{ orig: u.slice(0, 2), dest: u.slice(2, 4), brush: bad ? 'red' : 'green' }]);
+  S.line = null; S.try = null; S.ply = bad ? ply + 1 : ply;
+  board(S, bad ? M.after : M.fen, S.last[S.ply], [{ orig: u.slice(0, 2), dest: u.slice(2, 4), brush: bad ? 'red' : 'green' }]);
   cap(S, bad ? `<span>Después de <b>${S.X.fig(M.san)}</b></span>` : `<span>Antes de <b>${S.X.fig(M.san)}</b></span>`);
 }
 // recorre una línea del motor en el tablero; se avanza sola y también con las flechas
 function play(S, kind, M) {
+  S.try = null;
   const good = kind === 'good', f = good ? M.good : M.bad, n = Math.max(1, f.quiet);
   S.line = { good, fens: f.fens.slice(0, n + 1), moves: f.moves.slice(0, n), sans: f.sans, k: 0, ply0: good ? M.ply : M.ply + 1 };
   S.root.querySelector('.rl-side').scrollIntoView({ block: 'nearest' });
@@ -218,13 +229,68 @@ function play(S, kind, M) {
   S.timer = setInterval(() => { if (V !== S || S.line !== L || L.k >= L.moves.length) { clearInterval(S.timer); return; } L.k++; showLine(S); }, 1100);
 }
 function showLine(S) {
-  const L = S.line, m = L.moves[L.k - 1], c = new Chess(L.fens[L.k]), nx = L.moves[L.k];
-  S.cg.set({ fen: L.fens[L.k], lastMove: m ? [m.from, m.to] : undefined, check: c.isCheck() ? color(c.turn()) : false });
-  S.cg.setAutoShapes(nx ? [{ orig: nx.from, dest: nx.to, brush: L.good ? 'green' : 'red' }] : []);
+  const L = S.line, m = L.moves[L.k - 1], nx = L.moves[L.k];
+  board(S, L.fens[L.k], m ? [m.from, m.to] : undefined, nx ? [{ orig: nx.from, dest: nx.to, brush: L.good ? 'green' : 'red' }] : []);
   cap(S, `${m ? `<b>${moveNo(L.ply0 + L.k - 1)} ${S.X.fig(m.san)}</b>` : L.good ? 'La mejor idea' : 'Qué pasaba'}<span class="muted small">Línea de Stockfish, no de la partida</span>`);
+}
+// ---------------------------------------------------------------- probar jugadas propias en el tablero
+// S.try = { fens, moves, k, back }: parte de la posición que se veía; back dice cómo volver a ella.
+const guarded = (S) => S.hold == null && !!nextPending(S);   // con una pregunta abierta, Stockfish no opina: adelantaría la respuesta
+async function tryDrop(S, from, to) {
+  clearInterval(S.timer);
+  const fen = S.fen, p = new Chess(fen).get(from);
+  let promo;
+  if (p?.type === 'p' && '18'.includes(to[1])) { promo = await askPromo(S, p.color); if (V !== S || S.fen !== fen) return; if (!promo) { board(S, fen, S.cg.state.lastMove); return; } }
+  // si es la misma jugada de la partida, se sigue en la partida
+  if (!S.try && !S.line && fen === S.fens[S.ply] && S.ply < horizon(S)) { const m = new Chess(fen).move({ from, to, promotion: promo }); if (m.san === S.rec.sans[S.ply]) { goto(S, S.ply + 1); return; } }
+  tryMove(S, { from, to, promotion: promo });
+}
+function tryMove(S, mv) {
+  if (!S.try) S.try = { fens: [S.fen], moves: [], k: 0, line: S.line, ply: S.ply };
+  const T = S.try, c = new Chess(T.fens[T.k]), m = c.move(mv);
+  T.fens = [...T.fens.slice(0, T.k + 1), c.fen()]; T.moves = [...T.moves.slice(0, T.k), m]; T.k++;
+  S.line = null; showTry(S);
+}
+function showTry(S) {
+  const T = S.try, m = T.moves[T.k - 1];
+  board(S, T.fens[T.k], m ? [m.from, m.to] : undefined);
+  const f = m && T.fens[T.k - 1].split(' ');
+  cap(S, m ? `<b>${f[5]}${f[1] === 'b' ? '...' : '.'} ${S.X.fig(m.san)}</b><span class="muted small">Tu prueba, no de la partida</span>` : '<span>Desde aquí empezó tu prueba</span>');
+}
+function leaveTry(S) {
+  const T = S.try; if (!T) return;
+  if (T.line) { S.try = null; S.line = T.line; showLine(S); } else goto(S, T.ply);
+}
+async function tryReply(S) {
+  const T = S.try, fen = S.fen; if (!T || guarded(S)) return;
+  const e = await S.X.evalAt(fen).catch(() => null);
+  if (V === S && S.try === T && S.fen === fen && e?.best) tryMove(S, { from: e.best.slice(0, 2), to: e.best.slice(2, 4), promotion: e.best[4] });
+}
+async function tryBar(S) {
+  const el = S.root.querySelector('#rlTry'), T = S.try, fen = S.fen, X = S.X;
+  if (!T) { el.innerHTML = '<p class="muted small">Mueve una pieza para probar tu idea.</p>'; return; }
+  const c = new Chess(fen), over = c.isCheckmate() ? 'Jaque mate.' : c.isStalemate() ? 'Rey ahogado: tablas.' : c.isGameOver() ? 'Tablas.' : '', closed = guarded(S);
+  const draw = (t, reply) => { el.innerHTML = `<p class="small" role="status">${t}</p><div><button class="btn small" data-leave="1">Volver a la partida</button>${reply ? '<button class="btn small" data-reply="1">Que responda Stockfish</button>' : ''}</div>`; };
+  if (over || closed || !T.k) { draw(over || (closed ? 'Stockfish opina cuando respondas la pregunta.' : ''), false); return; }
+  draw('Stockfish está mirando tu jugada…', false);
+  let a, b; try { [b, a] = await Promise.all([X.evalAt(T.fens[T.k - 1]), X.evalAt(fen)]); } catch { /* sin motor */ }
+  if (V !== S || S.try !== T || S.fen !== fen) return;
+  if (!a || !b) { draw('No pudimos consultar a Stockfish. Igual puedes seguir moviendo.', false); return; }
+  const me = S.rec.myColor, w = (e) => { const x = winPct(clamp(e.cpW)); return Math.round(me === 'w' ? x : 100 - x); };
+  const bm = a.best && new Chess(fen).move({ from: a.best.slice(0, 2), to: a.best.slice(2, 4), promotion: a.best[4] });
+  draw(`${a.mate ? `Mate en ${Math.abs(a.mate)} para ${(a.mate > 0) === (me === 'w') ? 'ti' : 'tu rival'}.` : `Tu probabilidad de ganar: <b>${w(a)}%</b> (antes de esta jugada, ${w(b)}%).`}${bm ? ` La mejor respuesta es <b>${X.fig(bm.san)}</b>.` : ''}`, !!bm);
+}
+function askPromo(S, side) {
+  return new Promise((ok) => {
+    const el = document.createElement('div'), g = side === 'w' ? { q: '♕', r: '♖', b: '♗', n: '♘' } : { q: '♛', r: '♜', b: '♝', n: '♞' }, names = { q: 'Dama', r: 'Torre', b: 'Alfil', n: 'Caballo' };
+    el.className = 'promo'; el.innerHTML = Object.entries(g).map(([k, v]) => `<button data-p="${k}" aria-label="${names[k]}">${v}</button>`).join('');
+    el.onclick = (e) => { el.remove(); ok(e.target.closest('button')?.dataset.p || null); };
+    S.root.querySelector('.boardbox').append(el);
+  });
 }
 function step(S, d) {
   clearInterval(S.timer);
+  if (S.try) { const T = S.try, k = T.k + d; if (k < 0) leaveTry(S); else if (k < T.fens.length) { T.k = k; showTry(S); } return; }
   if (S.line) { const k = S.line.k + d; if (k >= 0 && k <= S.line.moves.length) { S.line.k = k; showLine(S); return; } if (k > S.line.moves.length) return; S.line = null; }
   goto(S, S.ply + d);
 }
